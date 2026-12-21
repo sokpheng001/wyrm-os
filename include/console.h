@@ -45,6 +45,10 @@ void console_clear(void);
  */
 bool console_attach_screen(const struct fb *fb);
 
+/* " in Wyrm Sans" if the screen's text is drawn in Wyrm Sans (from scale 3 up), else "":
+ * for the boot report's Console line. */
+const char *console_font_note(void);
+
 /*
  * Switch the screen to the desktop: the text console moves into a window (its latest
  * lines kept) over the desktop, drawn by the window manager through the back buffer.

@@ -4,7 +4,8 @@
  * Authors: kwan, oda, sokpheng001
  *
  * Text console on a framebuffer: a grid of character cells drawn with the Wyrm OS font
- * (lib/font.h), with line wrap and scrolling.
+ * (lib/font.h), or from scale FBCON_STROKE_SCALE up with the fixed-width Wyrm Sans
+ * (lib/stroke.h), with line wrap and scrolling.
  */
 
 #ifndef WYRM_FBCON_H
@@ -12,6 +13,7 @@
 
 #include "fb.h"
 #include "lib/font.h"
+#include "lib/stroke.h"
 #include "types.h"
 
 #ifndef __ASSEMBLY__
@@ -29,6 +31,16 @@
 #define FBCON_MIN_COLS	    64u
 #define FBCON_MIN_ROWS	    30u
 
+/*
+ * From this scale up the console can draw the smooth Wyrm Sans instead of the pixel font
+ * (docs/DESIGN.md, Typography): below it a stroke is under two pixels wide and the pixel
+ * font reads better. Its cells are the same size (STROKE_CELL_W/H), so nothing else moves.
+ */
+#define FBCON_STROKE_SCALE 3u
+
+/* Characters the Wyrm Sans cache holds: every one with a glyph. */
+#define FBCON_GLYPHS (STROKE_LAST - STROKE_FIRST + 1u)
+
 /* Colors: light gray text on a very dark blue background. */
 #define FBCON_FG 0xd0d0d0u
 #define FBCON_BG 0x000030u
@@ -43,6 +55,9 @@ struct fbcon {
 	u32 scale;	    /* font pixel size, from fbcon_scale */
 	u32 cell_w, cell_h; /* a cell in pixels */
 	u32 cx, cy;	    /* cursor: where the next character goes */
+	/* Wyrm Sans: each glyph's coverage at this scale (fbcon_use_strokes), or NULL for the
+	 * pixel font. */
+	const u8 *glyphs;
 	/* Told of every pixel rectangle the console changes (NULL: nobody to tell). */
 	void (*damage)(void *ctx, u32 x, u32 y, u32 w, u32 h);
 	void *damage_ctx;
@@ -71,6 +86,20 @@ bool fbcon_init(struct fbcon *con, const struct fb *fb, char *cells, usize ncell
  * (without a glyph: a box). A full line wraps; past the last line the text scrolls up.
  */
 void fbcon_putc(struct fbcon *con, char c);
+
+/*
+ * Bytes of glyph cache a console on a screen of fb's size needs to draw Wyrm Sans, or 0
+ * if its scale is below FBCON_STROKE_SCALE (the pixel font is used).
+ */
+usize fbcon_glyph_bytes(const struct fb *fb);
+
+/*
+ * Draw from now on with Wyrm Sans, its glyphs drawn once into cache (len bytes, at least
+ * fbcon_glyph_bytes for con's screen, kept as long as con is used), and redraw the
+ * screen. Returns false, keeping the pixel font, if con's scale is below
+ * FBCON_STROKE_SCALE or the cache is too small.
+ */
+bool fbcon_use_strokes(struct fbcon *con, u8 *cache, usize len);
 
 /* Call damage(ctx, x, y, w, h) for every rectangle of pixels the console changes from
  * now on, as a back buffer needs to know what to copy to the screen. */

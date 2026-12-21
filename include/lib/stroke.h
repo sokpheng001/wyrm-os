@@ -53,6 +53,17 @@ extern const u8 stroke_font_data[];
 bool stroke_text(struct gfx_surface *dst, struct gfx_rect clip, s32 x, s32 y, const char *s,
 		 usize len, u32 scale, u32 color, u8 *scratch);
 
+/*
+ * The coverage of character c's cell at scale, as stroke_text draws it: one byte per
+ * pixel, row by row (STROKE_CELL_W(scale) a row), 0 for none and 255 for full, written
+ * to cov (STROKE_SCRATCH(scale) bytes). A character without a glyph gives '?'. Returns
+ * false (writing nothing) for a bad scale, as stroke_text.
+ */
+bool stroke_glyph(u8 *cov, char c, u32 scale);
+
+/* bg moved toward fg by a / 255, each 8-bit channel rounded to nearest. */
+u32 stroke_blend(u32 bg, u32 fg, u32 a);
+
 #endif /* !__ASSEMBLY__ */
 
 #endif /* WYRM_LIB_STROKE_H */

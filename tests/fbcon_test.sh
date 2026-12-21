@@ -17,6 +17,7 @@ mkdir -p "$OUT"
 $HOSTCC -std=c17 -O2 -Wall -Wextra -Werror -ffreestanding -fno-builtin \
     -Dmemset=lib_memset -Dmemcpy=lib_memcpy -Dstrlen=lib_strlen \
     -Iinclude \
-    tests/fbcon_test.c kernel/fbcon.c kernel/fb.c lib/font.c lib/string.c -o "$OUT/fbcon_test"
+    tests/fbcon_test.c kernel/fbcon.c kernel/fb.c lib/font.c lib/string.c lib/stroke.c \
+    lib/stroke_font.c lib/gfx.c -o "$OUT/fbcon_test"
 
 "$OUT/fbcon_test"

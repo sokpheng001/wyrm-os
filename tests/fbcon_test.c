@@ -66,6 +66,22 @@ static bool cell_shows(const struct fbcon *con, u32 col, u32 row, char c)
 	return true;
 }
 
+/* Cell (col, row) of con shows exactly character c in Wyrm Sans, at con's scale. */
+static bool cell_shows_sans(const struct fbcon *con, u32 col, u32 row, char c)
+{
+	static u8 cov[STROKE_SCRATCH(STROKE_SCALE_MAX)];
+	u32 sc = con->scale, cw = FBCON_CELL_W(sc), ch = FBCON_CELL_H(sc);
+
+	if (!stroke_glyph(cov, c, sc))
+		return false;
+	for (u32 y = 0; y < ch; y++)
+		for (u32 x = 0; x < cw; x++)
+			if (pixel(con->fb, col * cw + x, row * ch + y) !=
+			    stroke_blend(FBCON_BG, FBCON_FG, cov[y * cw + x]))
+				return false;
+	return true;
+}
+
 static void puts_con(struct fbcon *con, const char *s)
 {
 	while (*s)
@@ -226,6 +242,63 @@ static void test_scale(void)
 	      "scale: text drawn wrong at scale 3");
 }
 
+/* Wyrm Sans from scale 3 up: refused below it or with too small a cache, then every
+ * character drawn from the cache, text already there redrawn, and scrolling kept. */
+static void test_strokes(void)
+{
+	struct fb small = make_fb(1280, 800), fb = make_fb(1920, 1080);
+	usize ns = fbcon_cells_needed(&small), n = fbcon_cells_needed(&fb);
+	char *cells_s = calloc(ns, 1), *cells = calloc(n, 1);
+	usize need = fbcon_glyph_bytes(&fb);
+	u8 *cache = calloc(need + 1, 1);
+	struct fbcon con;
+
+	check(fbcon_glyph_bytes(&small) == 0 && need == FBCON_GLYPHS * 18u * 30u,
+	      "strokes: wrong cache size");
+	check(fbcon_init(&con, &small, cells_s, ns) && con.scale == 2 &&
+		  !fbcon_use_strokes(&con, cache, need + 1) && !con.glyphs,
+	      "strokes: used at scale 2");
+	check(fbcon_init(&con, &fb, cells, n) && !fbcon_use_strokes(&con, cache, need - 1) &&
+		  !fbcon_use_strokes(&con, NULL, need) && !con.glyphs,
+	      "strokes: used with too small a cache");
+	puts_con(&con, "Wyrm");
+	check(cell_shows(&con, 0, 0, 'W'), "strokes: pixel font not kept after a refusal");
+	check(fbcon_use_strokes(&con, cache, need) && con.glyphs == cache,
+	      "strokes: refused with a good cache");
+	check(cell_shows_sans(&con, 0, 0, 'W') && cell_shows_sans(&con, 3, 0, 'm') &&
+		  cell_shows_sans(&con, 4, 0, ' '),
+	      "strokes: text already there not redrawn");
+
+	/* Every character, and those without a glyph drawn as '?'. */
+	bool all = true;
+
+	fbcon_clear(&con);
+	for (u32 c = STROKE_FIRST; c <= STROKE_LAST; c++)
+		fbcon_putc(&con, (char)c);
+	for (u32 c = STROKE_FIRST; c <= STROKE_LAST; c++) {
+		u32 i = c - STROKE_FIRST;
+
+		all = all && cell_shows_sans(&con, i % con.cols, i / con.cols, (char)c);
+	}
+	check(all, "strokes: a character drawn wrong");
+	fbcon_clear(&con);
+	fbcon_putc(&con, (char)0x80);
+	fbcon_putc(&con, (char)0x01);
+	check(cell_shows_sans(&con, 0, 0, '?') && cell_shows_sans(&con, 1, 0, '?'),
+	      "strokes: a character without a glyph not drawn as '?'");
+
+	/* Scrolling redraws from the cells, in Wyrm Sans. */
+	fbcon_clear(&con);
+	for (u32 r = 0; r < con.rows + 3; r++) {
+		fbcon_putc(&con, (char)('A' + r % 26));
+		fbcon_putc(&con, '\n');
+	}
+	check(cell_shows_sans(&con, 0, 0, (char)('A' + 4 % 26)) &&
+		  cell_shows_sans(&con, 0, con.rows - 2, (char)('A' + (con.rows + 2) % 26)) &&
+		  cell_shows_sans(&con, 0, con.rows - 1, ' '),
+	      "strokes: scrolling drew wrong");
+}
+
 /* Draw lines on a w x h console and write the screen as a binary PPM. */
 static int render(const char *path, u32 w, u32 h, int nlines, char **lines)
 {
@@ -235,6 +308,11 @@ static int render(const char *path, u32 w, u32 h, int nlines, char **lines)
 	struct fbcon con;
 
 	if (!fb.base || !cells || !fbcon_init(&con, &fb, cells, n))
+		return 1;
+	/* As the kernel: Wyrm Sans when the screen is large enough. */
+	usize gb = fbcon_glyph_bytes(&fb);
+
+	if (gb && !fbcon_use_strokes(&con, calloc(gb, 1), gb))
 		return 1;
 	for (int i = 0; i < nlines; i++) {
 		if (i > 0)
@@ -290,6 +368,7 @@ int main(int argc, char **argv)
 	test_font();
 	test_console();
 	test_scale();
+	test_strokes();
 	if (failures) {
 		printf("fbcon_test: %d failure(s)\n", failures);
 		return 1;

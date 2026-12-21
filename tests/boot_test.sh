@@ -1070,12 +1070,13 @@ for run in $RUNS; do
     fullhd)
         # pc only: a display whose own size is 1920x1080 (QEMU's VGA with that preferred
         # mode in its EDID), which OVMF starts in: the console must draw its text at
-        # scale 3 (106x36 characters), and the screen check compares it with the host's
-        # rendering at that size.
+        # scale 3 (106x36 characters) in the smooth Wyrm Sans, and the screen check
+        # compares it with the host's rendering at that size (kernel/fbcon.c and
+        # lib/stroke.c built for the host).
         pc_extra="-vga none -device VGA,xres=1920,yres=1080"
         expect=$(printf '%s\n' "$expect" | grep -vF "Console: 106x40 characters")
         expect=$(printf '%s\n' "$expect" "Screen: 1920x1080, 32-bit XRGB pixels at 0x" \
-            "Console: 106x36 characters on the screen" "$(first_program_expect pc)")
+            "Console: 106x36 characters on the screen in Wyrm Sans" "$(first_program_expect pc)")
         ;;
     basecpu)
         # pc only: QEMU's basic x86_64 CPU has NX but none of the newer protections.

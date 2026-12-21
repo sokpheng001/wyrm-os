@@ -5,7 +5,9 @@
  *
  * Framebuffer text console. The characters are kept in a cell array, so scrolling
  * redraws from it instead of reading pixels back (screen memory is uncached and slow
- * to read on real hardware).
+ * to read on real hardware). With Wyrm Sans each glyph's coverage is worked out once per
+ * console (fbcon_use_strokes) and a cell is drawn by looking up the colour for each
+ * pixel's coverage, as working the strokes out for every cell would make scrolling slow.
  */
 
 #include "fbcon.h"
@@ -48,12 +50,63 @@ usize fbcon_cells_needed(const struct fb *fb)
 	return (usize)fbcon_cols(fb) * fbcon_rows(fb);
 }
 
+static void redraw(const struct fbcon *con);
+
+/* The colour for each coverage of Wyrm Sans: the text colour over the background. */
+static u32 shade[256];
+static bool shade_ready;
+
+usize fbcon_glyph_bytes(const struct fb *fb)
+{
+	u32 scale = fbcon_scale(fb->width, fb->height);
+
+	if (scale < FBCON_STROKE_SCALE)
+		return 0;
+	return (usize)FBCON_GLYPHS * STROKE_SCRATCH(scale);
+}
+
+bool fbcon_use_strokes(struct fbcon *con, u8 *cache, usize len)
+{
+	usize one = STROKE_SCRATCH(con->scale);
+
+	if (con->scale < FBCON_STROKE_SCALE || con->scale > STROKE_SCALE_MAX || !cache ||
+	    len < FBCON_GLYPHS * one)
+		return false;
+	if (!shade_ready) {
+		for (u32 a = 0; a < 256; a++)
+			shade[a] = stroke_blend(FBCON_BG, FBCON_FG, a);
+		shade_ready = true;
+	}
+	for (u32 i = 0; i < FBCON_GLYPHS; i++)
+		(void)stroke_glyph(cache + i * one, (char)(STROKE_FIRST + i), con->scale);
+	con->glyphs = cache;
+	redraw(con);
+	return true;
+}
+
 /* Draw cell (col, row) holding c. */
 static void draw_cell(const struct fbcon *con, u32 col, u32 row, char c)
 {
 	const struct fb *fb = con->fb;
 	uptr top = fb->base + (uptr)row * con->cell_h * fb->stride +
 		   (uptr)col * con->cell_w * FB_BYTES_PER_PIXEL;
+
+	if (con->glyphs) {
+		unsigned char u = (unsigned char)c;
+
+		if (u < STROKE_FIRST || u > STROKE_LAST)
+			u = '?'; /* as stroke_text does */
+		const u8 *g = con->glyphs + (usize)(u - STROKE_FIRST) * con->cell_w * con->cell_h;
+
+		for (u32 y = 0; y < con->cell_h; y++) {
+			volatile u32 *p = (volatile u32 *)(top + (uptr)y * fb->stride);
+
+			for (u32 x = 0; x < con->cell_w; x++)
+				p[x] = shade[*g++];
+		}
+		changed(con, col * con->cell_w, row * con->cell_h, con->cell_w, con->cell_h);
+		return;
+	}
 
 	for (u32 y = 0; y < con->cell_h; y++) {
 		volatile u32 *p = (volatile u32 *)(top + (uptr)y * fb->stride);
@@ -87,6 +140,7 @@ bool fbcon_init(struct fbcon *con, const struct fb *fb, char *cells, usize ncell
 	con->damage = NULL;
 	con->damage_ctx = NULL;
 	con->cells = cells;
+	con->glyphs = NULL;
 	con->scale = fbcon_scale(fb->width, fb->height);
 	con->cell_w = FBCON_CELL_W(con->scale);
 	con->cell_h = FBCON_CELL_H(con->scale);

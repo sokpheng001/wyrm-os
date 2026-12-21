@@ -107,9 +107,12 @@ static void cover(u8 *cov, s32 cw, s32 ch, const struct seg *g, s64 hw)
 		}
 }
 
-/* The coverage of glyph c in a cw x ch cell. */
-static void glyph_coverage(u8 *cov, s32 cw, s32 ch, char c, u32 scale)
+bool stroke_glyph(u8 *cov, char c, u32 scale)
 {
+	if (scale == 0 || scale > STROKE_SCALE_MAX)
+		return false;
+
+	s32 cw = (s32)STROKE_CELL_W(scale), ch = (s32)STROKE_CELL_H(scale);
 	unsigned char u = (unsigned char)c;
 
 	if (u < STROKE_FIRST || u > STROKE_LAST)
@@ -141,9 +144,10 @@ static void glyph_coverage(u8 *cov, s32 cw, s32 ch, char c, u32 scale)
 		}
 		p = first + 2 * n + 1;
 	}
+	return true;
 }
 
-static u32 blend(u32 bg, u32 fg, u32 a)
+u32 stroke_blend(u32 bg, u32 fg, u32 a)
 {
 	u32 r = 0;
 
@@ -179,7 +183,7 @@ bool stroke_text(struct gfx_surface *dst, struct gfx_rect clip, s32 x, s32 y, co
 
 		if (gfx_rect_empty(a) || s[i] == ' ')
 			continue;
-		glyph_coverage(scratch, cw, ch, s[i], scale);
+		(void)stroke_glyph(scratch, s[i], scale);
 		for (s32 py = a.y; py < a.y + a.h; py++) {
 			u32 *row = dst->pixels + (usize)py * dst->stride;
 			const u8 *c = scratch + (usize)(py - y) * (usize)cw;
@@ -188,7 +192,7 @@ bool stroke_text(struct gfx_surface *dst, struct gfx_rect clip, s32 x, s32 y, co
 				u8 v = c[px - cell.x];
 
 				if (v)
-					row[px] = blend(row[px], color, v);
+					row[px] = stroke_blend(row[px], color, v);
 			}
 		}
 	}

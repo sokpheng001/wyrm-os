@@ -30,6 +30,9 @@ static bool on_screen;
 /* The console draws into this buffer in memory; only changed parts reach the screen. */
 static struct backbuf back;
 static bool use_back;
+/* Wyrm Sans as the console draws it, when the screen is large enough (fbcon_use_strokes). */
+static u8 *glyph_cache;
+static usize glyph_cache_len;
 
 static void back_damage(void *ctx, u32 x, u32 y, u32 w, u32 h)
 {
@@ -209,6 +212,13 @@ bool console_attach_screen(const struct fb *fb)
 		/* The pointer's arrow floats above the text (only with the back buffer). */
 		(void)backbuf_set_overlay(&back, cursor_arrow(), CURSOR_KEY);
 	}
+	/* From scale 3 up, the smooth Wyrm Sans; without memory for it, the pixel font. */
+	glyph_cache_len = fbcon_glyph_bytes(fb);
+	glyph_cache = glyph_cache_len ? kmalloc(glyph_cache_len) : NULL;
+	if (glyph_cache && !fbcon_use_strokes(&screen, glyph_cache, glyph_cache_len)) {
+		kfree(glyph_cache);
+		glyph_cache = NULL;
+	}
 
 	unsigned long flags = arch_irq_save();
 	usize start = early_len > CONSOLE_EARLY_LOG ? early_len - CONSOLE_EARLY_LOG : 0;
@@ -277,6 +287,11 @@ static void copy_text(struct fbcon *con, const struct fbcon *old)
 	}
 }
 
+const char *console_font_note(void)
+{
+	return screen.glyphs ? " in Wyrm Sans" : "";
+}
+
 bool console_desktop(void)
 {
 	if (desktop_on)
@@ -331,6 +346,9 @@ bool console_desktop(void)
 		kfree(cells);
 		return false;
 	}
+	/* The window is no larger than the screen, so the cache holds its glyphs too. */
+	if (glyph_cache)
+		(void)fbcon_use_strokes(&screen, glyph_cache, glyph_cache_len);
 	copy_text(&screen, &old);
 	fbcon_set_damage(&screen, win_damage, NULL);
 	wm.damage = wm_damaged;
