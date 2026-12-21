@@ -35,6 +35,15 @@ static bool shift_left, shift_right, ctrl_left, ctrl_right, caps_lock;
 static char buffer[KEYBOARD_BUFFER];
 static u32 head, tail; /* free-running: head - tail characters are waiting */
 static u64 dropped;
+static bool (*router)(char c);
+
+void keyboard_set_router(bool (*route)(char c))
+{
+	unsigned long flags = arch_irq_save();
+
+	router = route;
+	arch_irq_restore(flags);
+}
 
 static void put(char c)
 {
@@ -80,7 +89,8 @@ void keyboard_event(u32 code, bool pressed)
 			c = keymap_shift[code];
 		if ((ctrl_left || ctrl_right) && letter)
 			c = (char)(c & CTRL_MASK);
-		put(c);
+		if (!router || !router(c))
+			put(c);
 		break;
 	}
 	arch_irq_restore(flags);

@@ -6,8 +6,9 @@
  * WINDOW.BIN for x86_64: opens a window on the desktop, draws a coloured bar, a line
  * of text and a small picture in it, checks that a handle it was not given and a picture
  * outside its memory are refused, and says so. With an argument N above 0 it then waits
- * (N yields) so the window can be seen; it never closes the window itself, so the kernel
- * must close it when the program ends. Exits with 0, with the error number if the window
+ * (N rounds) and answers its window's input: it names the key typed (h or another), marks
+ * a click at 200,100, and ends when its close button is clicked. It never closes the
+ * window itself, so the kernel must close it when the program ends. Exits with 0, with the error number if the window
  * cannot be opened, or with 99 if a wrong handle or picture worked.
  */
 
@@ -100,10 +101,57 @@ _start:
 	mov	$wait_len, %esi
 	mov	$SYS_WRITE, %eax
 	syscall
-1:	mov	$SYS_YIELD, %eax
+wait:	mov	%r12, %rdi		/* its input: keys, clicks, the close button */
+	mov	$SYS_WIN_EVENT, %eax
 	syscall
-	dec	%rbx
-	jnz	1b
+	test	%rax, %rax
+	jz	idle
+	mov	%rax, %rcx
+	shr	$32, %rcx		/* the event's type */
+	mov	%eax, %edx		/* and its data */
+	cmp	$SYS_EV_KEY, %rcx
+	je	on_key
+	cmp	$SYS_EV_CLICK, %rcx
+	je	on_click
+	cmp	$SYS_EV_CLOSE, %rcx
+	je	on_close
+	jmp	next
+idle:	mov	$SYS_YIELD, %eax
+	syscall
+next:	dec	%rbx
+	jnz	wait
+	jmp	done
+on_key:					/* says whether the key was h */
+	lea	key_h(%rip), %rdi
+	mov	$key_h_len, %esi
+	cmp	$'h', %edx
+	je	say
+	lea	key_other(%rip), %rdi
+	mov	$key_other_len, %esi
+	jmp	say
+on_click:				/* a click at 200,100 leaves a violet mark there */
+	lea	click_other(%rip), %rdi
+	mov	$click_other_len, %esi
+	cmp	$(200 << 16 | 100), %edx
+	jne	say
+	mov	%r12, %rdi
+	mov	$200, %esi
+	mov	$100, %edx
+	mov	$6, %r10d
+	mov	$6, %r8d
+	mov	$0x7b5cd6, %r9d
+	mov	$SYS_WIN_FILL, %eax
+	syscall
+	lea	click_ok(%rip), %rdi
+	mov	$click_ok_len, %esi
+say:	mov	$SYS_WRITE, %eax
+	syscall
+	jmp	next
+on_close:				/* the close button: say so and end */
+	lea	close_msg(%rip), %rdi
+	mov	$close_len, %esi
+	mov	$SYS_WRITE, %eax
+	syscall
 done:
 	xor	%edi, %edi
 	jmp	leave
@@ -128,6 +176,21 @@ open_msg:
 wait_msg:
 	.ascii	"WINDOW.BIN: waiting\n"
 	.equ	wait_len, . - wait_msg
+
+key_h:	.ascii	"WINDOW.BIN: key h\n"
+	.equ	key_h_len, . - key_h
+key_other:
+	.ascii	"WINDOW.BIN: another key\n"
+	.equ	key_other_len, . - key_other
+click_ok:
+	.ascii	"WINDOW.BIN: click at 200,100\n"
+	.equ	click_ok_len, . - click_ok
+click_other:
+	.ascii	"WINDOW.BIN: click elsewhere\n"
+	.equ	click_other_len, . - click_other
+close_msg:
+	.ascii	"WINDOW.BIN: close clicked\n"
+	.equ	close_len, . - close_msg
 
 	.balign	4
 picture:				/* 8x8, red and green like a chessboard */

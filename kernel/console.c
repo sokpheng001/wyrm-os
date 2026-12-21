@@ -13,6 +13,7 @@
 #include "fbcon.h"
 #include "hal.h"
 #include "heap.h"
+#include "keyboard.h"
 #include "lib/cursor.h"
 #include "lib/kprintf.h"
 #include "pointer.h"
@@ -59,6 +60,43 @@ static bool desktop_on;
 static u32 *about_pixels;
 static u32 about_id;
 
+/* Program windows: their content pixels and the input waiting for the program, by
+ * window manager id. */
+static struct {
+	u32 id;
+	u32 *pixels;
+	u64 events[SYS_WIN_EVENTS]; /* (type << 32) | data, oldest at tail */
+	u32 head, tail;		    /* free-running */
+} prog_wins[WM_MAX_WINDOWS];
+
+/* The program window with window manager id, or -1. */
+static int prog_slot(u32 id)
+{
+	for (u32 i = 0; id && i < WM_MAX_WINDOWS; i++)
+		if (prog_wins[i].id == id)
+			return (int)i;
+	return -1;
+}
+
+/* Queue an input event for program window slot (interrupts off); dropped when full. */
+static void prog_event(int slot, u64 type, u64 data)
+{
+	if (slot < 0 || prog_wins[slot].head - prog_wins[slot].tail == SYS_WIN_EVENTS)
+		return;
+	prog_wins[slot].events[prog_wins[slot].head++ % SYS_WIN_EVENTS] = type << 32 | data;
+}
+
+/* A key typed on the desktop: the focused window's program takes it, if it is one. */
+static bool route_key(char c)
+{
+	int slot = desktop_on ? prog_slot(wm_focused(&wm)) : -1;
+
+	if (slot < 0)
+		return false;
+	prog_event(slot, SYS_EV_KEY, (u8)c);
+	return true;
+}
+
 /* The window manager changed r: draw it into the back buffer and note it for the screen. */
 static void wm_damaged(void *ctx, struct gfx_rect r)
 {
@@ -102,11 +140,25 @@ static void pointer_moved(u32 x, u32 y, u32 buttons)
 	unsigned long flags = arch_irq_save();
 
 	if (desktop_on) {
+		bool press = (buttons & POINTER_LEFT) && !(wm.buttons & POINTER_LEFT);
 		u32 clicked = wm_pointer(&wm, (s32)x, (s32)y, buttons);
 
 		if (clicked && clicked == about_id) {
 			wm_close(&wm, about_id);
 			about_id = 0;
+		} else if (clicked) {
+			prog_event(prog_slot(clicked), SYS_EV_CLOSE, 0);
+		}
+		/* A press in a program window's content: the program gets where. */
+		u32 under = press ? wm_window_at(&wm, (s32)x, (s32)y) : 0;
+		struct wm_window *w = wm_find(&wm, under);
+
+		if (w && prog_slot(under) >= 0) {
+			struct gfx_rect c = wm_content_rect(w->frame);
+			s64 cx = (s64)x - c.x, cy = (s64)y - c.y;
+
+			if (cx >= 0 && cy >= 0 && cx < c.w && cy < c.h)
+				prog_event(prog_slot(under), SYS_EV_CLICK, (u64)cx << 16 | (u64)cy);
 		}
 	}
 	backbuf_move_overlay(&back, (s32)x, (s32)y);
@@ -283,6 +335,7 @@ bool console_desktop(void)
 	fbcon_set_damage(&screen, win_damage, NULL);
 	wm.damage = wm_damaged;
 	wm.shown = wm_shown;
+	keyboard_set_router(route_key);
 	wm_damaged(NULL, gfx_surface_rect(&desk)); /* the whole desktop, once */
 	desktop_on = true;
 	show();
@@ -343,10 +396,6 @@ void console_init(void)
 }
 
 /* Program windows: their content pixels, by window manager id. */
-static struct {
-	u32 id;
-	u32 *pixels;
-} prog_wins[WM_MAX_WINDOWS];
 
 #define PROG_WIN_TOP	 120 /* the first program window's top edge */
 #define PROG_WIN_CASCADE 30  /* each further window this much lower and to the right */
@@ -388,6 +437,7 @@ long console_win_open(s32 w, s32 h, const char *title)
 	if (id) {
 		prog_wins[slot].id = id;
 		prog_wins[slot].pixels = pixels;
+		prog_wins[slot].head = prog_wins[slot].tail = 0;
 		show();
 	}
 	arch_irq_restore(flags);
@@ -460,4 +510,16 @@ void console_win_put(u32 id, s32 x, s32 y, s32 w, s32 h, const u32 *pixels)
 		show();
 	}
 	arch_irq_restore(flags);
+}
+
+u64 console_win_event(u32 id)
+{
+	unsigned long flags = arch_irq_save();
+	int slot = prog_slot(id);
+	u64 ev = 0;
+
+	if (slot >= 0 && prog_wins[slot].head != prog_wins[slot].tail)
+		ev = prog_wins[slot].events[prog_wins[slot].tail++ % SYS_WIN_EVENTS];
+	arch_irq_restore(flags);
+	return ev;
 }

@@ -131,6 +131,9 @@
 #          refused the windows permission; with -w it opens a window and draws in it,
 #          the kernel closes the window when the program ends, and the screen dump
 #          shows a program's window, its drawing, its text and its picture
+#   appinput (pc only) a program's window with the tablet and keyboard: keys typed while it
+#          has the focus and clicks in it reach only that program, its close button is
+#          reported to it, and once it ends the shell gets the keyboard back
 #   keyboard self-test kernel (make KERNEL_TEST=keyboard; virt, and pc with the PS/2
 #          keyboard through the I/O APIC): once it is
 #          ready, a line typed through QMP (tests/send_keys.py) must come back exactly
@@ -156,7 +159,7 @@ set -u
 
 QEMU=${QEMU:-qemu-system-aarch64}
 BOOT_TIMEOUT=${BOOT_TIMEOUT:-10}
-RUNS=${RUNS:-"virt virt-el2 rpi4 virt-fault rpi4-fault virt-abort rpi4-abort virt-irq rpi4-irq virt-timer rpi4-timer virt-pmm rpi4-pmm virt-rodata rpi4-rodata virt-nx rpi4-nx virt-null rpi4-null virt-heap rpi4-heap virt-thread rpi4-thread virt-sched rpi4-sched virt-user rpi4-user virt-disk rpi4-disk virt-keyboard virt-shell virt-desktop virt-appwin virt-pci virt-nvme virt-usbkbd virt-usbtablet virt-sata virt-vconsole virt-xhciacpi pc pc-basecpu pc-fullhd pc-pci pc-fault pc-stack pc-pmm pc-rodata pc-nx pc-null pc-guard pc-irq pc-timer pc-ioapic pc-keyboard pc-disk pc-user pc-shell pc-desktop pc-windows pc-appwin pc-poweroff pc-reboot pc-nvme pc-usb pc-usbkbd pc-usbmouse pc-usbtablet pc-usbstick pc-usbboot pc-virtio pc-virtkbd pc-image pc-vhd pc-badsig pc-nosig pc-otherkey virt-uefi virt-uefiimage virt-uefidt virt-uefibad virt-uefigic3 virt-uefipci virt-uefiboot virt-uefihvf virt-uefisata virt-gic3 virt-irqgic3 virt-smash rpi4-smash pc-smash virt-heapsmash rpi4-heapsmash pc-heapsmash virt-kstack rpi4-kstack pc-kstack"}
+RUNS=${RUNS:-"virt virt-el2 rpi4 virt-fault rpi4-fault virt-abort rpi4-abort virt-irq rpi4-irq virt-timer rpi4-timer virt-pmm rpi4-pmm virt-rodata rpi4-rodata virt-nx rpi4-nx virt-null rpi4-null virt-heap rpi4-heap virt-thread rpi4-thread virt-sched rpi4-sched virt-user rpi4-user virt-disk rpi4-disk virt-keyboard virt-shell virt-desktop virt-appwin virt-pci virt-nvme virt-usbkbd virt-usbtablet virt-sata virt-vconsole virt-xhciacpi pc pc-basecpu pc-fullhd pc-pci pc-fault pc-stack pc-pmm pc-rodata pc-nx pc-null pc-guard pc-irq pc-timer pc-ioapic pc-keyboard pc-disk pc-user pc-shell pc-desktop pc-windows pc-appwin pc-appinput pc-poweroff pc-reboot pc-nvme pc-usb pc-usbkbd pc-usbmouse pc-usbtablet pc-usbstick pc-usbboot pc-virtio pc-virtkbd pc-image pc-vhd pc-badsig pc-nosig pc-otherkey virt-uefi virt-uefiimage virt-uefidt virt-uefibad virt-uefigic3 virt-uefipci virt-uefiboot virt-uefihvf virt-uefisata virt-gic3 virt-irqgic3 virt-smash rpi4-smash pc-smash virt-heapsmash rpi4-heapsmash pc-heapsmash virt-kstack rpi4-kstack pc-kstack"}
 LOG_DIR=build/test
 MAKE=${MAKE:-make}
 QEMU_X86=${QEMU_X86:-qemu-system-x86_64}
@@ -1374,6 +1377,31 @@ for run in $RUNS; do
             $((cx + 300)),$((cy + 30))=e5484d $((cx + 301)),$((cy + 30))=3fb06b
             $((cx + 300)),$((cy + 31))=3fb06b $((cx + 308)),$((cy + 30))=ffffff"
         timeout=$((timeout + 15))
+        ;;
+    appinput)
+        # pc only: the normal kernel with a USB tablet and keyboard. desktop, then
+        # WINDOW.BIN with -w and a long wait: its window (frame at 459,120, content at
+        # 460,152) has the focus, so "hx" goes to it (it answers "key h" and "another
+        # key") and must not reach the shell. A click at content 200,100 (screen
+        # 660,252) is reported with those coordinates; a click on its close button
+        # (screen 477,136) is reported too, and the program ends. The shell then has the
+        # keyboard again: "echo keys  back" must answer. The screen dump must show the
+        # console's window where the program's window was (the kernel closed it).
+        type_when="$SHELL_PROMPT"
+        pointer_steps="key:desktop%0a wait:2 key:run%20-w%20WINDOW.BIN%20100000000%0a wait:3
+            key:hx wait:1 abs:16909,10335 click:left wait:1 abs:12221,5578 click:left wait:2
+            key:echo%20keys%20%20back%0a"
+        pc_extra="-device qemu-xhci,id=xhci -device usb-kbd,bus=xhci.0
+              -device usb-tablet,bus=xhci.0"
+        forbid="hxecho"
+        expect=$(printf '%s\n' "$expect" "$(first_program_expect pc)" \
+            "${SHELL_PROMPT}desktop" "Desktop: the console is in a window, 66x35 characters" \
+            "${SHELL_PROMPT}run -w WINDOW.BIN 100000000" "WINDOW.BIN: waiting" \
+            "WINDOW.BIN: key h" "WINDOW.BIN: another key" "WINDOW.BIN: click at 200,100" \
+            "WINDOW.BIN: close clicked" "[WINDOW.BIN exited with code 0]" \
+            "${SHELL_PROMPT}echo keys  back" "keys back")
+        screen_pixels="760,252=$CONSOLE_BG 600,130=$CONSOLE_BG"
+        timeout=$((timeout + 25))
         ;;
     poweroff)
         # pc only: poweroff at the shell must switch the machine off through ACPI (the

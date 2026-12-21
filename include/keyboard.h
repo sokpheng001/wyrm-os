@@ -44,6 +44,14 @@ void keyboard_event(u32 code, bool pressed);
 /* The next character typed, or -1 if there is none yet. Enter gives '\n'. */
 int keyboard_getc(void);
 
+/*
+ * route is called with each character as it is typed (interrupts off); if it returns
+ * true it has taken the character, which is then not buffered for keyboard_getc. The
+ * desktop uses this to send keys to the program whose window has the focus. NULL: every
+ * character is buffered.
+ */
+void keyboard_set_router(bool (*route)(char c));
+
 /* Characters dropped because the buffer was full. */
 u64 keyboard_dropped(void);
 

@@ -563,6 +563,15 @@ long user_syscall(u64 nr, u64 *regs)
 		if (!user_may(p, PERM_WINDOWS))
 			return -SYS_EPERM;
 		return user_win_put(p, regs);
+	case SYS_WIN_EVENT: {
+		u32 id = win_of(p, a0);
+
+		if (!user_may(p, PERM_WINDOWS))
+			return -SYS_EPERM;
+		if (!id)
+			return -SYS_EBADF;
+		return (long)console_win_event(id);
+	}
 	case SYS_WIN_CLOSE: {
 		u32 id = win_of(p, a0);
 

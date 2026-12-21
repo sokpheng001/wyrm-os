@@ -40,7 +40,11 @@ most 40 characters) returns a handle; `SYS_WIN_FILL` fills a rectangle of the co
 `SYS_WIN_TEXT` draws text in the kernel's font (colour in the low 24 bits, scale 1 to 16 in the
 next 8), and `SYS_WIN_PUT` copies a picture (width x height pixels, row by row) from the
 program's own memory, all cut to the content; `SYS_WIN_CLOSE` closes it. A picture must lie
-wholly in the program's memory, or the call is refused. At most 4 windows per program,
+wholly in the program's memory, or the call is refused. `SYS_WIN_EVENT` returns the window's
+oldest input event, or 0 if there is none: a key typed while the window has the focus, a
+left click in its content (with its position) or a click on its close button (the program
+decides whether to close). Keys typed into a program's window never reach the shell, and no
+program gets another program's input. At most 4 windows per program,
 each usable only through its owner's handle, and all closed when the program ends.
 
 Programs:
@@ -50,4 +54,5 @@ Programs:
 - `window.S` (`WINDOW.BIN`, both architectures): opens a window, draws a bar, a line of
   text and an 8x8 picture in it, checks that a handle it was not given and pictures outside
   its memory are refused, and with an argument N waits
-  N yields so the window can be seen; it leaves the window for the kernel to close.
+  N rounds answering its window's input (the key typed, a click at 200,100, its close
+  button); it leaves the window for the kernel to close.

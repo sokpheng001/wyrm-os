@@ -5,9 +5,10 @@
  *
  * WINDOW.BIN: opens a window on the desktop, draws a coloured bar, a line of text and a
  * small picture in it, checks that a handle it was not given and a picture outside its
- * memory are refused, and says so. With an argument N above 0 it then waits (N yields)
- * so the window can be seen; it never closes the window itself, so the kernel must close
- * it when the program ends. Exits with 0, with the error number if the window cannot be
+ * memory are refused, and says so. With an argument N above 0 it then waits (N rounds)
+ * and answers its window's input: it names the key typed (h or another), marks a click
+ * at 200,100, and ends when its close button is clicked. It never closes the window
+ * itself, so the kernel must close it when the program ends. Exits with 0, with the error number if the window cannot be
  * opened, or with 99 if a wrong handle or picture worked.
  */
 
@@ -102,10 +103,58 @@ _start:
 	mov	x1, #wait_len
 	mov	x8, #SYS_WRITE
 	svc	#0
-1:	mov	x8, #SYS_YIELD
+wait:	mov	x0, x20			/* its input: keys, clicks, the close button */
+	mov	x8, #SYS_WIN_EVENT
 	svc	#0
-	subs	x19, x19, #1
-	b.ne	1b
+	cbz	x0, idle
+	lsr	x1, x0, #32		/* the event's type */
+	and	x2, x0, #0xffffffff	/* and its data */
+	cmp	x1, #SYS_EV_KEY
+	b.eq	on_key
+	cmp	x1, #SYS_EV_CLICK
+	b.eq	on_click
+	cmp	x1, #SYS_EV_CLOSE
+	b.eq	on_close
+	b	next
+idle:	mov	x8, #SYS_YIELD
+	svc	#0
+next:	subs	x19, x19, #1
+	b.ne	wait
+	b	done
+on_key:					/* says whether the key was h */
+	cmp	x2, #'h'
+	adr	x0, key_h
+	mov	x1, #key_h_len
+	b.eq	say
+	adr	x0, key_other
+	mov	x1, #key_other_len
+	b	say
+on_click:				/* a click at 200,100 leaves a violet mark there */
+	movz	x3, #100
+	movk	x3, #200, lsl #16
+	cmp	x2, x3
+	adr	x0, click_other
+	mov	x1, #click_other_len
+	b.ne	say
+	mov	x0, x20
+	mov	x1, #200
+	mov	x2, #100
+	mov	x3, #6
+	mov	x4, #6
+	movz	x5, #0x5cd6
+	movk	x5, #0x7b, lsl #16
+	mov	x8, #SYS_WIN_FILL
+	svc	#0
+	adr	x0, click_ok
+	mov	x1, #click_ok_len
+say:	mov	x8, #SYS_WRITE
+	svc	#0
+	b	next
+on_close:				/* the close button: say so and end */
+	adr	x0, close_msg
+	mov	x1, #close_len
+	mov	x8, #SYS_WRITE
+	svc	#0
 done:
 	mov	x0, #0
 	b	leave
@@ -129,6 +178,21 @@ open_msg:
 wait_msg:
 	.ascii	"WINDOW.BIN: waiting\n"
 	.equ	wait_len, . - wait_msg
+
+key_h:	.ascii	"WINDOW.BIN: key h\n"
+	.equ	key_h_len, . - key_h
+key_other:
+	.ascii	"WINDOW.BIN: another key\n"
+	.equ	key_other_len, . - key_other
+click_ok:
+	.ascii	"WINDOW.BIN: click at 200,100\n"
+	.equ	click_ok_len, . - click_ok
+click_other:
+	.ascii	"WINDOW.BIN: click elsewhere\n"
+	.equ	click_other_len, . - click_other
+close_msg:
+	.ascii	"WINDOW.BIN: close clicked\n"
+	.equ	close_len, . - close_msg
 
 	.balign	4
 picture:				/* 8x8, red and green like a chessboard */
