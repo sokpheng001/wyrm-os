@@ -21,6 +21,7 @@
 #include "syscall.h"
 #include "thread.h"
 #include "user.h"
+#include "lib/gfx.h"
 
 /* ASIDs in use; index 0 stands for ASID 1. */
 static bool asid_used[USER_MAX_PROCS];
@@ -165,6 +166,12 @@ static void user_end(int code)
 {
 	struct thread *t = thread_current();
 	struct user_proc *p = t->user;
+
+	for (u32 i = 0; i < SYS_WINDOWS_PER_PROGRAM; i++)
+		if (p->windows[i]) {
+			console_win_close(p->windows[i]);
+			p->windows[i] = 0;
+		}
 
 	/* Leave p's space before freeing it; kernel code and stack are mapped in every space. */
 	unsigned long flags = arch_irq_save();
@@ -388,6 +395,80 @@ static bool user_may(const struct user_proc *p, u32 perm)
 	return false;
 }
 
+/* A coordinate or size a program passed, as a signed number, if within the limit. */
+static bool win_coord(u64 v, s32 *out)
+{
+	s64 s = (s64)v;
+
+	if (s < -SYS_WIN_COORD_MAX || s > SYS_WIN_COORD_MAX)
+		return false;
+	*out = (s32)s;
+	return true;
+}
+
+/* The window manager id behind a program's window handle, or 0 if it is not one. */
+static u32 win_of(const struct user_proc *p, u64 handle)
+{
+	return handle >= 1 && handle <= SYS_WINDOWS_PER_PROGRAM ? p->windows[handle - 1] : 0;
+}
+
+/* win_open (syscall.h). */
+static long user_win_open(struct user_proc *p, u64 w, u64 h, u64 title, u64 len)
+{
+	char buf[SYS_WIN_TITLE_MAX + 1];
+	u32 slot = 0;
+
+	if (w < SYS_WIN_MIN_W || w > SYS_WIN_MAX_W || h < SYS_WIN_MIN_H || h > SYS_WIN_MAX_H)
+		return -SYS_EINVAL;
+	if (len > SYS_WIN_TITLE_MAX)
+		return -SYS_E2BIG;
+	if (!user_range_ok(p, title, len))
+		return -SYS_EFAULT;
+	while (slot < SYS_WINDOWS_PER_PROGRAM && p->windows[slot])
+		slot++;
+	if (slot == SYS_WINDOWS_PER_PROGRAM)
+		return -SYS_EMFILE;
+	user_copy((u8 *)buf, (const u8 *)(uptr)title, (usize)len);
+	buf[len] = '\0'; /* the window manager keeps printable characters only */
+
+	long id = console_win_open((s32)w, (s32)h, buf);
+
+	if (id < 0)
+		return id;
+	p->windows[slot] = (u32)id;
+	return (long)slot + 1;
+}
+
+/* win_fill and win_text (syscall.h). */
+static long user_win_draw(struct user_proc *p, u64 nr, u64 *a)
+{
+	u32 id = win_of(p, a[0]);
+	s32 x, y, w, h;
+
+	if (!id)
+		return -SYS_EBADF;
+	if (!win_coord(a[1], &x) || !win_coord(a[2], &y))
+		return -SYS_EINVAL;
+	if (nr == SYS_WIN_FILL) {
+		if (!win_coord(a[3], &w) || !win_coord(a[4], &h))
+			return -SYS_EINVAL;
+		console_win_fill(id, (struct gfx_rect){x, y, w, h}, (u32)a[5] & 0xffffffu);
+		return 0;
+	}
+	char text[SYS_WIN_TEXT_MAX];
+	u64 scale = (a[5] >> 24) & 0xff;
+
+	if (scale < 1 || scale > GFX_TEXT_SCALE_MAX || (a[5] >> 32))
+		return -SYS_EINVAL;
+	if (a[4] > SYS_WIN_TEXT_MAX)
+		return -SYS_E2BIG;
+	if (!user_range_ok(p, a[3], a[4]))
+		return -SYS_EFAULT;
+	user_copy((u8 *)text, (const u8 *)(uptr)a[3], (usize)a[4]);
+	console_win_text(id, x, y, text, (usize)a[4], (u32)scale, (u32)a[5] & 0xffffffu);
+	return 0;
+}
+
 long user_syscall(u64 nr, u64 *regs)
 {
 	struct user_proc *p = thread_current()->user;
@@ -441,6 +522,24 @@ long user_syscall(u64 nr, u64 *regs)
 		return user_file_list(a0, a1, regs[2]);
 	case SYS_CLOSE:
 		return file_close(p->files, a0);
+	case SYS_WIN_OPEN:
+		if (!user_may(p, PERM_WINDOWS))
+			return -SYS_EPERM;
+		return user_win_open(p, a0, a1, regs[2], regs[3]);
+	case SYS_WIN_FILL:
+	case SYS_WIN_TEXT:
+		if (!user_may(p, PERM_WINDOWS))
+			return -SYS_EPERM;
+		return user_win_draw(p, nr, regs);
+	case SYS_WIN_CLOSE: {
+		u32 id = win_of(p, a0);
+
+		if (!id)
+			return -SYS_EBADF;
+		console_win_close(id);
+		p->windows[a0 - 1] = 0;
+		return 0;
+	}
 	case SYS_KEY_DESTROY:
 		if (a0 > 0xffffffffu)
 			return -SYS_EBADF;

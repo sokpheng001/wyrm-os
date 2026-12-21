@@ -18,6 +18,7 @@
 #include "pointer.h"
 #include "version.h"
 #include "wm.h"
+#include "syscall.h"
 
 /* Output before a screen is attached, kept for it: a ring of the latest bytes. */
 static char early[CONSOLE_EARLY_LOG];
@@ -339,4 +340,108 @@ bool console_about(void)
 void console_init(void)
 {
 	kprintf_set_output(console_sink, NULL);
+}
+
+/* Program windows: their content pixels, by window manager id. */
+static struct {
+	u32 id;
+	u32 *pixels;
+} prog_wins[WM_MAX_WINDOWS];
+
+#define PROG_WIN_TOP	 120 /* the first program window's top edge */
+#define PROG_WIN_CASCADE 30  /* each further window this much lower and to the right */
+#define PROG_WIN_WHITE	 0xffffffu
+
+long console_win_open(s32 w, s32 h, const char *title)
+{
+	if (!desktop_on)
+		return -SYS_ENODEV;
+
+	u32 slot = 0;
+
+	while (slot < WM_MAX_WINDOWS && prog_wins[slot].id)
+		slot++;
+	if (slot == WM_MAX_WINDOWS)
+		return -SYS_EMFILE;
+	/* Cleared before anything can show it: no old kernel memory reaches the screen. */
+	u32 *pixels = kmalloc((usize)w * (usize)h * FB_BYTES_PER_PIXEL);
+
+	if (!pixels)
+		return -SYS_ENOMEM;
+	for (usize i = 0; i < (usize)w * (usize)h; i++)
+		pixels[i] = PROG_WIN_WHITE;
+
+	unsigned long flags = arch_irq_save();
+	s32 fw = w + 2 * WM_BORDER, fh = h + WM_TITLE_H + WM_BORDER;
+	s32 k = (s32)wm.count - 1; /* windows open besides the console's */
+	s32 x = ((s32)desk.width - fw) / 2 + k * PROG_WIN_CASCADE,
+	    y = PROG_WIN_TOP + k * PROG_WIN_CASCADE;
+
+	if (x + fw > (s32)desk.width)
+		x = (s32)desk.width - fw;
+	if (y + fh > (s32)desk.height)
+		y = (s32)desk.height - fh;
+	x = x < 0 ? 0 : x;
+	y = y < 0 ? 0 : y;
+	u32 id = wm_open(&wm, (struct gfx_rect){x, y, fw, fh}, title, pixels);
+
+	if (id) {
+		prog_wins[slot].id = id;
+		prog_wins[slot].pixels = pixels;
+		show();
+	}
+	arch_irq_restore(flags);
+	if (!id) {
+		kfree(pixels);
+		return -SYS_EMFILE;
+	}
+	return (long)id;
+}
+
+void console_win_fill(u32 id, struct gfx_rect r, u32 color)
+{
+	unsigned long flags = arch_irq_save();
+	struct wm_window *w = wm_find(&wm, id);
+
+	if (w) {
+		struct gfx_rect all = gfx_surface_rect(&w->content);
+
+		gfx_fill_rect(&w->content, all, r, color);
+		wm_content_changed(&wm, id, gfx_rect_intersect(r, all));
+		show();
+	}
+	arch_irq_restore(flags);
+}
+
+void console_win_text(u32 id, s32 x, s32 y, const char *s, usize len, u32 scale, u32 color)
+{
+	unsigned long flags = arch_irq_save();
+	struct wm_window *w = wm_find(&wm, id);
+
+	if (w) {
+		struct gfx_rect all = gfx_surface_rect(&w->content);
+
+		gfx_text(&w->content, all, x, y, s, len, scale, color);
+		/* Only the line's height changed; the whole width is simplest to report. */
+		wm_content_changed(&wm, id,
+				   (struct gfx_rect){0, y, all.w, (s32)(FONT_HEIGHT * scale)});
+		show();
+	}
+	arch_irq_restore(flags);
+}
+
+void console_win_close(u32 id)
+{
+	u32 *pixels = NULL;
+	unsigned long flags = arch_irq_save();
+
+	for (u32 i = 0; i < WM_MAX_WINDOWS; i++)
+		if (prog_wins[i].id == id) {
+			wm_close(&wm, id);
+			pixels = prog_wins[i].pixels;
+			prog_wins[i].id = 0;
+			show();
+		}
+	arch_irq_restore(flags);
+	kfree(pixels);
 }

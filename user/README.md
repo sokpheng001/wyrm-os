@@ -34,7 +34,17 @@ can no longer read even the files it has open.
 `SYS_LIST` (an index from 0) gives the names in the root directory one at a time, a
 directory's name ending in `/`, and 0 after the last.
 
+Programs started with the windows permission (the shell's `run -w`) can open windows on the
+desktop: `SYS_WIN_OPEN` (content width and height, 128x32 up to 1024x768, and a title of at
+most 40 characters) returns a handle; `SYS_WIN_FILL` fills a rectangle of the content and
+`SYS_WIN_TEXT` draws text in the kernel's font (colour in the low 24 bits, scale 1 to 16 in the
+next 8), both cut to the content; `SYS_WIN_CLOSE` closes it. At most 4 windows per program,
+each usable only through its owner's handle, and all closed when the program ends.
+
 Programs:
 
 - `hello.S` (`HELLO.BIN`, both architectures): prints a greeting and exits with its argument
   plus one.
+- `window.S` (`WINDOW.BIN`, both architectures): opens a window, draws a bar and a line of
+  text in it, checks that a handle it was not given is refused, and with an argument N waits
+  N yields so the window can be seen; it leaves the window for the kernel to close.

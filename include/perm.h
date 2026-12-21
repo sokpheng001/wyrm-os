@@ -22,8 +22,9 @@
 #define PERM_NETWORK	(1 << 2) /* open network connections */
 #define PERM_CAMERA	(1 << 3) /* read the camera */
 #define PERM_MICROPHONE (1 << 4) /* read the microphone */
+#define PERM_WINDOWS	(1 << 5) /* open windows on the desktop */
 
-#define PERM_COUNT 5
+#define PERM_COUNT 6
 #define PERM_ALL   ((1 << PERM_COUNT) - 1)
 #define PERM_NONE  0
 

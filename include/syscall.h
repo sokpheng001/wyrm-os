@@ -83,6 +83,34 @@
 #define SYS_LIST     15
 #define SYS_LIST_MAX 13 /* a directory's name and its '/' */
 
+/*
+ * Windows on the desktop (needs PERM_WINDOWS, held at each call). win_open(width,
+ * height, title, title length) opens a window whose content is width x height pixels
+ * (SYS_WIN_MIN_W..SYS_WIN_MAX_W by SYS_WIN_MIN_H..SYS_WIN_MAX_H), white at first, on top
+ * of the others, and returns a handle; -EINVAL (size), -E2BIG (title over
+ * SYS_WIN_TITLE_MAX), -EFAULT, -EMFILE (SYS_WINDOWS_PER_PROGRAM open), -ENODEV (the
+ * desktop is not on), -ENOMEM. The window is the caller's alone and closes when it ends.
+ */
+#define SYS_WIN_OPEN  16
+/* win_fill(handle, x, y, w, h, colour 0x00RRGGBB): fill a rectangle of the content, cut
+ * to it. -EBADF (not the caller's window), -EINVAL (a coordinate beyond SYS_WIN_COORD_MAX). */
+#define SYS_WIN_FILL  17
+/* win_text(handle, x, y, text, length, colour | scale << 24): draw text in the kernel's
+ * font at an integer scale (1..16), cut to the content. -EBADF, -EINVAL, -E2BIG (over
+ * SYS_WIN_TEXT_MAX), -EFAULT. */
+#define SYS_WIN_TEXT  18
+/* win_close(handle). -EBADF. */
+#define SYS_WIN_CLOSE 19
+
+#define SYS_WINDOWS_PER_PROGRAM 4
+#define SYS_WIN_MIN_W		128
+#define SYS_WIN_MIN_H		32
+#define SYS_WIN_MAX_W		1024
+#define SYS_WIN_MAX_H		768
+#define SYS_WIN_TITLE_MAX	40
+#define SYS_WIN_TEXT_MAX	256
+#define SYS_WIN_COORD_MAX	32767
+
 #define SYS_FILES_PER_PROGRAM 8	 /* open files one program may hold at once */
 #define SYS_NAME_MAX	      12 /* longest file name: "NAMEXXXX.EXT" */
 
@@ -103,6 +131,8 @@
 #define SYS_EFAULT	 14 /* a pointer outside the caller's own memory */
 #define SYS_EISDIR	 21 /* a directory where a file is needed */
 #define SYS_EMFILE	 24 /* the caller has too many open files */
+#define SYS_ENODEV	 19 /* no such device: the desktop is not on */
+#define SYS_EINVAL	 22 /* an argument out of range */
 #define SYS_ENOSPC	 28 /* no room for another key */
 #define SYS_EDEADLK	 35 /* a message to itself: it could never be received */
 #define SYS_ENAMETOOLONG 36 /* a file name longer than SYS_NAME_MAX */

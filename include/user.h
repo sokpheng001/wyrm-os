@@ -13,6 +13,7 @@
 #include "compiler.h"
 #include "file.h"
 #include "ipc.h"
+#include "syscall.h"
 #include "types.h"
 
 #ifndef __ASSEMBLY__
@@ -60,6 +61,10 @@ struct user_proc {
 
 	/* Open files (kernel/file.c); nothing to release when the program ends. */
 	struct file_slot files[FILE_MAX_OPEN];
+
+	/* Windows on the desktop, by handle - 1: window manager ids, 0 for a free handle.
+	 * Closed when the program ends. */
+	u32 windows[SYS_WINDOWS_PER_PROGRAM];
 };
 
 /*

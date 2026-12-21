@@ -147,6 +147,7 @@ static void cmd_help(void)
 		"  ls               files on the disk\n"
 		"  cat FILE         print a file\n"
 		"  run PROGRAM [N]  run a program from the disk with argument N\n"
+		"  run -w PROGRAM [N]  the same, and let it open windows\n"
 		"  poweroff         switch the machine off\n"
 		"  reboot           restart the machine\n");
 }
@@ -200,13 +201,13 @@ static void cmd_cat(const char *name)
 		kprintf("\n");
 }
 
-static void cmd_run(const char *name, u64 arg)
+static void cmd_run(const char *name, u64 arg, u32 perms)
 {
 	if (!need_fs())
 		return;
 
 	/* name stays valid: the line it points into is not reused until the program ends. */
-	struct user_proc *p = exec_file(shell_fs, name, arg, PERM_CONSOLE);
+	struct user_proc *p = exec_file(shell_fs, name, arg, perms);
 
 	if (!p) {
 		kprintf("run: cannot start %s\n", name);
@@ -266,9 +267,16 @@ static void run_command(char *line)
 		cmd_ls();
 	} else if (equal(argv[0], "cat") && argc == 2) {
 		cmd_cat(argv[1]);
-	} else if (equal(argv[0], "run") &&
-		   (argc == 2 || (argc == 3 && parse_u64(argv[2], &arg)))) {
-		cmd_run(argv[1], arg);
+	} else if (equal(argv[0], "run") && argc >= 2) {
+		/* -w: the user lets this program open windows (until permission requests
+		 * appear as windows of their own). */
+		u32 first = equal(argv[1], "-w") ? 2 : 1;
+		u32 perms = PERM_CONSOLE | (first == 2 ? PERM_WINDOWS : 0);
+
+		if (argc == first + 1 || (argc == first + 2 && parse_u64(argv[first + 1], &arg)))
+			cmd_run(argv[first], arg, perms);
+		else
+			kprintf("run: unknown command or wrong arguments (try help)\n");
 	} else {
 		kprintf("%s: unknown command or wrong arguments (try help)\n", argv[0]);
 	}

@@ -10,6 +10,7 @@
 #define WYRM_CONSOLE_H
 
 #include "fb.h"
+#include "lib/gfx.h"
 #include "types.h"
 
 #ifndef __ASSEMBLY__
@@ -55,6 +56,19 @@ bool console_desktop(void);
 /* True if typed keys are for the console: always, except on the desktop when another
  * window is focused (the keyboard goes only to the focused window). */
 bool console_has_focus(void);
+
+/*
+ * Windows for programs (kernel/user.c checks the permission and the owner first).
+ * console_win_open opens a window with a white w x h content area and title on top of
+ * the others and returns its window manager id, or -SYS_ENODEV (no desktop), -SYS_ENOMEM
+ * or -SYS_EMFILE (no window slot left). The others act on a window opened this way:
+ * fill a rectangle of its content, draw text in it (both cut to the content, then shown
+ * on the screen), or close it.
+ */
+long console_win_open(s32 w, s32 h, const char *title);
+void console_win_fill(u32 id, struct gfx_rect r, u32 color);
+void console_win_text(u32 id, s32 x, s32 y, const char *s, usize len, u32 scale, u32 color);
+void console_win_close(u32 id);
 
 /* On the desktop, open the About window on top (or bring it there): it has the focus,
  * so keys no longer reach the console until its window is clicked. False if the

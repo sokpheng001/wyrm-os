@@ -127,6 +127,10 @@
 #   windows (pc only) desktop and about, then the tablet drags the About window and
 #          clicks the console's: keys typed while About has the focus must not reach the
 #          shell, and the screen dump must show the windows where they were moved
+#   appwin the normal kernel (virt, pc): on the desktop, WINDOW.BIN without -w must be
+#          refused the windows permission; with -w it opens a window and draws in it,
+#          the kernel closes the window when the program ends, and the screen dump
+#          shows a program's window, its drawing and its text
 #   keyboard self-test kernel (make KERNEL_TEST=keyboard; virt, and pc with the PS/2
 #          keyboard through the I/O APIC): once it is
 #          ready, a line typed through QMP (tests/send_keys.py) must come back exactly
@@ -152,7 +156,7 @@ set -u
 
 QEMU=${QEMU:-qemu-system-aarch64}
 BOOT_TIMEOUT=${BOOT_TIMEOUT:-10}
-RUNS=${RUNS:-"virt virt-el2 rpi4 virt-fault rpi4-fault virt-abort rpi4-abort virt-irq rpi4-irq virt-timer rpi4-timer virt-pmm rpi4-pmm virt-rodata rpi4-rodata virt-nx rpi4-nx virt-null rpi4-null virt-heap rpi4-heap virt-thread rpi4-thread virt-sched rpi4-sched virt-user rpi4-user virt-disk rpi4-disk virt-keyboard virt-shell virt-desktop virt-pci virt-nvme virt-usbkbd virt-usbtablet virt-sata virt-vconsole virt-xhciacpi pc pc-basecpu pc-fullhd pc-pci pc-fault pc-stack pc-pmm pc-rodata pc-nx pc-null pc-guard pc-irq pc-timer pc-ioapic pc-keyboard pc-disk pc-user pc-shell pc-desktop pc-windows pc-poweroff pc-reboot pc-nvme pc-usb pc-usbkbd pc-usbmouse pc-usbtablet pc-usbstick pc-usbboot pc-virtio pc-virtkbd pc-image pc-vhd pc-badsig pc-nosig pc-otherkey virt-uefi virt-uefiimage virt-uefidt virt-uefibad virt-uefigic3 virt-uefipci virt-uefiboot virt-uefihvf virt-uefisata virt-gic3 virt-irqgic3 virt-smash rpi4-smash pc-smash virt-heapsmash rpi4-heapsmash pc-heapsmash virt-kstack rpi4-kstack pc-kstack"}
+RUNS=${RUNS:-"virt virt-el2 rpi4 virt-fault rpi4-fault virt-abort rpi4-abort virt-irq rpi4-irq virt-timer rpi4-timer virt-pmm rpi4-pmm virt-rodata rpi4-rodata virt-nx rpi4-nx virt-null rpi4-null virt-heap rpi4-heap virt-thread rpi4-thread virt-sched rpi4-sched virt-user rpi4-user virt-disk rpi4-disk virt-keyboard virt-shell virt-desktop virt-appwin virt-pci virt-nvme virt-usbkbd virt-usbtablet virt-sata virt-vconsole virt-xhciacpi pc pc-basecpu pc-fullhd pc-pci pc-fault pc-stack pc-pmm pc-rodata pc-nx pc-null pc-guard pc-irq pc-timer pc-ioapic pc-keyboard pc-disk pc-user pc-shell pc-desktop pc-windows pc-appwin pc-poweroff pc-reboot pc-nvme pc-usb pc-usbkbd pc-usbmouse pc-usbtablet pc-usbstick pc-usbboot pc-virtio pc-virtkbd pc-image pc-vhd pc-badsig pc-nosig pc-otherkey virt-uefi virt-uefiimage virt-uefidt virt-uefibad virt-uefigic3 virt-uefipci virt-uefiboot virt-uefihvf virt-uefisata virt-gic3 virt-irqgic3 virt-smash rpi4-smash pc-smash virt-heapsmash rpi4-heapsmash pc-heapsmash virt-kstack rpi4-kstack pc-kstack"}
 LOG_DIR=build/test
 MAKE=${MAKE:-make}
 QEMU_X86=${QEMU_X86:-qemu-system-x86_64}
@@ -1279,10 +1283,10 @@ for run in $RUNS; do
         # The normal kernel: commands typed at its shell must give these answers.
         type_when="$SHELL_PROMPT"
         type_text="$SHELL_INPUT"
-        # (ls also lists HELLO.BIN with its size: added once it is built, below.)
+        # (ls also lists HELLO.BIN and WINDOW.BIN with their sizes: added once built, below.)
         expect=$(printf '%s\n' "$expect" "$(first_program_expect "$board")" \
             "${SHELL_PROMPT}version" "$BANNER" \
-            "$(ls_line CONTROL.TXT)" "$(ls_line HELLO.TXT)" "$(ls_line NOTES.TXT)" "4 files" \
+            "$(ls_line CONTROL.TXT)" "$(ls_line HELLO.TXT)" "$(ls_line NOTES.TXT)" "5 files" \
             "Hello from the Wyrm OS test disk!" \
             "A file with terminal control bytes: ?[2J? must reach the screen as ?[2J?." \
             "[HELLO.BIN exited with code 42]" "Hi there" \
@@ -1337,6 +1341,31 @@ for run in $RUNS; do
             "${SHELL_PROMPT}about" "${SHELL_PROMPT}echo focus back" "focus back")
         screen_pixels="1000,405=f4f4f7 1000,400=c4c4ce 1000,552=ffffff 1000,150=5b7fa6
             816,500=$CONSOLE_BG"
+        timeout=$((timeout + 15))
+        ;;
+    appwin)
+        # desktop, then WINDOW.BIN three times. Without -w it is refused (exit code 1,
+        # SYS_EPERM, and the refusal reported). With -w it opens a 360x140 window, draws
+        # a blue bar and text, and ends; the kernel must close the window. With -w and a
+        # long wait its window stays for the screen dump: the first program window is
+        # centred, its top at 120 (frame 362x173, content 32 below its top), so a window
+        # left open by the earlier run would push it 30 pixels down and to the right.
+        # The dump must show its title bar, its bar, its white content, a set and an
+        # unset pixel of the text's first glyph (H at 16,30, scale 2), and the desktop.
+        type_when="$SHELL_PROMPT"
+        type_text='desktop\nrun WINDOW.BIN\nrun -w WINDOW.BIN\nrun -w WINDOW.BIN 100000000\n'
+        sw=$SCREEN_W sh_=$SCREEN_H chars=66x33
+        [ "$board" = pc ] && sw=1280 sh_=800 chars=66x35
+        wx=$(((sw - 362) / 2)) cx=$(((sw - 362) / 2 + 1)) cy=152
+        expect=$(printf '%s\n' "$expect" "$(first_program_expect "$board")" \
+            "${SHELL_PROMPT}desktop" "Desktop: the console is in a window, $chars characters" \
+            "${SHELL_PROMPT}run WINDOW.BIN" "denied windows" "[WINDOW.BIN exited with code 1]" \
+            "${SHELL_PROMPT}run -w WINDOW.BIN" "WINDOW.BIN: window open" \
+            "[WINDOW.BIN exited with code 0]" "${SHELL_PROMPT}run -w WINDOW.BIN 100000000" \
+            "WINDOW.BIN: waiting")
+        screen_pixels="$((wx + 300)),125=f4f4f7 $((cx + 100)),$((cy + 3))=2f5fa0
+            $((cx + 300)),$((cy + 100))=ffffff $((cx + 16)),$((cy + 30))=1c1c24
+            $((cx + 18)),$((cy + 30))=ffffff $((sw - 6)),400=5b7fa6"
         timeout=$((timeout + 15))
         ;;
     poweroff)
@@ -1503,6 +1532,7 @@ f.seek(n); b = f.read(1); f.seek(n); f.write(bytes([b[0] ^ 1]))' "$refused/WYRM/
     if [ "$variant" = shell ]; then
         expect=$(printf '%s\n' "$expect" \
             "$(printf '%8s  HELLO.BIN' "$(wc -c < "$build_dir/user/HELLO.BIN" | tr -d ' ')")" \
+            "$(printf '%8s  WINDOW.BIN' "$(wc -c < "$build_dir/user/WINDOW.BIN" | tr -d ' ')")" \
             "bogus: unknown command or wrong arguments (try help)")
     fi
 

@@ -9,7 +9,7 @@
 #include "perm.h"
 
 static const char *const perm_names[PERM_COUNT] = {
-    "console", "files", "network", "camera", "microphone",
+    "console", "files", "network", "camera", "microphone", "windows",
 };
 
 const char *perm_name(u32 perm)
