@@ -11,9 +11,10 @@
  */
 
 #include "wm.h"
+#include "lib/stroke.h"
 #include "pointer.h"
 
-#define TEXT_SCALE   2
+#define TEXT_SCALE   WM_TITLE_SCALE
 #define BUTTON_LEFT  12 /* the first button's left edge, from the frame's */
 #define BUTTON_STEP  20 /* from one button to the next */
 #define TITLE_MARGIN 76 /* kept free of title text on each side (the buttons' side) */
@@ -160,23 +161,22 @@ static void draw_window(struct wm *wm, const struct wm_window *w, struct gfx_rec
 	for (s32 i = 0; i < 3; i++)
 		button(s, clip, (s32)close_x(f) + i * BUTTON_STEP, by, colors[i]);
 
-	/* The title, centred, cut to fit between the margins. */
+	/* The title in Wyrm Sans, centred, its capitals' middle on the bar's, cut to the
+	 * characters that fit between the margins. */
 	usize len = 0;
 
 	while (w->title[len])
 		len++;
-	s32 room = f.w - 2 * TITLE_MARGIN, adv = (s32)GFX_TEXT_ADVANCE(TEXT_SCALE);
+	s32 room = f.w - 2 * TITLE_MARGIN;
 
-	if (room < 0)
-		room = 0;
-	if ((s64)len * adv > room)
-		len = (usize)(room / adv);
-	s32 tw = len ? (s32)len * adv - TEXT_SCALE : 0;
+	while (len && (s64)stroke_sans_width(w->title, len, TEXT_SCALE) > room)
+		len--;
+	s32 tw = (s32)stroke_sans_width(w->title, len, TEXT_SCALE);
 	struct gfx_rect bar = {inner.x, inner.y, inner.w, WM_TITLE_H - 1 - WM_BORDER};
 
-	gfx_text(s, gfx_rect_intersect(clip, bar), f.x + (f.w - tw) / 2,
-		 f.y + (WM_TITLE_H - (s32)FONT_HEIGHT * TEXT_SCALE) / 2, w->title, len, TEXT_SCALE,
-		 WM_TITLE_FG);
+	(void)stroke_sans_text(s, gfx_rect_intersect(clip, bar), f.x + (f.w - tw) / 2,
+			       f.y + WM_TITLE_TEXT_Y, w->title, len, TEXT_SCALE, WM_TITLE_FG,
+			       wm->text_scratch);
 
 	/* The content, row by row inside the rounded outline (its bottom corners). */
 	struct gfx_rect c = wm_content_rect(f);

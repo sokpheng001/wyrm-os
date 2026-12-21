@@ -14,17 +14,22 @@
 #define WYRM_WM_H
 
 #include "lib/gfx.h"
+#include "lib/stroke.h"
 #include "types.h"
 
 #ifndef __ASSEMBLY__
 
-#define WM_MAX_WINDOWS 16u
-#define WM_TITLE_MAX   40u		    /* characters of a title kept; longer titles are cut */
-#define WM_TITLE_H     32		    /* title bar height in pixels */
-#define WM_BORDER      1		    /* frame line around the window */
-#define WM_RADIUS      22		    /* corner radius: the "Round" style of docs/DESIGN.md */
-#define WM_MIN_W       (2 * WM_RADIUS + 80) /* smallest frame: room for the buttons */
-#define WM_MIN_H       (WM_TITLE_H + WM_RADIUS + WM_BORDER)
+#define WM_MAX_WINDOWS	16u
+#define WM_TITLE_MAX	40u /* characters of a title kept; longer titles are cut */
+#define WM_TITLE_H	32  /* title bar height in pixels */
+/* The title's text (Wyrm Sans at scale 2, STROKE_CELL_H(2) tall) from the frame's top:
+ * the capitals' middle (y = 12 in the design) on the bar's middle row. */
+#define WM_TITLE_TEXT_Y ((WM_TITLE_H - 1) / 2 - (120 - STROKE_TOP) * STROKE_UNIT_PX * 2 / 1000)
+#define WM_TITLE_SCALE	2
+#define WM_BORDER	1  /* frame line around the window */
+#define WM_RADIUS	22 /* corner radius: the "Round" style of docs/DESIGN.md */
+#define WM_MIN_W	(2 * WM_RADIUS + 80) /* smallest frame: room for the buttons */
+#define WM_MIN_H	(WM_TITLE_H + WM_RADIUS + WM_BORDER)
 
 /* Colours (0x00RRGGBB), light mode. */
 #define WM_TITLE_BG   0xf4f4f7u
@@ -65,6 +70,7 @@ struct wm {
 	 * and its corners, instead of reporting both places as damage. NULL: moves are
 	 * reported as damage. */
 	void (*shown)(void *ctx, struct gfx_rect r);
+	u8 text_scratch[STROKE_SANS_SCRATCH(WM_TITLE_SCALE)]; /* for drawing titles */
 };
 
 /* Start with no windows on surface, the desktop in colour desktop. */

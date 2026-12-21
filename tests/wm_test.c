@@ -105,6 +105,44 @@ static bool matches_model(struct wm *wm)
 	return guards_intact();
 }
 
+/*
+ * Window id's title bar, from past the buttons to the rounded corner, is the bar colour
+ * with the title in Wyrm Sans: centred, cut to fit TITLE_MARGIN from either side (as in
+ * kernel/wm.c), at WM_TITLE_TEXT_Y. Only for a window nothing covers.
+ */
+#define TITLE_MARGIN 76
+
+static bool title_ok(struct wm *wm, u32 id, usize want_len)
+{
+	static u32 ref[SW * WM_TITLE_H];
+	static u8 scratch[STROKE_SANS_SCRATCH(WM_TITLE_SCALE)];
+	const struct wm_window *w = wm_find(wm, id);
+	struct gfx_rect f = w->frame;
+	usize len = 0;
+
+	while (w->title[len])
+		len++;
+	s32 room = f.w - 2 * TITLE_MARGIN;
+
+	while (len && (s64)stroke_sans_width(w->title, len, WM_TITLE_SCALE) > room)
+		len--;
+	if (len != want_len)
+		return printf("title: %zu characters shown, expected %zu\n", len, want_len), false;
+	s32 tw = (s32)stroke_sans_width(w->title, len, WM_TITLE_SCALE);
+	struct gfx_surface r = {ref, (u32)f.w, WM_TITLE_H, (u32)f.w};
+
+	for (s32 i = 0; i < f.w * WM_TITLE_H; i++)
+		ref[i] = WM_TITLE_BG;
+	stroke_sans_text(&r, (struct gfx_rect){0, 0, f.w, WM_TITLE_H - 1}, (f.w - tw) / 2,
+			 WM_TITLE_TEXT_Y, w->title, len, WM_TITLE_SCALE, WM_TITLE_FG, scratch);
+	for (s32 y = f.y + WM_BORDER; y < f.y + WM_TITLE_H - 1; y++)
+		for (s32 x = f.x + 66; x < f.x + f.w - WM_RADIUS; x++)
+			if (surf.pixels[y * (s32)surf.stride + x] !=
+			    ref[(y - f.y) * f.w + (x - f.x)])
+				return printf("title: %d,%d wrong\n", x, y), false;
+	return true;
+}
+
 static void test_holds(void)
 {
 	struct gfx_rect f = {10, 20, 60, 50};
@@ -228,6 +266,7 @@ static void test_windows(void)
 	s32 by = fb.y + WM_TITLE_H / 2;
 
 	check(ink > 20, "windows: no title text");
+	check(title_ok(&wm, b, 5), "windows: title drawn wrong"); /* "Termi": 48 pixels */
 	check(surf.pixels[by * (s32)surf.stride + fb.x + 18] == WM_CLOSE &&
 		  surf.pixels[by * (s32)surf.stride + fb.x + 38] == WM_MINIMISE &&
 		  surf.pixels[by * (s32)surf.stride + fb.x + 58] == WM_MAXIMISE,
@@ -292,6 +331,7 @@ static void test_windows(void)
 	      "open: a long title not cut");
 	redraw_damage(&wm);
 	check(matches_model(&wm), "open: a narrow window drawn wrong");
+	check(title_ok(&wm, c, 0), "open: a narrow window's title not cut to nothing");
 
 	/* At most WM_MAX_WINDOWS. */
 	u32 opened = 0;
@@ -530,10 +570,29 @@ static void test_fast_move(void)
 	check(same_as_full_redraw(&wm) && matches_model(&wm), "fast move: covered window wrong");
 }
 
+/* A title that fits is drawn whole, centred; one character more than fits is cut. */
+static void test_titles(void)
+{
+	static struct wm wm;
+	struct gfx_rect f = {0, 0, 200, 60};
+
+	wm_init(&wm, &surf, DESK);
+	fill_content(0, f);
+	u32 a = wm_open(&wm, f, "Files", content[0]);
+
+	wm_draw(&wm, (struct gfx_rect){0, 0, SW, SH});
+	check(a && title_ok(&wm, a, 5), "titles: a short title not drawn whole");
+	wm_close(&wm, a);
+	a = wm_open(&wm, f, "Terminal", content[0]);
+	wm_draw(&wm, (struct gfx_rect){0, 0, SW, SH});
+	check(a && title_ok(&wm, a, 5), "titles: a long title not cut");
+}
+
 int main(void)
 {
 	test_holds();
 	test_windows();
+	test_titles();
 	test_pointer();
 	test_fast_move();
 	if (failures) {
