@@ -149,11 +149,12 @@ static double seg_cov(double ax, double ay, double bx, double by, bool fa, bool 
 	return side;
 }
 
-/* Coverage (0..255) of pixel px, py by the glyph whose data is p, design x 0 at pixel x0. */
-static int model_at(const u8 *p, double x0, u32 scale, s32 px, s32 py)
+/* Coverage (0..255) of pixel px, py by the glyph whose data is p, design x 0 at pixel x0,
+ * its strokes width / 100 units wide. */
+static int model_at(const u8 *p, double x0, u32 scale, u32 width, s32 px, s32 py)
 {
 	double u = scale * STROKE_UNIT_PX / 1000.0; /* pixels per tenth of a unit */
-	double hw = scale * STROKE_WIDTH * STROKE_UNIT_PX / 20000.0;
+	double hw = scale * width * STROKE_UNIT_PX / 20000.0;
 	double best = 0;
 
 	while (*p != STROKE_END_GLYPH) {
@@ -183,7 +184,7 @@ static int model_at(const u8 *p, double x0, u32 scale, s32 px, s32 py)
 
 static int model(unsigned char c, u32 scale, s32 px, s32 py)
 {
-	return model_at(glyph(c), STROKE_LEFT * scale / 10.0, scale, px, py);
+	return model_at(glyph(c), STROKE_LEFT * scale / 10.0, scale, STROKE_WIDTH, px, py);
 }
 
 /* Every glyph at every scale, white on black (so a pixel's blue is its coverage). */
@@ -261,6 +262,18 @@ static void test_blend(void)
 /* Clipping: drawing inside a clip equals drawing everything, then keeping the clip. */
 typedef bool (*draw_fn)(struct gfx_surface *dst, struct gfx_rect clip, s32 x, s32 y, const char *s,
 			usize len, u32 scale, u32 color, u8 *scratch);
+
+static bool sans_regular(struct gfx_surface *dst, struct gfx_rect clip, s32 x, s32 y, const char *s,
+			 usize len, u32 scale, u32 color, u8 *scratch)
+{
+	return stroke_sans_text(dst, clip, x, y, s, len, scale, STROKE_REGULAR, color, scratch);
+}
+
+static bool sans_bold(struct gfx_surface *dst, struct gfx_rect clip, s32 x, s32 y, const char *s,
+		      usize len, u32 scale, u32 color, u8 *scratch)
+{
+	return stroke_sans_text(dst, clip, x, y, s, len, scale, STROKE_BOLD, color, scratch);
+}
 
 static void test_clip(draw_fn draw)
 {
@@ -373,11 +386,13 @@ static void test_sans_data(void)
 
 /* All the characters in lines of proportional text at every scale, against the model with
  * the same pen positions, each glyph blended over the ones before. */
-static void test_sans_model(void)
+static void test_sans_model(u32 weight)
 {
 	static u8 scratch[STROKE_SANS_SCRATCH(STROKE_SCALE_MAX)];
 	char line[32];
 	int worst = 0;
+	bool bold = weight == STROKE_BOLD;
+	u32 width = bold ? 232 : 145, bear = bold ? 4 : 0; /* stroke, extra each side */
 
 	for (u32 scale = 1; scale <= STROKE_SCALE_MAX; scale++)
 		for (unsigned from = STROKE_FIRST; from <= STROKE_LAST; from += 24) {
@@ -386,12 +401,12 @@ static void test_sans_model(void)
 			for (unsigned c = from; c <= STROKE_LAST && len < 24; c++)
 				line[len++] = (char)c;
 			line[len++] = (char)0x90; /* no glyph: '?' */
-			u32 w = stroke_sans_width(line, len, scale);
+			u32 w = stroke_sans_width(line, len, scale, weight);
 			s32 h = (s32)STROKE_CELL_H(scale), sw = (s32)w + 12, x = 5;
 			struct test_surface t = make((u32)sw, (u32)h, 0);
 			static int want[1400 * 80];
 
-			check(stroke_sans_text(&t.s, R(0, 0, sw, h), x, 0, line, len, scale,
+			check(stroke_sans_text(&t.s, R(0, 0, sw, h), x, 0, line, len, scale, weight,
 					       0xffffff, scratch),
 			      "sans: refused a good call");
 			for (s32 i = 0; i < sw * h; i++)
@@ -403,12 +418,13 @@ static void test_sans_model(void)
 				u32 k = (u >= STROKE_FIRST && u <= STROKE_LAST ? u : '?') -
 					STROKE_FIRST;
 				const u8 *g = stroke_sans_data + stroke_sans_start[k];
-				s64 adv = (s64)stroke_sans_advance[k] * scale * STROKE_UNIT_PX *
-					  256 / 1000;
+				u32 tenths = stroke_sans_advance[k] + (u == ' ' ? 0 : 2 * bear);
+				s64 adv = (s64)tenths * scale * STROKE_UNIT_PX * 256 / 1000;
+				double x0 = pen / 256.0 + bear * scale * STROKE_UNIT_PX / 1000.0;
 
 				for (s32 py = 0; py < h; py++)
 					for (s32 px = 0; px < sw; px++) {
-						int a = model_at(g, pen / 256.0, scale, px, py);
+						int a = model_at(g, x0, scale, width, px, py);
 						int *o = &want[py * sw + px];
 
 						if (a)
@@ -444,23 +460,29 @@ static void test_sans_guards(void)
 	struct test_surface t = make(100, 100, 0x123456);
 	bool same = true;
 
-	check(stroke_sans_width("", 0, 3) == 0 && stroke_sans_width("A", 1, 0) == 0 &&
-		  stroke_sans_width("A", 1, STROKE_SCALE_MAX + 1) == 0 &&
-		  stroke_sans_width(" ", 1, 1) == 3 && stroke_sans_width("ll", 2, 5) == 14,
+	u32 rg = STROKE_REGULAR, bd = STROKE_BOLD;
+
+	check(stroke_sans_width("", 0, 3, rg) == 0 && stroke_sans_width("A", 1, 0, rg) == 0 &&
+		  stroke_sans_width("A", 1, STROKE_SCALE_MAX + 1, bd) == 0 &&
+		  stroke_sans_width("A", 1, 3, 2) == 0 && stroke_sans_width(" ", 1, 1, rg) == 3 &&
+		  stroke_sans_width(" ", 1, 1, bd) == 3 &&
+		  stroke_sans_width("ll", 2, 5, rg) == 14 &&
+		  stroke_sans_width("ll", 2, 5, bd) == 19,
 	      "sans: width wrong");
-	check(!stroke_sans_text(&t.s, R(0, 0, 100, 100), 0, 0, "A", 1, 0, 0, scratch) &&
-		  !stroke_sans_text(&t.s, R(0, 0, 100, 100), 0, 0, "A", 1, STROKE_SCALE_MAX + 1, 0,
-				    scratch),
-	      "sans: bad scale accepted");
+	check(!stroke_sans_text(&t.s, R(0, 0, 100, 100), 0, 0, "A", 1, 0, rg, 0, scratch) &&
+		  !stroke_sans_text(&t.s, R(0, 0, 100, 100), 0, 0, "A", 1, STROKE_SCALE_MAX + 1, bd,
+				    0, scratch) &&
+		  !stroke_sans_text(&t.s, R(0, 0, 100, 100), 0, 0, "A", 1, 3, 2, 0, scratch),
+	      "sans: bad scale or weight accepted");
 	for (s32 y = 0; y < 100; y++)
 		for (s32 x = 0; x < 100; x++)
 			same = same && at(&t, x, y) == 0x123456u;
 	check(same, "sans: a refused call drew");
-	stroke_sans_text(&t.s, R(0, 0, 100, 100), -2000000000, 5, "ABCDEF", 6, 8, 0, scratch);
-	stroke_sans_text(&t.s, R(0, 0, 100, 100), 2000000000, 5, "ABCDEF", 6, 8, 0, scratch);
-	stroke_sans_text(&t.s, R(0, 0, 100, 100), 5, -2000000000, "ABCDEF", 6, 8, 0, scratch);
-	stroke_sans_text(&t.s, R(0, 0, 100, 100), 5, 2000000000, "ABCDEF", 6, 8, 0, scratch);
-	stroke_sans_text(&t.s, R(-50, -50, 400, 400), -30, -40, "WWWWWWWW", 8, 8, 0, scratch);
+	stroke_sans_text(&t.s, R(0, 0, 100, 100), -2000000000, 5, "ABCDEF", 6, 8, bd, 0, scratch);
+	stroke_sans_text(&t.s, R(0, 0, 100, 100), 2000000000, 5, "ABCDEF", 6, 8, bd, 0, scratch);
+	stroke_sans_text(&t.s, R(0, 0, 100, 100), 5, -2000000000, "ABCDEF", 6, 8, bd, 0, scratch);
+	stroke_sans_text(&t.s, R(0, 0, 100, 100), 5, 2000000000, "ABCDEF", 6, 8, bd, 0, scratch);
+	stroke_sans_text(&t.s, R(-50, -50, 400, 400), -30, -40, "WWWWWWWW", 8, 8, bd, 0, scratch);
 	check(guards_intact(&t), "sans: write outside the surface");
 	free(t.buf);
 }
@@ -471,9 +493,11 @@ int main(void)
 	test_model();
 	test_blend();
 	test_clip(stroke_text);
-	test_clip(stroke_sans_text);
+	test_clip(sans_regular);
+	test_clip(sans_bold);
 	test_sans_data();
-	test_sans_model();
+	test_sans_model(STROKE_REGULAR);
+	test_sans_model(STROKE_BOLD);
 	test_sans_guards();
 	test_guards();
 	if (failures) {

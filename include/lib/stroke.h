@@ -66,26 +66,37 @@ bool stroke_text(struct gfx_surface *dst, struct gfx_rect clip, s32 x, s32 y, co
 bool stroke_glyph(u8 *cov, char c, u32 scale);
 
 /*
- * Proportional text (the desktop's Wyrm Sans): each character as wide as its own
- * advance, at most STROKE_SANS_ADV_MAX tenths of a unit, so at most STROKE_SANS_BOX_W
- * pixels are worked on for one glyph (one more on either side for smooth edges).
+ * Proportional text (the desktop's Wyrm Sans) in two weights. Regular: each character as
+ * wide as its own advance, at most STROKE_SANS_ADV_MAX tenths of a unit. Bold: strokes
+ * STROKE_BOLD_WIDTH / 100 units wide (1.6 times), and every glyph but the space
+ * STROKE_BOLD_BEAR tenths wider on either side, so the space between letters stays the
+ * same (the approved samples' rule: half the stroke width plus 0.45 units each side). At
+ * most STROKE_SANS_BOX_W pixels are worked on for one glyph (one more on either side
+ * for smooth edges).
  */
-#define STROKE_SANS_ADV_MAX	   112
-#define STROKE_SANS_BOX_W(scale)   (STROKE_SANS_ADV_MAX * STROKE_UNIT_PX * (scale) / 1000u + 4u)
+#define STROKE_REGULAR	    0u
+#define STROKE_BOLD	    1u
+#define STROKE_BOLD_WIDTH   232 /* 2.32 units */
+#define STROKE_BOLD_BEAR    4	/* (2.32 - 1.45) / 2, in tenths */
+#define STROKE_SANS_ADV_MAX 112
+#define STROKE_SANS_BOX_W(scale)                                                                   \
+	((STROKE_SANS_ADV_MAX + 2 * STROKE_BOLD_BEAR) * STROKE_UNIT_PX * (scale) / 1000u + 4u)
 #define STROKE_SANS_SCRATCH(scale) (STROKE_SANS_BOX_W(scale) * STROKE_CELL_H(scale))
 
-/* Pixels the len characters of s take in the proportional Wyrm Sans at scale (0 for a bad
- * scale; at most 0xffffffff). Characters without a glyph count as '?'. */
-u32 stroke_sans_width(const char *s, usize len, u32 scale);
+/* Pixels the len characters of s take in the proportional Wyrm Sans at scale in weight
+ * (STROKE_REGULAR or STROKE_BOLD; 0 for a bad scale or weight; at most 0xffffffff).
+ * Characters without a glyph count as '?'. */
+u32 stroke_sans_width(const char *s, usize len, u32 scale, u32 weight);
 
 /*
- * As stroke_text, in the proportional Wyrm Sans: the first character's left edge at x,
+ * As stroke_text, in the proportional Wyrm Sans in weight (false, drawing nothing, for a
+ * bad scale or weight): the first character's left edge at x,
  * each next one its advance further (positions kept in 1/256 pixel, so the text is as
  * wide as stroke_sans_width says), STROKE_CELL_H(scale) pixels tall from y. scratch
  * holds STROKE_SANS_SCRATCH(scale) bytes.
  */
 bool stroke_sans_text(struct gfx_surface *dst, struct gfx_rect clip, s32 x, s32 y, const char *s,
-		      usize len, u32 scale, u32 color, u8 *scratch);
+		      usize len, u32 scale, u32 weight, u32 color, u8 *scratch);
 
 /* bg moved toward fg by a / 255, each 8-bit channel rounded to nearest. */
 u32 stroke_blend(u32 bg, u32 fg, u32 a);

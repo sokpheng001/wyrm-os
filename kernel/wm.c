@@ -169,14 +169,14 @@ static void draw_window(struct wm *wm, const struct wm_window *w, struct gfx_rec
 		len++;
 	s32 room = f.w - 2 * TITLE_MARGIN;
 
-	while (len && (s64)stroke_sans_width(w->title, len, TEXT_SCALE) > room)
+	while (len && (s64)stroke_sans_width(w->title, len, TEXT_SCALE, STROKE_REGULAR) > room)
 		len--;
-	s32 tw = (s32)stroke_sans_width(w->title, len, TEXT_SCALE);
+	s32 tw = (s32)stroke_sans_width(w->title, len, TEXT_SCALE, STROKE_REGULAR);
 	struct gfx_rect bar = {inner.x, inner.y, inner.w, WM_TITLE_H - 1 - WM_BORDER};
 
 	(void)stroke_sans_text(s, gfx_rect_intersect(clip, bar), f.x + (f.w - tw) / 2,
-			       f.y + WM_TITLE_TEXT_Y, w->title, len, TEXT_SCALE, WM_TITLE_FG,
-			       wm->text_scratch);
+			       f.y + WM_TITLE_TEXT_Y, w->title, len, TEXT_SCALE, STROKE_REGULAR,
+			       WM_TITLE_FG, wm->text_scratch);
 
 	/* The content, row by row inside the rounded outline (its bottom corners). */
 	struct gfx_rect c = wm_content_rect(f);

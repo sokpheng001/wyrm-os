@@ -124,17 +124,18 @@ static bool title_ok(struct wm *wm, u32 id, usize want_len)
 		len++;
 	s32 room = f.w - 2 * TITLE_MARGIN;
 
-	while (len && (s64)stroke_sans_width(w->title, len, WM_TITLE_SCALE) > room)
+	while (len && (s64)stroke_sans_width(w->title, len, WM_TITLE_SCALE, STROKE_REGULAR) > room)
 		len--;
 	if (len != want_len)
 		return printf("title: %zu characters shown, expected %zu\n", len, want_len), false;
-	s32 tw = (s32)stroke_sans_width(w->title, len, WM_TITLE_SCALE);
+	s32 tw = (s32)stroke_sans_width(w->title, len, WM_TITLE_SCALE, STROKE_REGULAR);
 	struct gfx_surface r = {ref, (u32)f.w, WM_TITLE_H, (u32)f.w};
 
 	for (s32 i = 0; i < f.w * WM_TITLE_H; i++)
 		ref[i] = WM_TITLE_BG;
 	stroke_sans_text(&r, (struct gfx_rect){0, 0, f.w, WM_TITLE_H - 1}, (f.w - tw) / 2,
-			 WM_TITLE_TEXT_Y, w->title, len, WM_TITLE_SCALE, WM_TITLE_FG, scratch);
+			 WM_TITLE_TEXT_Y, w->title, len, WM_TITLE_SCALE, STROKE_REGULAR,
+			 WM_TITLE_FG, scratch);
 	for (s32 y = f.y + WM_BORDER; y < f.y + WM_TITLE_H - 1; y++)
 		for (s32 x = f.x + 66; x < f.x + f.w - WM_RADIUS; x++)
 			if (surf.pixels[y * (s32)surf.stride + x] !=

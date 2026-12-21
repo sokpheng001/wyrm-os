@@ -187,7 +187,7 @@ Each step is checked by boot runs with screen dumps.
 - [x] Drawing, part 3c-2: the console uses the fixed-width Wyrm Sans from scale 3 up; a boot run with a screen check
 - [x] Drawing, part 3d-1: Wyrm Sans spaced to each letter's width (the desktop's text): its own data from the same skeletons (no console serifs on i, j, l, I, J, 1), measured and drawn at positions kept in 1/256 pixel; host-tested against a model
 - [x] Drawing, part 3d-2: window titles in the proportional Wyrm Sans
-- [ ] Drawing, part 3d-3: Bold for Wyrm Sans (a heavier stroke with wider advances)
+- [x] Drawing, part 3d-3: Bold for Wyrm Sans (a heavier stroke with wider advances)
 - [ ] Drawing, part 3d-4: the other approved families (Wyrm Rounded, Serif and Simple), Regular and Bold, from the same skeletons
 - [x] Screen mode: the loader picks the display's own size (its EDID's preferred timing) from the modes the firmware offers (GOP), up to 3840x2160, instead of the default; a boot run on a 1920x1080 display
 - [x] Windows, part 1a: a window manager in memory: windows with a title bar (buttons on the left, the title centred) and rounded corners in the approved look, a stacking order (open, raise, move, close), drawing clipped to each window, and only changed parts redrawn; host-tested against a pixel model

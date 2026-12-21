@@ -108,13 +108,13 @@ static void cover(u8 *cov, s32 cw, s32 ch, const struct seg *g, s64 hw)
 }
 
 /* The coverage of the glyph whose data starts at p in a cw x ch box, design x 0 lying x0
- * (1/256 pixel) from the box's left edge. */
-static void glyph_cov(u8 *cov, s32 cw, s32 ch, const u8 *p, s64 x0, u32 scale)
+ * (1/256 pixel) from the box's left edge, its strokes width / 100 units wide. */
+static void glyph_cov(u8 *cov, s32 cw, s32 ch, const u8 *p, s64 x0, u32 scale, u32 width)
 {
 	for (s32 i = 0; i < cw * ch; i++)
 		cov[i] = 0;
 
-	s64 hw = (s64)scale * STROKE_WIDTH * STROKE_UNIT_PX * F / 20000;
+	s64 hw = (s64)scale * width * STROKE_UNIT_PX * F / 20000;
 
 	while (*p != STROKE_END_GLYPH) {
 		/* One stroke: its points up to STROKE_END_LINE. */
@@ -155,7 +155,7 @@ bool stroke_glyph(u8 *cov, char c, u32 scale)
 		return false;
 	glyph_cov(cov, (s32)STROKE_CELL_W(scale), (s32)STROKE_CELL_H(scale),
 		  stroke_font_data + stroke_font_start[index_of(c)],
-		  (s64)STROKE_LEFT * scale * F / 10, scale);
+		  (s64)STROKE_LEFT * scale * F / 10, scale, STROKE_WIDTH);
 	return true;
 }
 
@@ -218,21 +218,31 @@ bool stroke_text(struct gfx_surface *dst, struct gfx_rect clip, s32 x, s32 y, co
 	return true;
 }
 
-/* A proportional glyph's advance, in 1/256 pixel. */
-static s64 sans_advance(u32 index, u32 scale)
+/* A proportional glyph's advance in weight, in 1/256 pixel (a space keeps its width). */
+static s64 sans_advance(u32 index, u32 scale, u32 weight)
 {
-	return (s64)stroke_sans_advance[index] * scale * STROKE_UNIT_PX * F / 1000;
+	u32 tenths = stroke_sans_advance[index];
+
+	if (weight == STROKE_BOLD && index != ' ' - STROKE_FIRST)
+		tenths += 2 * STROKE_BOLD_BEAR;
+	return (s64)tenths * scale * STROKE_UNIT_PX * F / 1000;
 }
 
-u32 stroke_sans_width(const char *s, usize len, u32 scale)
+static bool sans_args_ok(u32 scale, u32 weight)
 {
-	if (scale == 0 || scale > STROKE_SCALE_MAX)
+	return scale >= 1 && scale <= STROKE_SCALE_MAX &&
+	       (weight == STROKE_REGULAR || weight == STROKE_BOLD);
+}
+
+u32 stroke_sans_width(const char *s, usize len, u32 scale, u32 weight)
+{
+	if (!sans_args_ok(scale, weight))
 		return 0;
 
 	u64 pen = 0;
 
 	for (usize i = 0; i < len; i++) {
-		pen += (u64)sans_advance(index_of(s[i]), scale);
+		pen += (u64)sans_advance(index_of(s[i]), scale, weight);
 		if (pen >= (u64)0xffffffffu * F)
 			return 0xffffffffu;
 	}
@@ -240,18 +250,22 @@ u32 stroke_sans_width(const char *s, usize len, u32 scale)
 }
 
 bool stroke_sans_text(struct gfx_surface *dst, struct gfx_rect clip, s32 x, s32 y, const char *s,
-		      usize len, u32 scale, u32 color, u8 *scratch)
+		      usize len, u32 scale, u32 weight, u32 color, u8 *scratch)
 {
-	if (scale == 0 || scale > STROKE_SCALE_MAX)
+	if (!sans_args_ok(scale, weight))
 		return false;
 
 	struct gfx_rect lim = gfx_rect_intersect(clip, gfx_surface_rect(dst));
 	s32 ch = (s32)STROKE_CELL_H(scale);
+	bool bold = weight == STROKE_BOLD;
+	u32 width = bold ? STROKE_BOLD_WIDTH : STROKE_WIDTH;
+	/* Bold glyphs sit STROKE_BOLD_BEAR further in, for their wider strokes. */
+	s64 shift = bold ? (s64)STROKE_BOLD_BEAR * scale * STROKE_UNIT_PX * F / 1000 : 0;
 	s64 pen = (s64)x * F; /* the glyph's left edge, in 1/256 pixel */
 
-	for (usize i = 0; i < len; pen += sans_advance(index_of(s[i]), scale), i++) {
+	for (usize i = 0; i < len; pen += sans_advance(index_of(s[i]), scale, weight), i++) {
 		u32 k = index_of(s[i]);
-		s64 adv = sans_advance(k, scale);
+		s64 adv = sans_advance(k, scale, weight);
 		/* Whole pixels from one left of the glyph to one right of it, so the smooth
 		 * edges of ink near either side are kept. */
 		s64 left = (pen >= 0 ? pen / F : -((-pen + F - 1) / F)) - 1;
@@ -266,8 +280,8 @@ bool stroke_sans_text(struct gfx_surface *dst, struct gfx_rect clip, s32 x, s32 
 
 		if (gfx_rect_empty(gfx_rect_intersect(box, lim)))
 			continue;
-		glyph_cov(scratch, bw, ch, stroke_sans_data + stroke_sans_start[k], frac + F,
-			  scale);
+		glyph_cov(scratch, bw, ch, stroke_sans_data + stroke_sans_start[k],
+			  frac + F + shift, scale, width);
 		put(dst, lim, scratch, box, color);
 	}
 	return true;
