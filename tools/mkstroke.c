@@ -146,9 +146,36 @@ static const char *const glyphs[LAST - FIRST + 1] = {
     /* '~' */ "M1.8 14.5 Q3.2 12.5 5 13.8 Q6.8 15.1 8.2 13.1",
 };
 
+/*
+ * The proportional Wyrm Sans (letters spaced to their own width, for the desktop) uses
+ * the same skeletons, except these: the console's serifs on i, j, l, I, J and 1 keep
+ * them apart in a grid of equal cells, but spaced text does not need them.
+ */
+static const struct {
+	char ch;
+	const char *skeleton;
+} sans_own[] = {
+    {'1', "M2.8 8.4 L5.6 6 L5.6 18"},
+    {'I', "M5 6 L5 18"},
+    {'J', "M7 6 L7 15 Q7 18 4.3 18 Q2.4 18 1.6 16.4"},
+    {'i', "M5 10 L5 18 M5 6.2 L5 7.4"},
+    {'j', "M6 10 L6 19.5 Q6 22 3.5 22 Q2.5 22 1.8 21.4 M6 6.2 L6 7.4"},
+    {'l', "M5 5 L5 18"},
+};
+
+/*
+ * Spacing of the proportional Wyrm Sans, in tenths of a unit: each glyph's ink (its
+ * stroke centres) gets SANS_BEAR on either side, half the stroke width (1.45) plus 0.45
+ * of air, and a space is SANS_SPACE wide.
+ */
+#define SANS_BEAR  12
+#define SANS_SPACE 40
+
 /* One stroke being built: its points in design units. */
 static double px[MAX_PTS], py[MAX_PTS];
 static int npts;
+/* Added to every x as it is written, in tenths (moves a proportional glyph). */
+static int shift_x;
 
 static unsigned char out[65536];
 static size_t nout;
@@ -181,7 +208,12 @@ static void flush(char ch)
 		int last_x = -1, last_y = -1, kept = 0;
 
 		for (int i = 0; i < npts; i++) {
-			int x = tenths(px[i], ch), y = tenths(py[i], ch);
+			int x = tenths(px[i], ch) + shift_x, y = tenths(py[i], ch);
+
+			if (x < 0 || x >= END_GLYPH) {
+				fprintf(stderr, "mkstroke: '%c' moved outside 0..25.3\n", ch);
+				exit(1);
+			}
 
 			if (x == last_x && y == last_y)
 				continue; /* a repeated point adds nothing */
@@ -376,9 +408,52 @@ static void glyph(char ch, const char *s)
 	emit(END_GLYPH);
 }
 
+/* The skeleton of c in the proportional Wyrm Sans. */
+static const char *sans_skeleton(int c)
+{
+	for (size_t i = 0; i < sizeof(sans_own) / sizeof(sans_own[0]); i++)
+		if (sans_own[i].ch == c)
+			return sans_own[i].skeleton;
+	return glyphs[c - FIRST];
+}
+
+/* The smallest and largest x (tenths) of the glyph written from out[from] on. */
+static void ink(size_t from, int *lo, int *hi)
+{
+	*lo = END_GLYPH;
+	*hi = -1;
+	for (size_t i = from; out[i] != END_GLYPH; i++) {
+		if (out[i] == END_LINE)
+			continue;
+		if (out[i] < *lo)
+			*lo = out[i];
+		if (out[i] > *hi)
+			*hi = out[i];
+		i++; /* past y */
+	}
+}
+
+static void table(FILE *f, const char *type, const char *name, const size_t *v, size_t n,
+		  int per_line)
+{
+	fprintf(f, "const %s %s[STROKE_LAST - STROKE_FIRST + 1] = {", type, name);
+	for (size_t i = 0; i < n; i++)
+		fprintf(f, "%s%zu,", i % (size_t)per_line ? " " : "\n    ", v[i]);
+	fprintf(f, "\n};\n\n");
+}
+
+static void bytes(FILE *f, const char *name, size_t from, size_t to)
+{
+	fprintf(f, "const u8 %s[%zu] = {", name, to - from);
+	for (size_t i = from; i < to; i++)
+		fprintf(f, "%s%d,", (i - from) % 16 ? " " : "\n    ", out[i]);
+	fprintf(f, "\n};\n\n");
+}
+
 int main(int argc, char **argv)
 {
-	size_t start[LAST - FIRST + 1];
+	size_t start[LAST - FIRST + 1], sans_start[LAST - FIRST + 1];
+	size_t advance[LAST - FIRST + 1];
 
 	if (argc != 2) {
 		fprintf(stderr, "usage: mkstroke OUT.c\n");
@@ -389,6 +464,29 @@ int main(int argc, char **argv)
 		glyph((char)c, glyphs[c - FIRST]);
 	}
 
+	/* The proportional glyphs: drawn once to measure their ink, then again moved so
+	 * the ink starts SANS_BEAR from the left. */
+	size_t sans_from = nout;
+
+	for (int c = FIRST; c <= LAST; c++) {
+		size_t at = nout;
+		int lo, hi;
+
+		glyph((char)c, sans_skeleton(c));
+		if (c == ' ') {
+			sans_start[0] = at - sans_from;
+			advance[0] = SANS_SPACE;
+			continue;
+		}
+		ink(at, &lo, &hi);
+		nout = at;
+		shift_x = SANS_BEAR - lo;
+		glyph((char)c, sans_skeleton(c));
+		shift_x = 0;
+		sans_start[c - FIRST] = at - sans_from;
+		advance[c - FIRST] = (size_t)(hi - lo + 2 * SANS_BEAR);
+	}
+
 	FILE *f = fopen(argv[1], "w");
 
 	if (!f) {
@@ -396,20 +494,20 @@ int main(int argc, char **argv)
 		return 1;
 	}
 	fprintf(
-	    f,
-	    "/*\n * Project: Wyrm OS\n * Date: 2026-12-21\n * Authors: kwan, oda, sokpheng001\n"
-	    " *\n * The fixed-width Wyrm Sans as strokes, made by tools/mkstroke.c from the\n"
-	    " * letter skeletons there (do not edit: change those and run make stroke-font).\n"
-	    " * Each glyph is a list of strokes, each a list of x, y points in tenths of a unit\n"
-	    " * of a 10-unit-wide cell, ended by STROKE_END_LINE; STROKE_END_GLYPH ends the\n"
-	    " * glyph.\n */\n\n#include \"lib/stroke.h\"\n\n/* clang-format off */\n");
-	fprintf(f, "const u16 stroke_font_start[STROKE_LAST - STROKE_FIRST + 1] = {");
-	for (int i = 0; i <= LAST - FIRST; i++)
-		fprintf(f, "%s%zu,", i % 12 ? " " : "\n    ", start[i]);
-	fprintf(f, "\n};\n\nconst u8 stroke_font_data[%zu] = {", nout);
-	for (size_t i = 0; i < nout; i++)
-		fprintf(f, "%s%d,", i % 16 ? " " : "\n    ", out[i]);
-	fprintf(f, "\n};\n/* clang-format on */\n");
+	    f, "/*\n * Project: Wyrm OS\n * Date: 2026-12-21\n * Authors: kwan, oda, sokpheng001\n"
+	       " *\n * Wyrm Sans as strokes, made by tools/mkstroke.c from the letter skeletons\n"
+	       " * there (do not edit: change those and run make stroke-font): the fixed-width\n"
+	       " * version (stroke_font_*) and the proportional one (stroke_sans_*). Each glyph\n"
+	       " * is a list of strokes, each a list of x, y points in tenths of a unit, ended by\n"
+	       " * STROKE_END_LINE; STROKE_END_GLYPH ends the glyph. A proportional glyph is\n"
+	       " * stroke_sans_advance tenths wide, its ink inside.\n */\n\n"
+	       "#include \"lib/stroke.h\"\n\n/* clang-format off */\n");
+	table(f, "u16", "stroke_font_start", start, LAST - FIRST + 1, 12);
+	bytes(f, "stroke_font_data", 0, sans_from);
+	table(f, "u16", "stroke_sans_start", sans_start, LAST - FIRST + 1, 12);
+	table(f, "u8", "stroke_sans_advance", advance, LAST - FIRST + 1, 16);
+	bytes(f, "stroke_sans_data", sans_from, nout);
+	fprintf(f, "/* clang-format on */\n");
 	if (fclose(f) != 0) {
 		perror(argv[1]);
 		return 1;

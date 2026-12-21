@@ -185,7 +185,10 @@ Each step is checked by boot runs with screen dumps.
 - [x] Drawing, part 3b: the console's text size follows the screen (the largest scale that still gives 64 x 30 characters), so text stays readable on high-resolution screens
 - [x] Drawing, part 3c-1: our own stroke fonts (docs/DESIGN.md, Typography): the fixed-width Wyrm Sans stored as lines and curves (lib/stroke_font.c, made by tools/mkstroke.c) and drawn with smooth edges at any size, in integers only; host-tested against a floating-point model
 - [x] Drawing, part 3c-2: the console uses the fixed-width Wyrm Sans from scale 3 up; a boot run with a screen check
-- [ ] Drawing, part 3d: text spaced to each letter's width, and Bold, in the four approved families (Wyrm Sans, Rounded, Serif, Simple); window titles in Wyrm Sans
+- [x] Drawing, part 3d-1: Wyrm Sans spaced to each letter's width (the desktop's text): its own data from the same skeletons (no console serifs on i, j, l, I, J, 1), measured and drawn at positions kept in 1/256 pixel; host-tested against a model
+- [ ] Drawing, part 3d-2: window titles in the proportional Wyrm Sans
+- [ ] Drawing, part 3d-3: Bold for Wyrm Sans (a heavier stroke with wider advances)
+- [ ] Drawing, part 3d-4: the other approved families (Wyrm Rounded, Serif and Simple), Regular and Bold, from the same skeletons
 - [x] Screen mode: the loader picks the display's own size (its EDID's preferred timing) from the modes the firmware offers (GOP), up to 3840x2160, instead of the default; a boot run on a 1920x1080 display
 - [x] Windows, part 1a: a window manager in memory: windows with a title bar (buttons on the left, the title centred) and rounded corners in the approved look, a stacking order (open, raise, move, close), drawing clipped to each window, and only changed parts redrawn; host-tested against a pixel model
 - [x] Windows, part 1b: the windows on the screen: the shell command `desktop` draws the desktop through the back buffer with the pointer above it and moves the text console into a window; boot runs with a screen dump

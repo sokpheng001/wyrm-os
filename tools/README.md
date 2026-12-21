@@ -19,8 +19,9 @@ Host tools used by the build (compiled with the host's C compiler into `build/ho
   512-byte footer with the size, the CHS geometry from the specification's appendix, a
   checksum and a unique ID hashed from the image (new for each image, the same for the same
   image). Usage: `mkvhd IMAGE VHD`. Checked by `tests/vhd_test.sh`.
-- `mkstroke.c`: the letter skeletons of the fixed-width Wyrm Sans (lines, quadratic curves
-  and superellipse bowls) and the program that flattens them into `lib/stroke_font.c`.
+- `mkstroke.c`: the letter skeletons of Wyrm Sans (lines, quadratic curves and superellipse
+  bowls) and the program that flattens them into `lib/stroke_font.c`: the fixed-width
+  version for the console and the proportional one, each glyph moved and given its advance.
   Usage: `make stroke-font` (or `mkstroke OUTPUT.c`). `tests/stroke_test.sh` fails if the
   committed file differs from what it makes.
 - `slhsign.c`: the boot chain's SLH-DSA-SHAKE-256s keys and signatures, with the same

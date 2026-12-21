@@ -149,12 +149,12 @@ static double seg_cov(double ax, double ay, double bx, double by, bool fa, bool 
 	return side;
 }
 
-static int model(unsigned char c, u32 scale, s32 px, s32 py)
+/* Coverage (0..255) of pixel px, py by the glyph whose data is p, design x 0 at pixel x0. */
+static int model_at(const u8 *p, double x0, u32 scale, s32 px, s32 py)
 {
 	double u = scale * STROKE_UNIT_PX / 1000.0; /* pixels per tenth of a unit */
 	double hw = scale * STROKE_WIDTH * STROKE_UNIT_PX / 20000.0;
 	double best = 0;
-	const u8 *p = glyph(c);
 
 	while (*p != STROKE_END_GLYPH) {
 		usize n = 0;
@@ -164,9 +164,9 @@ static int model(unsigned char c, u32 scale, s32 px, s32 py)
 		bool closed = n > 2 && p[0] == p[2 * n - 2] && p[1] == p[2 * n - 1];
 
 		for (usize i = 0; i + 1 < n; i++) {
-			double ax = p[2 * i] * u + STROKE_LEFT * scale / 10.0;
+			double ax = p[2 * i] * u + x0;
 			double ay = (p[2 * i + 1] - STROKE_TOP) * u;
-			double bx = p[2 * i + 2] * u + STROKE_LEFT * scale / 10.0;
+			double bx = p[2 * i + 2] * u + x0;
 			double by = (p[2 * i + 3] - STROKE_TOP) * u;
 			double v = seg_cov(ax, ay, bx, by, i == 0 && !closed, i + 2 == n && !closed,
 					   px + 0.5, py + 0.5, hw);
@@ -179,6 +179,11 @@ static int model(unsigned char c, u32 scale, s32 px, s32 py)
 	double s = floor(best * 256);
 
 	return s > 255 ? 255 : (int)s;
+}
+
+static int model(unsigned char c, u32 scale, s32 px, s32 py)
+{
+	return model_at(glyph(c), STROKE_LEFT * scale / 10.0, scale, px, py);
 }
 
 /* Every glyph at every scale, white on black (so a pixel's blue is its coverage). */
@@ -254,9 +259,12 @@ static void test_blend(void)
 }
 
 /* Clipping: drawing inside a clip equals drawing everything, then keeping the clip. */
-static void test_clip(void)
+typedef bool (*draw_fn)(struct gfx_surface *dst, struct gfx_rect clip, s32 x, s32 y, const char *s,
+			usize len, u32 scale, u32 color, u8 *scratch);
+
+static void test_clip(draw_fn draw)
 {
-	static u8 scratch[STROKE_SCRATCH(3)];
+	static u8 scratch[STROKE_SANS_SCRATCH(3)];
 	const char *s = "Hello, Wyrm OS {~}";
 	usize len = 18;
 	u32 seed = 7;
@@ -273,8 +281,8 @@ static void test_clip(void)
 		struct gfx_rect clip = R(v[0], v[1] / 3, v[2] / 2 + 20, v[3] / 4 + 10);
 		s32 x = v[4], y = v[5] / 4;
 
-		stroke_text(&full.s, R(0, 0, 160, 50), x, y, s, len, 3, 0xf0f0f0, scratch);
-		stroke_text(&part.s, clip, x, y, s, len, 3, 0xf0f0f0, scratch);
+		draw(&full.s, R(0, 0, 160, 50), x, y, s, len, 3, 0xf0f0f0, scratch);
+		draw(&part.s, clip, x, y, s, len, 3, 0xf0f0f0, scratch);
 		for (s32 py = 0; py < 50; py++)
 			for (s32 px = 0; px < 160; px++) {
 				bool in = px >= clip.x && py >= clip.y && px < clip.x + clip.w &&
@@ -328,12 +336,145 @@ static void test_guards(void)
 	free(q.buf);
 }
 
+/* The proportional data: each glyph's ink 1.2 units in from either side of its advance. */
+static void test_sans_data(void)
+{
+	for (unsigned c = STROKE_FIRST; c <= STROKE_LAST; c++) {
+		const u8 *p = stroke_sans_data + stroke_sans_start[c - STROKE_FIRST];
+		u32 adv = stroke_sans_advance[c - STROKE_FIRST];
+		int lo = 255, hi = -1;
+
+		while (*p != STROKE_END_GLYPH) {
+			if (*p == STROKE_END_LINE) {
+				p++;
+				continue;
+			}
+			lo = p[0] < lo ? p[0] : lo;
+			hi = p[0] > hi ? p[0] : hi;
+			p += 2;
+		}
+		check(adv <= STROKE_SANS_ADV_MAX, "sans: advance too large");
+		if (c == ' ') {
+			check(hi < 0 && adv == 40, "sans: space wrong");
+			continue;
+		}
+		if (c < STROKE_LAST)
+			check(p + 1 == stroke_sans_data + stroke_sans_start[c - STROKE_FIRST + 1],
+			      "sans: glyph does not end where next starts");
+		check(lo == 12 && (u32)hi + 12 == adv, "sans: ink not 1.2 units from the sides");
+	}
+	/* Narrow letters are narrow and wide ones wide. */
+	check(stroke_sans_advance['i' - STROKE_FIRST] < stroke_sans_advance['n' - STROKE_FIRST] &&
+		  stroke_sans_advance['n' - STROKE_FIRST] <
+		      stroke_sans_advance['m' - STROKE_FIRST] &&
+		  stroke_sans_advance['l' - STROKE_FIRST] == 24,
+	      "sans: widths not proportional");
+}
+
+/* All the characters in lines of proportional text at every scale, against the model with
+ * the same pen positions, each glyph blended over the ones before. */
+static void test_sans_model(void)
+{
+	static u8 scratch[STROKE_SANS_SCRATCH(STROKE_SCALE_MAX)];
+	char line[32];
+	int worst = 0;
+
+	for (u32 scale = 1; scale <= STROKE_SCALE_MAX; scale++)
+		for (unsigned from = STROKE_FIRST; from <= STROKE_LAST; from += 24) {
+			usize len = 0;
+
+			for (unsigned c = from; c <= STROKE_LAST && len < 24; c++)
+				line[len++] = (char)c;
+			line[len++] = (char)0x90; /* no glyph: '?' */
+			u32 w = stroke_sans_width(line, len, scale);
+			s32 h = (s32)STROKE_CELL_H(scale), sw = (s32)w + 12, x = 5;
+			struct test_surface t = make((u32)sw, (u32)h, 0);
+			static int want[1400 * 80];
+
+			check(stroke_sans_text(&t.s, R(0, 0, sw, h), x, 0, line, len, scale,
+					       0xffffff, scratch),
+			      "sans: refused a good call");
+			for (s32 i = 0; i < sw * h; i++)
+				want[i] = 0;
+			s64 pen = (s64)x * 256, sum = 0;
+
+			for (usize i = 0; i < len; i++) {
+				unsigned char u = (unsigned char)line[i];
+				u32 k = (u >= STROKE_FIRST && u <= STROKE_LAST ? u : '?') -
+					STROKE_FIRST;
+				const u8 *g = stroke_sans_data + stroke_sans_start[k];
+				s64 adv = (s64)stroke_sans_advance[k] * scale * STROKE_UNIT_PX *
+					  256 / 1000;
+
+				for (s32 py = 0; py < h; py++)
+					for (s32 px = 0; px < sw; px++) {
+						int a = model_at(g, pen / 256.0, scale, px, py);
+						int *o = &want[py * sw + px];
+
+						if (a)
+							*o = (255 * a + *o * (255 - a) + 127) / 255;
+					}
+				pen += adv;
+				sum += adv;
+			}
+			check(w == (u32)((sum + 255) / 256), "sans: width not the advances' sum");
+			for (s32 py = 0; py < h; py++)
+				for (s32 px = 0; px < sw; px++) {
+					int b = (int)(at(&t, px, py) & 0xff),
+					    m = want[py * sw + px];
+					int d = b > m ? b - m : m - b;
+
+					if (d > worst)
+						worst = d;
+					/* The ink keeps within a pixel of the width given. */
+					if (px < x - 1 || px > x + (s32)w)
+						check(b == 0, "sans: ink outside the width");
+				}
+			check(guards_intact(&t), "sans: write outside the surface");
+			free(t.buf);
+		}
+	if (worst > TOL)
+		printf("sans: largest difference from the model: %d\n", worst);
+	check(worst <= TOL, "sans: text differs from the model");
+}
+
+static void test_sans_guards(void)
+{
+	static u8 scratch[STROKE_SANS_SCRATCH(STROKE_SCALE_MAX)];
+	struct test_surface t = make(100, 100, 0x123456);
+	bool same = true;
+
+	check(stroke_sans_width("", 0, 3) == 0 && stroke_sans_width("A", 1, 0) == 0 &&
+		  stroke_sans_width("A", 1, STROKE_SCALE_MAX + 1) == 0 &&
+		  stroke_sans_width(" ", 1, 1) == 3 && stroke_sans_width("ll", 2, 5) == 14,
+	      "sans: width wrong");
+	check(!stroke_sans_text(&t.s, R(0, 0, 100, 100), 0, 0, "A", 1, 0, 0, scratch) &&
+		  !stroke_sans_text(&t.s, R(0, 0, 100, 100), 0, 0, "A", 1, STROKE_SCALE_MAX + 1, 0,
+				    scratch),
+	      "sans: bad scale accepted");
+	for (s32 y = 0; y < 100; y++)
+		for (s32 x = 0; x < 100; x++)
+			same = same && at(&t, x, y) == 0x123456u;
+	check(same, "sans: a refused call drew");
+	stroke_sans_text(&t.s, R(0, 0, 100, 100), -2000000000, 5, "ABCDEF", 6, 8, 0, scratch);
+	stroke_sans_text(&t.s, R(0, 0, 100, 100), 2000000000, 5, "ABCDEF", 6, 8, 0, scratch);
+	stroke_sans_text(&t.s, R(0, 0, 100, 100), 5, -2000000000, "ABCDEF", 6, 8, 0, scratch);
+	stroke_sans_text(&t.s, R(0, 0, 100, 100), 5, 2000000000, "ABCDEF", 6, 8, 0, scratch);
+	stroke_sans_text(&t.s, R(-50, -50, 400, 400), -30, -40, "WWWWWWWW", 8, 8, 0, scratch);
+	check(guards_intact(&t), "sans: write outside the surface");
+	free(t.buf);
+}
+
 int main(void)
 {
 	test_data();
 	test_model();
 	test_blend();
-	test_clip();
+	test_clip(stroke_text);
+	test_clip(stroke_sans_text);
+	test_sans_data();
+	test_sans_model();
+	test_sans_guards();
 	test_guards();
 	if (failures) {
 		printf("stroke_test: %d failures\n", failures);
