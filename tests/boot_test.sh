@@ -1352,8 +1352,12 @@ for run in $RUNS; do
         # left open by the earlier run would push it 30 pixels down and to the right.
         # The dump must show its title bar, its bar, its white content, a set and an
         # unset pixel of the text's first glyph (H at 16,30, scale 2), and the desktop.
+        # Each command is typed once the one before has had time to finish: keys
+        # typed all at once while a program runs can overflow the keyboard's queue
+        # (seen on the CI's slower machine).
         type_when="$SHELL_PROMPT"
-        type_text='desktop\nrun WINDOW.BIN\nrun -w WINDOW.BIN\nrun -w WINDOW.BIN 100000000\n'
+        pointer_steps="key:desktop%0a wait:2 key:run%20WINDOW.BIN%0a wait:3
+            key:run%20-w%20WINDOW.BIN%0a wait:3 key:run%20-w%20WINDOW.BIN%20100000000%0a"
         sw=$SCREEN_W sh_=$SCREEN_H chars=66x33
         [ "$board" = pc ] && sw=1280 sh_=800 chars=66x35
         wx=$(((sw - 362) / 2)) cx=$(((sw - 362) / 2 + 1)) cy=152
