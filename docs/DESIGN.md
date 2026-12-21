@@ -70,7 +70,9 @@ curves and drawn with smooth edges at any size; each family is a few kilobytes.
   uses them, because font files are a common way to attack a system.
 - **Our fonts as downloads:** the four families are also built as ordinary font files
   (.ttf) that anyone can download and install on other systems (macOS, Windows, Linux) or
-  use on websites and in designs for Wyrm OS.
+  use on websites and in designs for Wyrm OS. They are shared under the SIL Open Font
+  License 1.1 (chosen by the owner): free to use, share and change, but not sold on their
+  own, and changed versions may not keep the Wyrm names.
 
 ## Icons
 
