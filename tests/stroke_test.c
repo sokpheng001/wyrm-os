@@ -151,7 +151,7 @@ static double seg_cov(double ax, double ay, double bx, double by, bool fa, bool 
 
 /* Coverage (0..255) of pixel px, py by the glyph whose data is p, design x 0 at pixel x0,
  * its strokes width / 100 units wide. */
-static int model_at(const u8 *p, double x0, u32 scale, u32 width, s32 px, s32 py)
+static int model_at(const u8 *p, double x0, u32 scale, u32 width, bool round_ends, s32 px, s32 py)
 {
 	double u = scale * STROKE_UNIT_PX / 1000.0; /* pixels per tenth of a unit */
 	double hw = scale * width * STROKE_UNIT_PX / 20000.0;
@@ -169,8 +169,9 @@ static int model_at(const u8 *p, double x0, u32 scale, u32 width, s32 px, s32 py
 			double ay = (p[2 * i + 1] - STROKE_TOP) * u;
 			double bx = p[2 * i + 2] * u + x0;
 			double by = (p[2 * i + 3] - STROKE_TOP) * u;
-			double v = seg_cov(ax, ay, bx, by, i == 0 && !closed, i + 2 == n && !closed,
-					   px + 0.5, py + 0.5, hw);
+			double v =
+			    seg_cov(ax, ay, bx, by, i == 0 && !closed && !round_ends,
+				    i + 2 == n && !closed && !round_ends, px + 0.5, py + 0.5, hw);
 
 			if (v > best)
 				best = v;
@@ -184,7 +185,7 @@ static int model_at(const u8 *p, double x0, u32 scale, u32 width, s32 px, s32 py
 
 static int model(unsigned char c, u32 scale, s32 px, s32 py)
 {
-	return model_at(glyph(c), STROKE_LEFT * scale / 10.0, scale, STROKE_WIDTH, px, py);
+	return model_at(glyph(c), STROKE_LEFT * scale / 10.0, scale, STROKE_WIDTH, false, px, py);
 }
 
 /* Every glyph at every scale, white on black (so a pixel's blue is its coverage). */
@@ -260,24 +261,38 @@ static void test_blend(void)
 }
 
 /* Clipping: drawing inside a clip equals drawing everything, then keeping the clip. */
+/* The family under test, and what the design says it is (docs/DESIGN.md, Typography). */
+static const struct family_spec {
+	const struct stroke_family *fam;
+	const char *name;
+	u32 bear, width, bold_width, bold_bear; /* tenths, hundredths, hundredths, tenths */
+	bool round_ends;
+} specs[] = {
+    {&stroke_wyrm_sans, "sans", 12, 145, 232, 4, false},
+    {&stroke_wyrm_rounded, "rounded", 14, 165, 264, 5, true},
+};
+static const struct family_spec *spec = &specs[0];
+
 typedef bool (*draw_fn)(struct gfx_surface *dst, struct gfx_rect clip, s32 x, s32 y, const char *s,
 			usize len, u32 scale, u32 color, u8 *scratch);
 
 static bool sans_regular(struct gfx_surface *dst, struct gfx_rect clip, s32 x, s32 y, const char *s,
 			 usize len, u32 scale, u32 color, u8 *scratch)
 {
-	return stroke_sans_text(dst, clip, x, y, s, len, scale, STROKE_REGULAR, color, scratch);
+	return stroke_prop_text(dst, clip, x, y, spec->fam, s, len, scale, STROKE_REGULAR, color,
+				scratch);
 }
 
 static bool sans_bold(struct gfx_surface *dst, struct gfx_rect clip, s32 x, s32 y, const char *s,
 		      usize len, u32 scale, u32 color, u8 *scratch)
 {
-	return stroke_sans_text(dst, clip, x, y, s, len, scale, STROKE_BOLD, color, scratch);
+	return stroke_prop_text(dst, clip, x, y, spec->fam, s, len, scale, STROKE_BOLD, color,
+				scratch);
 }
 
 static void test_clip(draw_fn draw)
 {
-	static u8 scratch[STROKE_SANS_SCRATCH(3)];
+	static u8 scratch[STROKE_PROP_SCRATCH(3)];
 	const char *s = "Hello, Wyrm OS {~}";
 	usize len = 18;
 	u32 seed = 7;
@@ -352,9 +367,16 @@ static void test_guards(void)
 /* The proportional data: each glyph's ink 1.2 units in from either side of its advance. */
 static void test_sans_data(void)
 {
+	const struct stroke_family *g = spec->fam;
+
+	check(g->width == spec->width && g->bold_width == spec->bold_width &&
+		  g->bold_bear == spec->bold_bear && g->bold_bear <= STROKE_BOLD_BEAR_MAX &&
+		  g->round_ends == spec->round_ends,
+	      "sans: family's strokes not as designed");
 	for (unsigned c = STROKE_FIRST; c <= STROKE_LAST; c++) {
-		const u8 *p = stroke_sans_data + stroke_sans_start[c - STROKE_FIRST];
-		u32 adv = stroke_sans_advance[c - STROKE_FIRST];
+		const struct stroke_family *f = spec->fam;
+		const u8 *p = f->data + f->start[c - STROKE_FIRST];
+		u32 adv = f->advance[c - STROKE_FIRST];
 		int lo = 255, hi = -1;
 
 		while (*p != STROKE_END_GLYPH) {
@@ -366,21 +388,21 @@ static void test_sans_data(void)
 			hi = p[0] > hi ? p[0] : hi;
 			p += 2;
 		}
-		check(adv <= STROKE_SANS_ADV_MAX, "sans: advance too large");
+		check(adv <= STROKE_PROP_ADV_MAX, "sans: advance too large");
 		if (c == ' ') {
 			check(hi < 0 && adv == 40, "sans: space wrong");
 			continue;
 		}
 		if (c < STROKE_LAST)
-			check(p + 1 == stroke_sans_data + stroke_sans_start[c - STROKE_FIRST + 1],
+			check(p + 1 == f->data + f->start[c - STROKE_FIRST + 1],
 			      "sans: glyph does not end where next starts");
-		check(lo == 12 && (u32)hi + 12 == adv, "sans: ink not 1.2 units from the sides");
+		check(lo == (int)spec->bear && (u32)hi + spec->bear == adv,
+		      "sans: ink not its bear from the sides");
 	}
 	/* Narrow letters are narrow and wide ones wide. */
-	check(stroke_sans_advance['i' - STROKE_FIRST] < stroke_sans_advance['n' - STROKE_FIRST] &&
-		  stroke_sans_advance['n' - STROKE_FIRST] <
-		      stroke_sans_advance['m' - STROKE_FIRST] &&
-		  stroke_sans_advance['l' - STROKE_FIRST] == 24,
+	check(spec->fam->advance['i' - STROKE_FIRST] < spec->fam->advance['n' - STROKE_FIRST] &&
+		  spec->fam->advance['n' - STROKE_FIRST] < spec->fam->advance['m' - STROKE_FIRST] &&
+		  spec->fam->advance['l' - STROKE_FIRST] == 2 * spec->bear,
 	      "sans: widths not proportional");
 }
 
@@ -388,11 +410,12 @@ static void test_sans_data(void)
  * the same pen positions, each glyph blended over the ones before. */
 static void test_sans_model(u32 weight)
 {
-	static u8 scratch[STROKE_SANS_SCRATCH(STROKE_SCALE_MAX)];
+	static u8 scratch[STROKE_PROP_SCRATCH(STROKE_SCALE_MAX)];
 	char line[32];
 	int worst = 0;
 	bool bold = weight == STROKE_BOLD;
-	u32 width = bold ? 232 : 145, bear = bold ? 4 : 0; /* stroke, extra each side */
+	u32 width = bold ? spec->bold_width : spec->width; /* the stroke */
+	u32 bear = bold ? spec->bold_bear : 0;		   /* extra on each side */
 
 	for (u32 scale = 1; scale <= STROKE_SCALE_MAX; scale++)
 		for (unsigned from = STROKE_FIRST; from <= STROKE_LAST; from += 24) {
@@ -401,13 +424,13 @@ static void test_sans_model(u32 weight)
 			for (unsigned c = from; c <= STROKE_LAST && len < 24; c++)
 				line[len++] = (char)c;
 			line[len++] = (char)0x90; /* no glyph: '?' */
-			u32 w = stroke_sans_width(line, len, scale, weight);
+			u32 w = stroke_prop_width(spec->fam, line, len, scale, weight);
 			s32 h = (s32)STROKE_CELL_H(scale), sw = (s32)w + 12, x = 5;
 			struct test_surface t = make((u32)sw, (u32)h, 0);
 			static int want[1400 * 80];
 
-			check(stroke_sans_text(&t.s, R(0, 0, sw, h), x, 0, line, len, scale, weight,
-					       0xffffff, scratch),
+			check(stroke_prop_text(&t.s, R(0, 0, sw, h), x, 0, spec->fam, line, len,
+					       scale, weight, 0xffffff, scratch),
 			      "sans: refused a good call");
 			for (s32 i = 0; i < sw * h; i++)
 				want[i] = 0;
@@ -417,14 +440,15 @@ static void test_sans_model(u32 weight)
 				unsigned char u = (unsigned char)line[i];
 				u32 k = (u >= STROKE_FIRST && u <= STROKE_LAST ? u : '?') -
 					STROKE_FIRST;
-				const u8 *g = stroke_sans_data + stroke_sans_start[k];
-				u32 tenths = stroke_sans_advance[k] + (u == ' ' ? 0 : 2 * bear);
+				const u8 *g = spec->fam->data + spec->fam->start[k];
+				u32 tenths = spec->fam->advance[k] + (u == ' ' ? 0 : 2 * bear);
 				s64 adv = (s64)tenths * scale * STROKE_UNIT_PX * 256 / 1000;
 				double x0 = pen / 256.0 + bear * scale * STROKE_UNIT_PX / 1000.0;
 
 				for (s32 py = 0; py < h; py++)
 					for (s32 px = 0; px < sw; px++) {
-						int a = model_at(g, x0, scale, width, px, py);
+						int a = model_at(g, x0, scale, width,
+								 spec->round_ends, px, py);
 						int *o = &want[py * sw + px];
 
 						if (a)
@@ -456,33 +480,45 @@ static void test_sans_model(u32 weight)
 
 static void test_sans_guards(void)
 {
-	static u8 scratch[STROKE_SANS_SCRATCH(STROKE_SCALE_MAX)];
+	static u8 scratch[STROKE_PROP_SCRATCH(STROKE_SCALE_MAX)];
 	struct test_surface t = make(100, 100, 0x123456);
 	bool same = true;
 
-	u32 rg = STROKE_REGULAR, bd = STROKE_BOLD;
+	u32 rg = STROKE_REGULAR, bd = STROKE_BOLD, ll = 2 * spec->bear;
+	u32 ll5 = (u32)((2 * ll * 5 * STROKE_UNIT_PX * 256 / 1000 + 255) / 256);
+	u32 llb = 2 * (ll + 2 * spec->bold_bear);
+	u32 ll5b = (u32)((llb * 5 * STROKE_UNIT_PX * 256 / 1000 + 255) / 256);
 
-	check(stroke_sans_width("", 0, 3, rg) == 0 && stroke_sans_width("A", 1, 0, rg) == 0 &&
-		  stroke_sans_width("A", 1, STROKE_SCALE_MAX + 1, bd) == 0 &&
-		  stroke_sans_width("A", 1, 3, 2) == 0 && stroke_sans_width(" ", 1, 1, rg) == 3 &&
-		  stroke_sans_width(" ", 1, 1, bd) == 3 &&
-		  stroke_sans_width("ll", 2, 5, rg) == 14 &&
-		  stroke_sans_width("ll", 2, 5, bd) == 19,
+	check(stroke_prop_width(spec->fam, "", 0, 3, rg) == 0 &&
+		  stroke_prop_width(spec->fam, "A", 1, 0, rg) == 0 &&
+		  stroke_prop_width(spec->fam, "A", 1, STROKE_SCALE_MAX + 1, bd) == 0 &&
+		  stroke_prop_width(spec->fam, "A", 1, 3, 2) == 0 &&
+		  stroke_prop_width(spec->fam, " ", 1, 1, rg) == 3 &&
+		  stroke_prop_width(spec->fam, " ", 1, 1, bd) == 3 &&
+		  stroke_prop_width(spec->fam, "ll", 2, 5, rg) == ll5 &&
+		  stroke_prop_width(spec->fam, "ll", 2, 5, bd) == ll5b,
 	      "sans: width wrong");
-	check(!stroke_sans_text(&t.s, R(0, 0, 100, 100), 0, 0, "A", 1, 0, rg, 0, scratch) &&
-		  !stroke_sans_text(&t.s, R(0, 0, 100, 100), 0, 0, "A", 1, STROKE_SCALE_MAX + 1, bd,
-				    0, scratch) &&
-		  !stroke_sans_text(&t.s, R(0, 0, 100, 100), 0, 0, "A", 1, 3, 2, 0, scratch),
+	check(!stroke_prop_text(&t.s, R(0, 0, 100, 100), 0, 0, spec->fam, "A", 1, 0, rg, 0,
+				scratch) &&
+		  !stroke_prop_text(&t.s, R(0, 0, 100, 100), 0, 0, spec->fam, "A", 1,
+				    STROKE_SCALE_MAX + 1, bd, 0, scratch) &&
+		  !stroke_prop_text(&t.s, R(0, 0, 100, 100), 0, 0, spec->fam, "A", 1, 3, 2, 0,
+				    scratch),
 	      "sans: bad scale or weight accepted");
 	for (s32 y = 0; y < 100; y++)
 		for (s32 x = 0; x < 100; x++)
 			same = same && at(&t, x, y) == 0x123456u;
 	check(same, "sans: a refused call drew");
-	stroke_sans_text(&t.s, R(0, 0, 100, 100), -2000000000, 5, "ABCDEF", 6, 8, bd, 0, scratch);
-	stroke_sans_text(&t.s, R(0, 0, 100, 100), 2000000000, 5, "ABCDEF", 6, 8, bd, 0, scratch);
-	stroke_sans_text(&t.s, R(0, 0, 100, 100), 5, -2000000000, "ABCDEF", 6, 8, bd, 0, scratch);
-	stroke_sans_text(&t.s, R(0, 0, 100, 100), 5, 2000000000, "ABCDEF", 6, 8, bd, 0, scratch);
-	stroke_sans_text(&t.s, R(-50, -50, 400, 400), -30, -40, "WWWWWWWW", 8, 8, bd, 0, scratch);
+	stroke_prop_text(&t.s, R(0, 0, 100, 100), -2000000000, 5, spec->fam, "ABCDEF", 6, 8, bd, 0,
+			 scratch);
+	stroke_prop_text(&t.s, R(0, 0, 100, 100), 2000000000, 5, spec->fam, "ABCDEF", 6, 8, bd, 0,
+			 scratch);
+	stroke_prop_text(&t.s, R(0, 0, 100, 100), 5, -2000000000, spec->fam, "ABCDEF", 6, 8, bd, 0,
+			 scratch);
+	stroke_prop_text(&t.s, R(0, 0, 100, 100), 5, 2000000000, spec->fam, "ABCDEF", 6, 8, bd, 0,
+			 scratch);
+	stroke_prop_text(&t.s, R(-50, -50, 400, 400), -30, -40, spec->fam, "WWWWWWWW", 8, 8, bd, 0,
+			 scratch);
 	check(guards_intact(&t), "sans: write outside the surface");
 	free(t.buf);
 }
@@ -493,12 +529,23 @@ int main(void)
 	test_model();
 	test_blend();
 	test_clip(stroke_text);
-	test_clip(sans_regular);
-	test_clip(sans_bold);
-	test_sans_data();
-	test_sans_model(STROKE_REGULAR);
-	test_sans_model(STROKE_BOLD);
-	test_sans_guards();
+	for (usize i = 0; i < sizeof(specs) / sizeof(specs[0]); i++) {
+		int before = failures;
+
+		spec = &specs[i];
+		test_clip(sans_regular);
+		test_clip(sans_bold);
+		test_sans_data();
+		test_sans_model(STROKE_REGULAR);
+		test_sans_model(STROKE_BOLD);
+		test_sans_guards();
+		if (failures != before)
+			printf("(the failures above: family %s)\n", spec->name);
+	}
+	check(stroke_prop_width(NULL, "A", 1, 3, STROKE_REGULAR) == 0 &&
+		  !stroke_prop_text(NULL, R(0, 0, 1, 1), 0, 0, NULL, "A", 1, 3, STROKE_REGULAR, 0,
+				    NULL),
+	      "prop: no family accepted");
 	test_guards();
 	if (failures) {
 		printf("stroke_test: %d failures\n", failures);

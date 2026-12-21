@@ -24,7 +24,7 @@
 
 #define FIRST	  32
 #define LAST	  126
-#define BOWL_N	  2.6 /* superellipse exponent of the bowls */
+#define BOWL_N	  2.6 /* superellipse exponent of Wyrm Sans's bowls */
 #define ARC_STEP  7.5 /* degrees per line of a flattened arc */
 #define Q_STEPS	  8   /* lines per flattened quadratic curve */
 #define MAX_PTS	  512
@@ -164,12 +164,23 @@ static const struct {
 };
 
 /*
- * Spacing of the proportional Wyrm Sans, in tenths of a unit: each glyph's ink (its
- * stroke centres) gets SANS_BEAR on either side, half the stroke width (1.45) plus 0.45
- * of air, and a space is SANS_SPACE wide.
+ * The proportional families (docs/DESIGN.md, Typography), from the same skeletons: the
+ * bowls' superellipse exponent, and the spacing in tenths of a unit: each glyph's ink
+ * (its stroke centres) gets bear on either side, half the family's stroke width plus its
+ * air (Sans: 1.45 / 2 + 0.45; Rounded: 1.65 / 2 + 0.55), and a space is SPACE wide.
  */
-#define SANS_BEAR  12
-#define SANS_SPACE 40
+#define SPACE 40
+
+static const struct {
+	const char *name; /* in the output: stroke_<name>_start, _advance, _data */
+	double bowl_n;
+	int bear;
+} families[] = {
+    {"sans", BOWL_N, 12},
+    {"rounded", 2.4, 14},
+};
+
+static double bowl_n = BOWL_N; /* of the glyphs being made */
 
 /* One stroke being built: its points in design units. */
 static double px[MAX_PTS], py[MAX_PTS];
@@ -335,7 +346,7 @@ static double signed_pow(double v, double e)
 /* Point at angle a (degrees) of the superellipse centred at cx, cy. */
 static void super(double cx, double cy, double rx, double ry, double a, double *x, double *y)
 {
-	double r = a * PI / 180.0, e = 2.0 / BOWL_N;
+	double r = a * PI / 180.0, e = 2.0 / bowl_n;
 
 	*x = cx + rx * signed_pow(sin_series(r + PI / 2), e);
 	*y = cy + ry * signed_pow(sin_series(r), e);
@@ -450,10 +461,12 @@ static void bytes(FILE *f, const char *name, size_t from, size_t to)
 	fprintf(f, "\n};\n\n");
 }
 
+#define NFAM (sizeof(families) / sizeof(families[0]))
+
 int main(int argc, char **argv)
 {
-	size_t start[LAST - FIRST + 1], sans_start[LAST - FIRST + 1];
-	size_t advance[LAST - FIRST + 1];
+	static size_t start[LAST - FIRST + 1], fam_start[NFAM][LAST - FIRST + 1];
+	static size_t advance[NFAM][LAST - FIRST + 1], fam_from[NFAM + 1];
 
 	if (argc != 2) {
 		fprintf(stderr, "usage: mkstroke OUT.c\n");
@@ -464,28 +477,32 @@ int main(int argc, char **argv)
 		glyph((char)c, glyphs[c - FIRST]);
 	}
 
-	/* The proportional glyphs: drawn once to measure their ink, then again moved so
-	 * the ink starts SANS_BEAR from the left. */
-	size_t sans_from = nout;
+	/* Each family's glyphs: drawn once to measure their ink, then again moved so the
+	 * ink starts its bear from the left. */
+	for (size_t fi = 0; fi < NFAM; fi++) {
+		int bear = families[fi].bear;
 
-	for (int c = FIRST; c <= LAST; c++) {
-		size_t at = nout;
-		int lo, hi;
+		bowl_n = families[fi].bowl_n;
+		fam_from[fi] = nout;
+		for (int c = FIRST; c <= LAST; c++) {
+			size_t at = nout;
+			int lo, hi;
 
-		glyph((char)c, sans_skeleton(c));
-		if (c == ' ') {
-			sans_start[0] = at - sans_from;
-			advance[0] = SANS_SPACE;
-			continue;
+			glyph((char)c, sans_skeleton(c));
+			fam_start[fi][c - FIRST] = at - fam_from[fi];
+			if (c == ' ') {
+				advance[fi][0] = SPACE;
+				continue;
+			}
+			ink(at, &lo, &hi);
+			nout = at;
+			shift_x = bear - lo;
+			glyph((char)c, sans_skeleton(c));
+			shift_x = 0;
+			advance[fi][c - FIRST] = (size_t)(hi - lo + 2 * bear);
 		}
-		ink(at, &lo, &hi);
-		nout = at;
-		shift_x = SANS_BEAR - lo;
-		glyph((char)c, sans_skeleton(c));
-		shift_x = 0;
-		sans_start[c - FIRST] = at - sans_from;
-		advance[c - FIRST] = (size_t)(hi - lo + 2 * SANS_BEAR);
 	}
+	fam_from[NFAM] = nout;
 
 	FILE *f = fopen(argv[1], "w");
 
@@ -493,20 +510,27 @@ int main(int argc, char **argv)
 		perror(argv[1]);
 		return 1;
 	}
-	fprintf(
-	    f, "/*\n * Project: Wyrm OS\n * Date: 2026-12-21\n * Authors: kwan, oda, sokpheng001\n"
-	       " *\n * Wyrm Sans as strokes, made by tools/mkstroke.c from the letter skeletons\n"
-	       " * there (do not edit: change those and run make stroke-font): the fixed-width\n"
-	       " * version (stroke_font_*) and the proportional one (stroke_sans_*). Each glyph\n"
-	       " * is a list of strokes, each a list of x, y points in tenths of a unit, ended by\n"
-	       " * STROKE_END_LINE; STROKE_END_GLYPH ends the glyph. A proportional glyph is\n"
-	       " * stroke_sans_advance tenths wide, its ink inside.\n */\n\n"
-	       "#include \"lib/stroke.h\"\n\n/* clang-format off */\n");
+	fprintf(f,
+		"/*\n * Project: Wyrm OS\n * Date: 2026-12-21\n * Authors: kwan, oda, sokpheng001\n"
+		" *\n * The Wyrm OS fonts as strokes, made by tools/mkstroke.c from the letter\n"
+		" * skeletons there (do not edit: change those and run make stroke-font): the\n"
+		" * fixed-width Wyrm Sans (stroke_font_*) and the proportional families\n"
+		" * (stroke_<family>_*). Each glyph is a list of strokes, each a list of x, y\n"
+		" * points in tenths of a unit, ended by STROKE_END_LINE; STROKE_END_GLYPH ends\n"
+		" * the glyph. A proportional glyph is its advance (tenths) wide, its ink inside.\n"
+		" */\n\n#include \"lib/stroke.h\"\n\n/* clang-format off */\n");
 	table(f, "u16", "stroke_font_start", start, LAST - FIRST + 1, 12);
-	bytes(f, "stroke_font_data", 0, sans_from);
-	table(f, "u16", "stroke_sans_start", sans_start, LAST - FIRST + 1, 12);
-	table(f, "u8", "stroke_sans_advance", advance, LAST - FIRST + 1, 16);
-	bytes(f, "stroke_sans_data", sans_from, nout);
+	bytes(f, "stroke_font_data", 0, fam_from[0]);
+	for (size_t fi = 0; fi < NFAM; fi++) {
+		char name[64];
+
+		snprintf(name, sizeof(name), "stroke_%s_start", families[fi].name);
+		table(f, "u16", name, fam_start[fi], LAST - FIRST + 1, 12);
+		snprintf(name, sizeof(name), "stroke_%s_advance", families[fi].name);
+		table(f, "u8", name, advance[fi], LAST - FIRST + 1, 16);
+		snprintf(name, sizeof(name), "stroke_%s_data", families[fi].name);
+		bytes(f, name, fam_from[fi], fam_from[fi + 1]);
+	}
 	fprintf(f, "/* clang-format on */\n");
 	if (fclose(f) != 0) {
 		perror(argv[1]);

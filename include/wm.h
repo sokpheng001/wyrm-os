@@ -70,7 +70,7 @@ struct wm {
 	 * and its corners, instead of reporting both places as damage. NULL: moves are
 	 * reported as damage. */
 	void (*shown)(void *ctx, struct gfx_rect r);
-	u8 text_scratch[STROKE_SANS_SCRATCH(WM_TITLE_SCALE)]; /* for drawing titles */
+	u8 text_scratch[STROKE_PROP_SCRATCH(WM_TITLE_SCALE)]; /* for drawing titles */
 };
 
 /* Start with no windows on surface, the desktop in colour desktop. */
