@@ -183,7 +183,8 @@ Each step is checked by boot runs with screen dumps.
 - [x] Drawing, part 2: the mouse pointer drawn on the screen and moved by the mouse or tablet, with what lies under it restored; a boot run with a screen dump
 - [x] Drawing, part 3a: text in any colour at any position and at an integer scale, clipped like the other drawing calls; host-tested against a model
 - [x] Drawing, part 3b: the console's text size follows the screen (the largest scale that still gives 64 x 30 characters), so text stays readable on high-resolution screens
-- [ ] Drawing, part 3c: our own stroke fonts (docs/DESIGN.md, Typography): letters stored as lines and curves and drawn with smooth edges at any size; the fixed-width Wyrm Sans used by the console from scale 3 up; host-tested against a model
+- [x] Drawing, part 3c-1: our own stroke fonts (docs/DESIGN.md, Typography): the fixed-width Wyrm Sans stored as lines and curves (lib/stroke_font.c, made by tools/mkstroke.c) and drawn with smooth edges at any size, in integers only; host-tested against a floating-point model
+- [ ] Drawing, part 3c-2: the console uses the fixed-width Wyrm Sans from scale 3 up; a boot run with a screen check
 - [ ] Drawing, part 3d: text spaced to each letter's width, and Bold, in the four approved families (Wyrm Sans, Rounded, Serif, Simple); window titles in Wyrm Sans
 - [x] Screen mode: the loader picks the display's own size (its EDID's preferred timing) from the modes the firmware offers (GOP), up to 3840x2160, instead of the default; a boot run on a 1920x1080 display
 - [x] Windows, part 1a: a window manager in memory: windows with a title bar (buttons on the left, the title centred) and rounded corners in the approved look, a stacking order (open, raise, move, close), drawing clipped to each window, and only changed parts redrawn; host-tested against a pixel model

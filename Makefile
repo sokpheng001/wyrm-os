@@ -120,7 +120,20 @@ $(MKVHD): tools/mkvhd.c
 	$(Q)mkdir -p $(dir $@)
 	$(Q)$(HOSTCC) -std=c17 -O2 -Wall -Wextra -Werror $< -o $@
 
-.PHONY: all run debug image uefi uefi-run test format check-format clean distclean help
+# The stroke font's data (lib/stroke_font.c) from the letter skeletons in
+# tools/mkstroke.c: run make stroke-font after changing them, and commit the result.
+MKSTROKE := build/host/mkstroke
+
+$(MKSTROKE): tools/mkstroke.c
+	$(call echo_cmd,HOSTCC,$@)
+	$(Q)mkdir -p $(dir $@)
+	$(Q)$(HOSTCC) -std=c17 -O2 -Wall -Wextra -Werror $< -lm -o $@
+
+stroke-font: $(MKSTROKE)
+	$(call echo_cmd,GEN,lib/stroke_font.c)
+	$(Q)$(MKSTROKE) lib/stroke_font.c
+
+.PHONY: all run debug image uefi uefi-run test format check-format clean distclean help stroke-font
 .DEFAULT_GOAL := all
 
 ifeq ($(ARCH),x86_64)
@@ -397,6 +410,7 @@ help:
 	@echo "  test          Run every tests/*.sh"
 	@echo "  format        Format C sources and headers with clang-format"
 	@echo "  check-format  Fail if any C source or header is not formatted"
+	@echo "  stroke-font   Remake lib/stroke_font.c from tools/mkstroke.c"
 	@echo "  clean         Remove build/<board>/"
 	@echo "  distclean     Remove build/"
 	@echo "  help          Show this help"
