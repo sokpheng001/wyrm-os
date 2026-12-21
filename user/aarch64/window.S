@@ -3,11 +3,12 @@
  * Date: 2026-12-21
  * Authors: kwan, oda, sokpheng001
  *
- * WINDOW.BIN: opens a window on the desktop, draws a coloured bar and a line of text in
- * it, checks that a handle it was not given is refused, and says so. With an argument N
- * above 0 it then waits (N yields) so the window can be seen; it never closes the
- * window itself, so the kernel must close it when the program ends. Exits with 0, with
- * the error number if the window cannot be opened, or with 99 if a wrong handle worked.
+ * WINDOW.BIN: opens a window on the desktop, draws a coloured bar, a line of text and a
+ * small picture in it, checks that a handle it was not given and a picture outside its
+ * memory are refused, and says so. With an argument N above 0 it then waits (N yields)
+ * so the window can be seen; it never closes the window itself, so the kernel must close
+ * it when the program ends. Exits with 0, with the error number if the window cannot be
+ * opened, or with 99 if a wrong handle or picture worked.
  */
 
 #include "syscall.h"
@@ -58,6 +59,40 @@ _start:
 	cmn	x0, #SYS_EBADF
 	b.ne	wrong
 
+	mov	x0, x20			/* an 8x8 picture from its own memory at 300,30 */
+	mov	x1, #300
+	mov	x2, #30
+	mov	x3, #8
+	mov	x4, #8
+	adr	x5, picture
+	mov	x8, #SYS_WIN_PUT
+	svc	#0
+
+	mov	x0, x20			/* a picture outside its memory is refused */
+	mov	x1, #0
+	mov	x2, #0
+	mov	x3, #8
+	mov	x4, #8
+	mov	x5, #16
+	mov	x8, #SYS_WIN_PUT
+	svc	#0
+	cmn	x0, #SYS_EFAULT
+	b.ne	wrong
+
+	mov	x0, x20			/* one starting 16 bytes before its stack's end too */
+	mov	x1, #0
+	mov	x2, #0
+	mov	x3, #8
+	mov	x4, #8
+	mov	x5, sp
+	add	x5, x5, #4095
+	and	x5, x5, #~4095
+	sub	x5, x5, #16
+	mov	x8, #SYS_WIN_PUT
+	svc	#0
+	cmn	x0, #SYS_EFAULT
+	b.ne	wrong
+
 	adr	x0, open_msg
 	mov	x1, #open_len
 	mov	x8, #SYS_WRITE
@@ -94,3 +129,10 @@ open_msg:
 wait_msg:
 	.ascii	"WINDOW.BIN: waiting\n"
 	.equ	wait_len, . - wait_msg
+
+	.balign	4
+picture:				/* 8x8, red and green like a chessboard */
+	.rept	4
+	.long	0xe5484d, 0x3fb06b, 0xe5484d, 0x3fb06b, 0xe5484d, 0x3fb06b, 0xe5484d, 0x3fb06b
+	.long	0x3fb06b, 0xe5484d, 0x3fb06b, 0xe5484d, 0x3fb06b, 0xe5484d, 0x3fb06b, 0xe5484d
+	.endr

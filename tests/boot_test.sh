@@ -130,7 +130,7 @@
 #   appwin the normal kernel (virt, pc): on the desktop, WINDOW.BIN without -w must be
 #          refused the windows permission; with -w it opens a window and draws in it,
 #          the kernel closes the window when the program ends, and the screen dump
-#          shows a program's window, its drawing and its text
+#          shows a program's window, its drawing, its text and its picture
 #   keyboard self-test kernel (make KERNEL_TEST=keyboard; virt, and pc with the PS/2
 #          keyboard through the I/O APIC): once it is
 #          ready, a line typed through QMP (tests/send_keys.py) must come back exactly
@@ -1351,7 +1351,8 @@ for run in $RUNS; do
         # centred, its top at 120 (frame 362x173, content 32 below its top), so a window
         # left open by the earlier run would push it 30 pixels down and to the right.
         # The dump must show its title bar, its bar, its white content, a set and an
-        # unset pixel of the text's first glyph (H at 16,30, scale 2), and the desktop.
+        # unset pixel of the text's first glyph (H at 16,30, scale 2), three pixels of
+        # its 8x8 chessboard picture at 300,30 and the white just past it, and the desktop.
         # Each command is typed once the one before has had time to finish: keys
         # typed all at once while a program runs can overflow the keyboard's queue
         # (seen on the CI's slower machine).
@@ -1369,7 +1370,9 @@ for run in $RUNS; do
             "WINDOW.BIN: waiting")
         screen_pixels="$((wx + 300)),125=f4f4f7 $((cx + 100)),$((cy + 3))=2f5fa0
             $((cx + 300)),$((cy + 100))=ffffff $((cx + 16)),$((cy + 30))=1c1c24
-            $((cx + 18)),$((cy + 30))=ffffff $((sw - 6)),400=5b7fa6"
+            $((cx + 18)),$((cy + 30))=ffffff $((sw - 6)),400=5b7fa6
+            $((cx + 300)),$((cy + 30))=e5484d $((cx + 301)),$((cy + 30))=3fb06b
+            $((cx + 300)),$((cy + 31))=3fb06b $((cx + 308)),$((cy + 30))=ffffff"
         timeout=$((timeout + 15))
         ;;
     poweroff)

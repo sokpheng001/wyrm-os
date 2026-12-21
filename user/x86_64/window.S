@@ -3,12 +3,12 @@
  * Date: 2026-12-21
  * Authors: kwan, oda, sokpheng001
  *
- * WINDOW.BIN for x86_64: opens a window on the desktop, draws a coloured bar and a line
- * of text in it, checks that a handle it was not given is refused, and says so. With an
- * argument N above 0 it then waits (N yields) so the window can be seen; it never closes
- * the window itself, so the kernel must close it when the program ends. Exits with 0,
- * with the error number if the window cannot be opened, or with 99 if a wrong handle
- * worked.
+ * WINDOW.BIN for x86_64: opens a window on the desktop, draws a coloured bar, a line
+ * of text and a small picture in it, checks that a handle it was not given and a picture
+ * outside its memory are refused, and says so. With an argument N above 0 it then waits
+ * (N yields) so the window can be seen; it never closes the window itself, so the kernel
+ * must close it when the program ends. Exits with 0, with the error number if the window
+ * cannot be opened, or with 99 if a wrong handle or picture worked.
  */
 
 #include "syscall.h"
@@ -56,6 +56,40 @@ _start:
 	cmp	$-SYS_EBADF, %rax
 	jne	wrong
 
+	mov	%r12, %rdi		/* an 8x8 picture from its own memory at 300,30 */
+	mov	$300, %esi
+	mov	$30, %edx
+	mov	$8, %r10d
+	mov	$8, %r8d
+	lea	picture(%rip), %r9
+	mov	$SYS_WIN_PUT, %eax
+	syscall
+
+	mov	%r12, %rdi		/* a picture outside its memory is refused */
+	xor	%esi, %esi
+	xor	%edx, %edx
+	mov	$8, %r10d
+	mov	$8, %r8d
+	mov	$16, %r9d
+	mov	$SYS_WIN_PUT, %eax
+	syscall
+	cmp	$-SYS_EFAULT, %rax
+	jne	wrong
+
+	mov	%r12, %rdi		/* one starting 16 bytes before its stack's end too */
+	xor	%esi, %esi
+	xor	%edx, %edx
+	mov	$8, %r10d
+	mov	$8, %r8d
+	mov	%rsp, %r9
+	add	$4095, %r9
+	and	$-4096, %r9
+	sub	$16, %r9
+	mov	$SYS_WIN_PUT, %eax
+	syscall
+	cmp	$-SYS_EFAULT, %rax
+	jne	wrong
+
 	lea	open_msg(%rip), %rdi
 	mov	$open_len, %esi
 	mov	$SYS_WRITE, %eax
@@ -94,3 +128,10 @@ open_msg:
 wait_msg:
 	.ascii	"WINDOW.BIN: waiting\n"
 	.equ	wait_len, . - wait_msg
+
+	.balign	4
+picture:				/* 8x8, red and green like a chessboard */
+	.rept	4
+	.long	0xe5484d, 0x3fb06b, 0xe5484d, 0x3fb06b, 0xe5484d, 0x3fb06b, 0xe5484d, 0x3fb06b
+	.long	0x3fb06b, 0xe5484d, 0x3fb06b, 0xe5484d, 0x3fb06b, 0xe5484d, 0x3fb06b, 0xe5484d
+	.endr

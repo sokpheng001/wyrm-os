@@ -101,6 +101,11 @@
 #define SYS_WIN_TEXT  18
 /* win_close(handle). -EBADF. */
 #define SYS_WIN_CLOSE 19
+/* win_put(handle, x, y, w, h, pixels): copy a w x h picture (1..SYS_WIN_MAX_W by
+ * 1..SYS_WIN_MAX_H, row by row, 0x00RRGGBB, the top byte ignored) from the caller's own
+ * memory into the content with its top left at x, y, cut to the content. -EBADF,
+ * -EINVAL, -EFAULT (the picture is not all in the caller's memory), -ENOMEM. */
+#define SYS_WIN_PUT   20
 
 #define SYS_WINDOWS_PER_PROGRAM 4
 #define SYS_WIN_MIN_W		128

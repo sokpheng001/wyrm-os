@@ -469,6 +469,34 @@ static long user_win_draw(struct user_proc *p, u64 nr, u64 *a)
 	return 0;
 }
 
+/* win_put (syscall.h): the picture is copied into the kernel first, its top bytes
+ * cleared, so the program cannot change it while it is drawn. */
+static long user_win_put(struct user_proc *p, u64 *a)
+{
+	u32 id = win_of(p, a[0]);
+	s32 x, y;
+
+	if (!id)
+		return -SYS_EBADF;
+	if (!win_coord(a[1], &x) || !win_coord(a[2], &y) || a[3] < 1 || a[3] > SYS_WIN_MAX_W ||
+	    a[4] < 1 || a[4] > SYS_WIN_MAX_H)
+		return -SYS_EINVAL;
+	usize n = (usize)(a[3] * a[4]); /* at most SYS_WIN_MAX_W * SYS_WIN_MAX_H */
+
+	if (!user_range_ok(p, a[5], (u64)n * sizeof(u32)))
+		return -SYS_EFAULT;
+	u32 *pixels = kmalloc(n * sizeof(u32));
+
+	if (!pixels)
+		return -SYS_ENOMEM;
+	user_copy((u8 *)pixels, (const u8 *)(uptr)a[5], n * sizeof(u32));
+	for (usize i = 0; i < n; i++)
+		pixels[i] &= 0xffffffu;
+	console_win_put(id, x, y, (s32)a[3], (s32)a[4], pixels);
+	kfree(pixels);
+	return 0;
+}
+
 long user_syscall(u64 nr, u64 *regs)
 {
 	struct user_proc *p = thread_current()->user;
@@ -531,6 +559,10 @@ long user_syscall(u64 nr, u64 *regs)
 		if (!user_may(p, PERM_WINDOWS))
 			return -SYS_EPERM;
 		return user_win_draw(p, nr, regs);
+	case SYS_WIN_PUT:
+		if (!user_may(p, PERM_WINDOWS))
+			return -SYS_EPERM;
+		return user_win_put(p, regs);
 	case SYS_WIN_CLOSE: {
 		u32 id = win_of(p, a0);
 

@@ -445,3 +445,19 @@ void console_win_close(u32 id)
 	arch_irq_restore(flags);
 	kfree(pixels);
 }
+
+void console_win_put(u32 id, s32 x, s32 y, s32 w, s32 h, const u32 *pixels)
+{
+	unsigned long flags = arch_irq_save();
+	struct wm_window *win = wm_find(&wm, id);
+
+	if (win) {
+		struct gfx_rect all = gfx_surface_rect(&win->content);
+		const struct gfx_surface pic = {(u32 *)pixels, (u32)w, (u32)h, (u32)w};
+
+		gfx_blit(&win->content, all, x, y, &pic, gfx_surface_rect(&pic));
+		wm_content_changed(&wm, id, gfx_rect_intersect((struct gfx_rect){x, y, w, h}, all));
+		show();
+	}
+	arch_irq_restore(flags);
+}

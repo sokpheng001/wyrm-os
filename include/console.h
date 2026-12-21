@@ -69,6 +69,8 @@ long console_win_open(s32 w, s32 h, const char *title);
 void console_win_fill(u32 id, struct gfx_rect r, u32 color);
 void console_win_text(u32 id, s32 x, s32 y, const char *s, usize len, u32 scale, u32 color);
 void console_win_close(u32 id);
+/* Copy a w x h picture (pixels, row by row) into the content at x, y, cut to it. */
+void console_win_put(u32 id, s32 x, s32 y, s32 w, s32 h, const u32 *pixels);
 
 /* On the desktop, open the About window on top (or bring it there): it has the focus,
  * so keys no longer reach the console until its window is clicked. False if the
