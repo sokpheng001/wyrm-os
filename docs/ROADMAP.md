@@ -183,7 +183,8 @@ Each step is checked by boot runs with screen dumps.
 - [x] Drawing, part 2: the mouse pointer drawn on the screen and moved by the mouse or tablet, with what lies under it restored; a boot run with a screen dump
 - [x] Drawing, part 3a: text in any colour at any position and at an integer scale, clipped like the other drawing calls; host-tested against a model
 - [x] Drawing, part 3b: the console's text size follows the screen (the largest scale that still gives 64 x 30 characters), so text stays readable on high-resolution screens
-- [ ] Drawing, part 3c: a second, finer font of our own for large sizes (smooth diagonals and curves instead of enlarged pixels), used by the console and windows from scale 3 up
+- [ ] Drawing, part 3c: our own stroke fonts (docs/DESIGN.md, Typography): letters stored as lines and curves and drawn with smooth edges at any size; the fixed-width Wyrm Sans used by the console from scale 3 up; host-tested against a model
+- [ ] Drawing, part 3d: text spaced to each letter's width, and Bold, in the four approved families (Wyrm Sans, Rounded, Serif, Simple); window titles in Wyrm Sans
 - [x] Screen mode: the loader picks the display's own size (its EDID's preferred timing) from the modes the firmware offers (GOP), up to 3840x2160, instead of the default; a boot run on a 1920x1080 display
 - [x] Windows, part 1a: a window manager in memory: windows with a title bar (buttons on the left, the title centred) and rounded corners in the approved look, a stacking order (open, raise, move, close), drawing clipped to each window, and only changed parts redrawn; host-tested against a pixel model
 - [x] Windows, part 1b: the windows on the screen: the shell command `desktop` draws the desktop through the back buffer with the pointer above it and moves the text console into a window; boot runs with a screen dump
@@ -191,7 +192,9 @@ Each step is checked by boot runs with screen dumps.
 - [x] Windows, part 2b: the keyboard goes only to the focused window, a second window to try it with (`about`), and a boot run that drags and focuses windows with the tablet, checked by a screen dump
 - [ ] Windows, part 2c: dragging redraws less: the window's pixels are moved on the screen and only the uncovered strip is drawn, so dragging stays smooth on a Raspberry Pi 4
 - [ ] Windows, part 3: window system calls for programs (create a window, draw into its own surface, receive its own input), with a new permission; a program can never read or draw outside its own windows; checked by the user-mode boot runs
-- [ ] Appearance settings: light and dark mode (and by time of day), the accent colour and the corner style, applied to every window, bar and button
+- [ ] Appearance settings: light and dark mode (and by time of day), the accent colour, the corner style and the font, applied to every window, bar and button
+- [ ] Fonts as downloads: a host tool (`tools/mkfont.c`) builds the four Wyrm OS families as TrueType files (.ttf) from the same letter data the kernel uses, checked by a font validator, and attached to each release so they can be installed on macOS, Windows and Linux (waits for the owner's choice of font licence)
+- [ ] Adding fonts: TrueType and OpenType files (their `glyf` outlines, from the OpenType specification) added from the disk and offered in Appearance; each file is read by a separate user program with no other permissions, checked and turned into our own outline format before the desktop uses it; fuzz-tested with broken font files
 - [ ] Glass, part 1: see-through panels over a wallpaper blurred once when it is set (a box blur run three times, close to a Gaussian), with the bright edge and top highlight of docs/DESIGN.md; host-tested
 - [ ] Glass, part 2: the glass slider, from frosted to clear
 - [ ] Terminal window: the shell runs in a window, several at once

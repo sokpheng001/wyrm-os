@@ -29,6 +29,7 @@ change: any change to the look is shown to the owner as a mock-up first and reco
 | Corners | Square, Soft, Round (default), Extra round; one setting for windows, dock, bars and buttons |
 | Glass | From frosted to clear (default: mostly clear) |
 | Accent colour | Blue (default), green, orange, violet, pink |
+| Font | Wyrm Sans (default), Wyrm Rounded, Wyrm Serif, Wyrm Simple, or a font the user adds |
 | Dock | Apps added, removed and reordered; position left, bottom or right; icon size; hidden until the pointer reaches it; ask field shown or not |
 | Wallpaper | Photos, living scenes, video (later); follow the time of day; pause on battery or when covered; a still image when "Reduce motion" is on |
 
@@ -43,6 +44,33 @@ about 30 %. The blur is cheap on purpose, for drawing without a graphics card: t
 wallpaper is blurred once when it is set (and again only when it changes), and a panel
 shows the matching part of that blurred copy, tinted. Live blur of moving content comes
 only with graphics-card support.
+
+## Typography
+
+Our own fonts, approved by the owner on 2026-12-21 (font samples: the canvas "Wyrm OS font
+samples"). Inspired by the ideas of Apple's type system (a system sans, a rounded version
+and a reading serif, with tall lowercase letters, open shapes and two weights), never
+copied from it. Every family is drawn from one set of letter skeletons, stored as lines and
+curves and drawn with smooth edges at any size; each family is a few kilobytes.
+
+| Family | Look | Used for |
+|---|---|---|
+| Wyrm Sans | Bowls slightly squared like the app icons, flat stroke ends | The system: menus, titles, buttons (default) |
+| Wyrm Rounded | The same letters with round stroke ends | The dock, widgets, the clock |
+| Wyrm Serif | Round bowls with fine serifs | Reading: notes, documents, help |
+| Wyrm Simple | Pure circles and straight lines, a light even stroke, a one-storey a | A plain choice for any of the above |
+
+- Each family has Regular and Bold, letters spaced to their own width for the desktop,
+  and a fixed-width version for the console and terminal.
+- Details: a two-storey **a** (one-storey in Wyrm Simple and as an option) and a slashed
+  **zero** (dotted or plain as options), so O and 0, I, l and 1 never look alike.
+- The pixel font stays for small sizes (scale 1 and 2) and for the boot screens.
+- **Adding fonts:** the user can add other fonts (TrueType and OpenType files). They are
+  read and checked by a separate program with no other permissions before the desktop
+  uses them, because font files are a common way to attack a system.
+- **Our fonts as downloads:** the four families are also built as ordinary font files
+  (.ttf) that anyone can download and install on other systems (macOS, Windows, Linux) or
+  use on websites and in designs for Wyrm OS.
 
 ## Icons
 
