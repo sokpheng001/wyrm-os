@@ -21,6 +21,6 @@ fi
 $HOSTCC -std=c17 -O1 -g -Wall -Wextra -Werror -ffreestanding -fno-builtin $SAN \
     -Dmemset=lib_memset -Dmemcpy=lib_memcpy -Dstrlen=lib_strlen -Iinclude \
     tests/backbuf_test.c kernel/backbuf.c kernel/fbcon.c kernel/fb.c lib/gfx.c lib/font.c lib/cursor.c \
-    lib/string.c -o "$OUT/backbuf_test"
+    lib/string.c lib/stroke.c lib/stroke_font.c -o "$OUT/backbuf_test"
 
 "$OUT/backbuf_test"
