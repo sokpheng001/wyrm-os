@@ -127,7 +127,7 @@ MKSTROKE := build/host/mkstroke
 $(MKSTROKE): tools/mkstroke.c
 	$(call echo_cmd,HOSTCC,$@)
 	$(Q)mkdir -p $(dir $@)
-	$(Q)$(HOSTCC) -std=c17 -O2 -Wall -Wextra -Werror $< -lm -o $@
+	$(Q)$(HOSTCC) -std=c17 -O2 -Wall -Wextra -Werror -ffp-contract=off $< -o $@
 
 stroke-font: $(MKSTROKE)
 	$(call echo_cmd,GEN,lib/stroke_font.c)

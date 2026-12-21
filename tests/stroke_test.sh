@@ -18,7 +18,7 @@ if ! echo 'int main(void){return 0;}' | $HOSTCC $SAN -x c - -o "$OUT/san_probe" 
     SAN=
 fi
 
-$HOSTCC -std=c17 -O2 -Wall -Wextra -Werror tools/mkstroke.c -lm -o "$OUT/mkstroke"
+$HOSTCC -std=c17 -O2 -Wall -Wextra -Werror -ffp-contract=off tools/mkstroke.c -o "$OUT/mkstroke"
 "$OUT/mkstroke" "$OUT/stroke_font.c"
 if ! cmp -s "$OUT/stroke_font.c" lib/stroke_font.c; then
     echo "lib/stroke_font.c is out of date: run make stroke-font"

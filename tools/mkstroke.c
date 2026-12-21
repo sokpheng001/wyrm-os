@@ -11,9 +11,13 @@
  * angle a0 to a1 in degrees (n = 2.6: the slightly squared bowls of Wyrm Sans). The tool
  * flattens every curve into short lines and writes the points in tenths of a unit, so
  * the kernel needs no floating point. Usage: mkstroke OUT.c
+ *
+ * The output must be the same on every host (tests/stroke_test.sh compares it with the
+ * committed file), and hosts' sin, cos and pow may differ in the last bit, which can move
+ * a point that rounds at a half. So this file uses only +, -, *, / (correctly rounded on
+ * every IEEE 754 host; built with -ffp-contract=off so none are fused) in its own series.
  */
 
-#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -161,7 +165,8 @@ static void emit(int b)
 /* A coordinate in tenths of a unit, as one byte (never an end marker). */
 static int tenths(double v, char ch)
 {
-	long t = lround(v * 10.0);
+	double w = v * 10.0;
+	long t = (long)(w < 0 ? w - 0.5 : w + 0.5); /* nearest, halves away from 0 */
 
 	if (t < 0 || t >= END_GLYPH) {
 		fprintf(stderr, "mkstroke: '%c' has a point outside 0..25.3\n", ch);
@@ -219,13 +224,89 @@ static double number(const char **s)
 	return v;
 }
 
+#define PI  3.14159265358979323846
+#define LN2 0.69314718055994530942
+
+static double absd(double v)
+{
+	return v < 0 ? -v : v;
+}
+
+/* sin x for |x| <= 2 pi: x brought into [-pi, pi], then the Taylor series. */
+static double sin_series(double x)
+{
+	if (x > PI)
+		x -= 2 * PI;
+	if (x < -PI)
+		x += 2 * PI;
+	double term = x, sum = x;
+
+	for (int k = 1; k < 20; k++) {
+		term = -term * x * x / ((2 * k) * (2 * k + 1));
+		sum += term;
+	}
+	return sum;
+}
+
+/* ln v for v > 0: v = m * 2^k with m in [1, 2), ln m = 2 atanh((m - 1) / (m + 1)). */
+static double ln_series(double v)
+{
+	int k = 0;
+
+	while (v >= 2) {
+		v /= 2;
+		k++;
+	}
+	while (v < 1) {
+		v *= 2;
+		k--;
+	}
+	double z = (v - 1) / (v + 1), z2 = z * z, term = z, sum = 0;
+
+	for (int i = 1; i < 60; i += 2) {
+		sum += term / i;
+		term *= z2;
+	}
+	return 2 * sum + k * LN2;
+}
+
+/* e^y: y halved until small, the Taylor series, then squared back. */
+static double exp_series(double y)
+{
+	int n = 0;
+
+	while (absd(y) > 0.125) {
+		y /= 2;
+		n++;
+	}
+	double term = 1, sum = 1;
+
+	for (int k = 1; k < 20; k++) {
+		term = term * y / k;
+		sum += term;
+	}
+	while (n--)
+		sum *= sum;
+	return sum;
+}
+
+/* |v|^e with the sign of v. */
+static double signed_pow(double v, double e)
+{
+	if (v == 0)
+		return 0;
+	double r = exp_series(e * ln_series(absd(v)));
+
+	return v < 0 ? -r : r;
+}
+
 /* Point at angle a (degrees) of the superellipse centred at cx, cy. */
 static void super(double cx, double cy, double rx, double ry, double a, double *x, double *y)
 {
-	double r = a * M_PI / 180.0, c = cos(r), s = sin(r), e = 2.0 / BOWL_N;
+	double r = a * PI / 180.0, e = 2.0 / BOWL_N;
 
-	*x = cx + rx * (c < 0 ? -1 : 1) * pow(fabs(c), e);
-	*y = cy + ry * (s < 0 ? -1 : 1) * pow(fabs(s), e);
+	*x = cx + rx * signed_pow(sin_series(r + PI / 2), e);
+	*y = cy + ry * signed_pow(sin_series(r), e);
 }
 
 static void glyph(char ch, const char *s)
@@ -266,7 +347,11 @@ static void glyph(char ch, const char *s)
 			s++;
 			double ex = number(&s), ey = number(&s), rx = number(&s), ry = number(&s);
 			double a0 = number(&s), a1 = number(&s);
-			int steps = (int)ceil(fabs(a1 - a0) / ARC_STEP);
+			double span = absd(a1 - a0) / ARC_STEP;
+			int steps = (int)span;
+
+			if (steps < span)
+				steps++;
 			double x, y;
 
 			while (*s == ' ')
