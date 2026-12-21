@@ -62,6 +62,13 @@ void gfx_blit(struct gfx_surface *dst, struct gfx_rect clip, s32 x, s32 y,
 void gfx_blit_key(struct gfx_surface *dst, struct gfx_rect clip, s32 x, s32 y,
 		  const struct gfx_surface *src, struct gfx_rect src_r, u32 key);
 
+/*
+ * Move the pixels of r by (dx, dy) within dst, inside clip: only pixels taken from inside
+ * clip and landing inside clip move. Source and destination may overlap, as when a
+ * window is dragged. Pixels that r leaves behind keep their old values.
+ */
+void gfx_move(struct gfx_surface *dst, struct gfx_rect clip, struct gfx_rect r, s32 dx, s32 dy);
+
 /* Largest text scale: each font pixel at most this many screen pixels wide and high. */
 #define GFX_TEXT_SCALE_MAX 16u
 

@@ -314,6 +314,54 @@ static void test_random(void)
 	check(ok, "random: fill or line wrong or outside the surface");
 }
 
+/* gfx_move against a model: a pixel changes only if it lies in clip and on the surface
+ * and the pixel it is taken from, (x - dx, y - dy), lies in r, in clip and on the
+ * surface; then it gets that pixel's old value. */
+static void test_move(void)
+{
+	enum { W = 17, H = 13 };
+	static u32 orig[H][W];
+	bool ok = true;
+
+	for (int n = 0; n < 4000 && ok; n++) {
+		struct test_surface t = make(W, H, 0);
+
+		for (s32 y = 0; y < H; y++)
+			for (s32 x = 0; x < W; x++)
+				t.s.pixels[(usize)y * t.s.stride + (usize)x] = orig[y][x] =
+				    (u32)(y * W + x + 1);
+		struct gfx_rect clip = R(rnd(-6, 20), rnd(-6, 16), rnd(-3, 26), rnd(-3, 22));
+		struct gfx_rect r = R(rnd(-6, 20), rnd(-6, 16), rnd(-3, 26), rnd(-3, 22));
+		s32 dx = rnd(-20, 20), dy = rnd(-16, 16);
+
+		if (n % 10 == 0)
+			dy = 0; /* moves within a row, where overlap matters most */
+		if (n % 97 == 0) {
+			dx = n % 2 ? 0x7fffffff : -0x7fffffff - 1; /* far: nothing lands */
+			dy = 0;
+		}
+		gfx_move(&t.s, clip, r, dx, dy);
+		struct gfx_rect surf = R(0, 0, W, H);
+
+		for (s32 y = 0; y < H; y++)
+			for (s32 x = 0; x < W; x++) {
+				s64 fx = (s64)x - dx, fy = (s64)y - dy;
+				u32 want = orig[y][x];
+
+				if (in_rect(clip, x, y) && in_rect(r, fx, fy) &&
+				    in_rect(clip, fx, fy) && in_rect(surf, fx, fy))
+					want = orig[fy][fx];
+				ok = ok && at(&t, x, y) == want;
+			}
+		ok = ok && guards_intact(&t);
+		if (!ok)
+			printf("move: case %d wrong (r %d,%d %dx%d by %d,%d)\n", n, r.x, r.y, r.w,
+			       r.h, dx, dy);
+		free(t.buf);
+	}
+	check(ok, "move: wrong pixels or outside the surface");
+}
+
 /* The model's text: the pixel is the color iff it is in clip and inside the glyph square
  * of a set font pixel of one of the characters. */
 static bool text_pixel(s64 px, s64 py, s64 x, s64 y, const char *s, usize len, u32 scale)
@@ -427,6 +475,7 @@ int main(void)
 	test_line();
 	test_blit();
 	test_random();
+	test_move();
 	test_text();
 	if (failures) {
 		printf("gfx_test: %d failure(s)\n", failures);

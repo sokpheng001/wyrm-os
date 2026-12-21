@@ -69,6 +69,13 @@ static void wm_damaged(void *ctx, struct gfx_rect r)
 	backbuf_damage(&back, (u32)r.x, (u32)r.y, (u32)r.w, (u32)r.h);
 }
 
+/* The window manager drew r itself (a dragged window): only note it for the screen. */
+static void wm_shown(void *ctx, struct gfx_rect r)
+{
+	(void)ctx;
+	backbuf_damage(&back, (u32)r.x, (u32)r.y, (u32)r.w, (u32)r.h);
+}
+
 /* The console changed part of its window's content. */
 static void win_damage(void *ctx, u32 x, u32 y, u32 w, u32 h)
 {
@@ -274,6 +281,7 @@ bool console_desktop(void)
 	copy_text(&screen, &old);
 	fbcon_set_damage(&screen, win_damage, NULL);
 	wm.damage = wm_damaged;
+	wm.shown = wm_shown;
 	wm_damaged(NULL, gfx_surface_rect(&desk)); /* the whole desktop, once */
 	desktop_on = true;
 	show();

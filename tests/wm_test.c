@@ -410,11 +410,132 @@ static void test_pointer(void)
 	check(matches_model(&wm), "drag: wrong after closing the dragged window");
 }
 
+static struct gfx_rect shown_all;
+
+/* What the window manager drew itself; kept as one rectangle covering all of it. */
+static void on_shown(void *ctx, struct gfx_rect r)
+{
+	(void)ctx;
+	if (gfx_rect_empty(shown_all)) {
+		shown_all = r;
+		return;
+	}
+	s64 x0 = r.x < shown_all.x ? r.x : shown_all.x, y0 = r.y < shown_all.y ? r.y : shown_all.y;
+	s64 x1 = (s64)r.x + r.w > (s64)shown_all.x + shown_all.w ? (s64)r.x + r.w
+								 : (s64)shown_all.x + shown_all.w;
+	s64 y1 = (s64)r.y + r.h > (s64)shown_all.y + shown_all.h ? (s64)r.y + r.h
+								 : (s64)shown_all.y + shown_all.h;
+
+	shown_all = (struct gfx_rect){(s32)x0, (s32)y0, (s32)(x1 - x0), (s32)(y1 - y0)};
+}
+
+static u32 fast[SH][SW];
+
+/* The surface as it is now equals the surface drawn afresh from nothing. */
+static bool same_as_full_redraw(struct wm *wm)
+{
+	struct gfx_rect whole = {0, 0, SW, SH};
+
+	for (s32 y = 0; y < SH; y++)
+		for (s32 x = 0; x < SW; x++)
+			fast[y][x] = surf.pixels[y * (s32)surf.stride + x];
+	wm_draw(wm, whole);
+	for (s32 y = 0; y < SH; y++)
+		for (s32 x = 0; x < SW; x++)
+			if (fast[y][x] != surf.pixels[y * (s32)surf.stride + x])
+				return printf(
+					   "fast move: %d,%d is %06x, a full redraw gives %06x\n",
+					   x, y, fast[y][x], surf.pixels[y * (s32)surf.stride + x]),
+				       false;
+	return true;
+}
+
+static u32 rnd_seed = 99;
+
+static s32 rnd(s32 lo, s32 hi)
+{
+	rnd_seed = rnd_seed * 1103515245u + 12345u;
+	return lo + (s32)((rnd_seed >> 8) % (u32)(hi - lo + 1));
+}
+
+/* A dragged (top) window moves its pixels and draws only what it uncovers: the picture
+ * must equal a full redraw after every move, the moves must not be reported as damage,
+ * and both places must be shown. */
+static void test_fast_move(void)
+{
+	struct wm wm;
+	struct gfx_rect whole = {0, 0, SW, SH};
+	struct gfx_rect frames[3] = {{20, 15, 150, 110}, {58, 60, 200, 105}, {5, 90, 140, 80}};
+	u32 ids[3];
+
+	reset_surface();
+	wm_init(&wm, &surf, DESK);
+	wm.damage = on_damage;
+	wm.damage_ctx = &wm;
+	wm.shown = on_shown;
+	for (int k = 0; k < 3; k++) {
+		fill_content(k, frames[k]);
+		ids[k] = wm_open(&wm, frames[k], k == 1 ? "Second" : "A window", content[k]);
+	}
+	wm_draw(&wm, whole);
+
+	/* Moved by one pixel, a mark inside the top window travels with it: its pixels
+	 * were moved, not drawn again. */
+	struct wm_window *top = wm_find(&wm, ids[2]);
+	struct gfx_rect c = wm_content_rect(top->frame);
+	u32 *mark = &surf.pixels[(c.y + 20) * (s32)surf.stride + c.x + 30];
+
+	*mark = 0xabcdef;
+	forget_damage();
+	wm_move(&wm, ids[2], top->frame.x + 1, top->frame.y);
+	check(mark[1] == 0xabcdef, "fast move: the window was drawn again, not moved");
+	check(damage_calls == 0, "fast move: reported as damage");
+	wm_draw(&wm, whole);
+
+	bool ok = true;
+
+	for (int n = 0; n < 400 && ok; n++) {
+		int k = rnd(0, 2);
+
+		if (n % 7 == 0) {
+			wm_raise(&wm, ids[k]); /* a different window on top now and then */
+			forget_damage();
+		}
+		struct wm_window *w = wm_find(&wm, wm_focused(&wm));
+		struct gfx_rect old = w->frame;
+		s32 nx = old.x + rnd(-40, 40), ny = old.y + rnd(-40, 40);
+
+		if (n % 50 == 0) {
+			nx = rnd(-300, SW + 100); /* jumps, partly or wholly off the surface */
+			ny = rnd(-200, SH + 60);
+		}
+		shown_all = (struct gfx_rect){0, 0, 0, 0};
+		forget_damage();
+		wm_move(&wm, w->id, nx, ny);
+		struct gfx_rect on_old = gfx_rect_intersect(old, whole);
+		struct gfx_rect on_new = gfx_rect_intersect(w->frame, whole);
+
+		ok = damage_calls == 0 && (gfx_rect_empty(on_old) || covers(shown_all, on_old)) &&
+		     (gfx_rect_empty(on_new) || covers(shown_all, on_new));
+		if (!ok)
+			printf("fast move: case %d not shown fully or reported as damage\n", n);
+		ok = ok && same_as_full_redraw(&wm) && matches_model(&wm);
+	}
+	check(ok, "fast move: the picture differs from a full redraw");
+
+	/* A window below the top one still moves the old way, reported as damage. */
+	forget_damage();
+	wm_move(&wm, wm.slots[wm.order[0]].id, 10, 10);
+	check(damage_calls == 2, "fast move: a covered window did not report damage");
+	check(same_as_full_redraw(&wm) && matches_model(&wm), "fast move: covered window wrong");
+}
+
 int main(void)
 {
 	test_holds();
 	test_windows();
 	test_pointer();
+	test_fast_move();
 	if (failures) {
 		printf("wm_test: %d failure(s)\n", failures);
 		return 1;

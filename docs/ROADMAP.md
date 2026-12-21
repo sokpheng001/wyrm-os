@@ -190,7 +190,7 @@ Each step is checked by boot runs with screen dumps.
 - [x] Windows, part 1b: the windows on the screen: the shell command `desktop` draws the desktop through the back buffer with the pointer above it and moves the text console into a window; boot runs with a screen dump
 - [x] Windows, part 2a: the mouse on the desktop: a press focuses and raises a window, the title bar drags it (kept on the screen), and a click on the close button is reported to the window's owner; host-tested
 - [x] Windows, part 2b: the keyboard goes only to the focused window, a second window to try it with (`about`), and a boot run that drags and focuses windows with the tablet, checked by a screen dump
-- [ ] Windows, part 2c: dragging redraws less: the window's pixels are moved on the screen and only the uncovered strip is drawn, so dragging stays smooth on a Raspberry Pi 4
+- [x] Windows, part 2c: dragging redraws less: the window's pixels are moved on the screen and only the uncovered strip is drawn, so dragging stays smooth on a Raspberry Pi 4
 - [ ] Windows, part 3: window system calls for programs (create a window, draw into its own surface, receive its own input), with a new permission; a program can never read or draw outside its own windows; checked by the user-mode boot runs
 - [ ] Appearance settings: light and dark mode (and by time of day), the accent colour, the corner style and the font, applied to every window, bar and button
 - [ ] Fonts as downloads: a host tool (`tools/mkfont.c`) builds the four Wyrm OS families as TrueType files (.ttf) from the same letter data the kernel uses, checked by a font validator, and attached to each release with the SIL Open Font License 1.1 (the owner's choice) so they can be installed on macOS, Windows and Linux

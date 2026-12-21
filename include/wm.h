@@ -59,6 +59,12 @@ struct wm {
 	/* Told of every rectangle of the surface that must be drawn again (NULL: nobody). */
 	void (*damage)(void *ctx, struct gfx_rect r);
 	void *damage_ctx;
+	/* Told (with damage_ctx) of a rectangle of the surface the window manager has
+	 * already drawn itself and that only needs showing. When set, moving the top window
+	 * (as a drag does) moves its pixels on the surface and draws only what it uncovers
+	 * and its corners, instead of reporting both places as damage. NULL: moves are
+	 * reported as damage. */
+	void (*shown)(void *ctx, struct gfx_rect r);
 };
 
 /* Start with no windows on surface, the desktop in colour desktop. */

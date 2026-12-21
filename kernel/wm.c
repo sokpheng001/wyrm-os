@@ -32,6 +32,7 @@ void wm_init(struct wm *wm, struct gfx_surface *surface, u32 desktop)
 	wm->next_id = 1;
 	wm->damage = NULL;
 	wm->damage_ctx = NULL;
+	wm->shown = NULL;
 	wm->buttons = 0;
 	wm->drag_id = 0;
 	wm->close_id = 0;
@@ -286,6 +287,82 @@ bool wm_raise(struct wm *wm, u32 id)
 	return true;
 }
 
+/* The parts of a outside b (at most four rectangles) into out; returns how many. */
+static u32 subtract(struct gfx_rect a, struct gfx_rect b, struct gfx_rect *out)
+{
+	struct gfx_rect i = gfx_rect_intersect(a, b);
+	u32 n = 0;
+
+	if (gfx_rect_empty(a))
+		return 0;
+	if (gfx_rect_empty(i)) {
+		out[0] = a;
+		return 1;
+	}
+	s32 a_right = a.x + a.w, a_bottom = a.y + a.h, i_right = i.x + i.w, i_bottom = i.y + i.h;
+
+	if (i.y > a.y)
+		out[n++] = (struct gfx_rect){a.x, a.y, a.w, i.y - a.y};
+	if (i_bottom < a_bottom)
+		out[n++] = (struct gfx_rect){a.x, i_bottom, a.w, a_bottom - i_bottom};
+	if (i.x > a.x)
+		out[n++] = (struct gfx_rect){a.x, i.y, i.x - a.x, i.h};
+	if (i_right < a_right)
+		out[n++] = (struct gfx_rect){i_right, i.y, a_right - i_right, i.h};
+	return n;
+}
+
+/* r, cut to the surface, is drawn: tell whoever shows it. */
+static void show(struct wm *wm, struct gfx_rect r)
+{
+	r = gfx_rect_intersect(r, gfx_surface_rect(wm->surface));
+	if (!gfx_rect_empty(r))
+		wm->shown(wm->damage_ctx, r);
+}
+
+/*
+ * The top window moved from old to now. Nothing covers it, and inside its rounded
+ * outline it is opaque, so its pixels on the surface are still right after moving them
+ * along: only what it uncovered, what it brought from beyond the surface's edges, and
+ * its four corners (which show what lies below) are drawn. On a small computer with no
+ * graphics card this keeps dragging smooth.
+ */
+static void move_top(struct wm *wm, struct gfx_rect old, struct gfx_rect now)
+{
+	struct gfx_rect all = gfx_surface_rect(wm->surface);
+	s32 dx = now.x - old.x, dy = now.y - old.y; /* both within 2 * GFX_COORD_MAX */
+	struct gfx_rect from = gfx_rect_intersect(old, all);
+	struct gfx_rect kept = {0, 0, 0, 0};
+
+	if (!gfx_rect_empty(from)) {
+		struct gfx_rect landed = {from.x + dx, from.y + dy, from.w, from.h};
+
+		kept = gfx_rect_intersect(landed, gfx_rect_intersect(now, all));
+	}
+	if (!gfx_rect_empty(kept))
+		gfx_move(wm->surface, all,
+			 (struct gfx_rect){kept.x - dx, kept.y - dy, kept.w, kept.h}, dx, dy);
+
+	struct gfx_rect parts[8];
+	u32 n = subtract(old, kept, parts);
+
+	n += subtract(now, kept, parts + n);
+	for (u32 i = 0; i < n; i++)
+		wm_draw(wm, parts[i]);
+
+	s32 r = corner(now, WM_RADIUS);
+	s32 right = now.x + now.w - r, bottom = now.y + now.h - r;
+	const struct gfx_rect corners[4] = {{now.x, now.y, r, r},
+					    {right, now.y, r, r},
+					    {now.x, bottom, r, r},
+					    {right, bottom, r, r}};
+
+	for (u32 i = 0; i < 4; i++)
+		wm_draw(wm, gfx_rect_intersect(corners[i], kept));
+	show(wm, old);
+	show(wm, now);
+}
+
 bool wm_move(struct wm *wm, u32 id, s32 x, s32 y)
 {
 	struct wm_window *w = wm_find(wm, id);
@@ -300,6 +377,11 @@ bool wm_move(struct wm *wm, u32 id, s32 x, s32 y)
 
 	w->frame.x = x;
 	w->frame.y = y;
+	if (wm->shown && w == &wm->slots[wm->order[wm->count - 1]]) {
+		if (x != old.x || y != old.y)
+			move_top(wm, old, w->frame);
+		return true;
+	}
 	tell(wm, old);
 	tell(wm, w->frame);
 	return true;

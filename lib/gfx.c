@@ -178,6 +178,43 @@ void gfx_blit(struct gfx_surface *dst, struct gfx_rect clip, s32 x, s32 y,
 	}
 }
 
+void gfx_move(struct gfx_surface *dst, struct gfx_rect clip, struct gfx_rect r, s32 dx, s32 dy)
+{
+	struct gfx_rect lim = limit(dst, clip);
+	struct gfx_rect s = gfx_rect_intersect(r, lim);
+
+	if (gfx_rect_empty(s))
+		return;
+	/* s lies on dst, so a landing place this far out cannot touch it. */
+	s64 lx = (s64)s.x + dx, ly = (s64)s.y + dy;
+
+	if (lx < -(s64)GFX_COORD_MAX * 2 || lx > (s64)GFX_COORD_MAX * 2 ||
+	    ly < -(s64)GFX_COORD_MAX * 2 || ly > (s64)GFX_COORD_MAX * 2)
+		return;
+
+	struct gfx_rect land = {(s32)lx, (s32)ly, s.w, s.h};
+	struct gfx_rect d = gfx_rect_intersect(land, lim);
+
+	if (gfx_rect_empty(d))
+		return;
+	s32 sx = (s32)((s64)d.x - dx), sy = (s32)((s64)d.y - dy);
+
+	/* Rows moving down are copied bottom first, and pixels moving right within a row
+	 * right first, so no pixel is overwritten before it has been copied. */
+	for (s32 n = 0; n < d.h; n++) {
+		s32 row = dy > 0 ? d.h - 1 - n : n;
+		u32 *o = pixel_at(dst, d.x, d.y + row);
+		const u32 *i = pixel_at(dst, sx, sy + row);
+
+		if (dy == 0 && dx > 0)
+			for (s32 col = d.w; col-- > 0;)
+				o[col] = i[col];
+		else
+			for (s32 col = 0; col < d.w; col++)
+				o[col] = i[col];
+	}
+}
+
 void gfx_blit_key(struct gfx_surface *dst, struct gfx_rect clip, s32 x, s32 y,
 		  const struct gfx_surface *src, struct gfx_rect src_r, u32 key)
 {
