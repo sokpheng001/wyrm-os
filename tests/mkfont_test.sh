@@ -1,0 +1,49 @@
+#!/bin/sh
+# Project: Wyrm OS
+# Date: 2026-12-22
+# Authors: kwan, oda, sokpheng001
+#
+# Builds tools/mkfont.c, makes the four families in both weights as TrueType files,
+# checks that making them again gives the same bytes, and has tests/font_check.py
+# (fontTools) read and check every file. Bad arguments must be refused.
+
+set -eu
+
+HOSTCC=${HOSTCC:-cc}
+PYTHON=${PYTHON:-python3}
+OUT=build/host
+FONTS=$OUT/fonts-test
+mkdir -p "$OUT" "$FONTS"
+
+if ! $PYTHON -c 'import fontTools' 2>/dev/null; then
+    echo "mkfont_test: needs fontTools (pip install fonttools)" >&2
+    exit 1
+fi
+
+SRC="tools/mkfont.c lib/stroke.c lib/stroke_font.c lib/gfx.c"
+# shellcheck disable=SC2086 # SRC holds several files on purpose
+$HOSTCC -std=c17 -O2 -Wall -Wextra -Werror -Iinclude $SRC -lm -o "$OUT/mkfont"
+$HOSTCC -std=c17 -O2 -Wall -Wextra -Werror -ffreestanding -Iinclude \
+    tests/mkfont_test.c lib/stroke.c lib/stroke_font.c lib/gfx.c -o "$OUT/mkfont_test"
+
+for fam in sans rounded serif simple; do
+    for w in regular bold; do
+        "$OUT/mkfont" $fam $w "$FONTS/$fam-$w.ttf"
+        "$OUT/mkfont" $fam $w "$FONTS/again.ttf"
+        cmp -s "$FONTS/$fam-$w.ttf" "$FONTS/again.ttf" || {
+            echo "mkfont_test: $fam $w not the same twice"
+            exit 1
+        }
+    done
+done
+for bad in "sans" "mono regular x.ttf" "sans heavy x.ttf"; do
+    # shellcheck disable=SC2086 # each case is several words on purpose
+    if "$OUT/mkfont" $bad 2>/dev/null; then
+        echo "mkfont_test: mkfont accepted '$bad'"
+        exit 1
+    fi
+done
+
+"$OUT/mkfont_test" > "$FONTS/advances.txt"
+$PYTHON -I tests/font_check.py "$FONTS" "$FONTS/advances.txt"
+echo "mkfont_test: all passed"

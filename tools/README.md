@@ -26,6 +26,12 @@ Host tools used by the build (compiled with the host's C compiler into `build/ho
   advance.
   Usage: `make stroke-font` (or `mkstroke OUTPUT.c`). `tests/stroke_test.sh` fails if the
   committed file differs from what it makes.
+- `mkfont.c`: a Wyrm OS font family and weight as a TrueType file (.ttf) for other
+  systems, from the same stroke data the kernel draws with: each stroke segment a
+  rectangle, each round join or end a circle of quadratic curves (a gentle bend only the
+  triangle that fills it), overlapping and filled as their union. Usage:
+  `make fonts` (all eight in `build/fonts/`) or `mkfont sans|rounded|serif|simple
+  regular|bold OUT.ttf`. Checked by `tests/mkfont_test.sh` with fontTools.
 - `slhsign.c`: the boot chain's SLH-DSA-SHAKE-256s keys and signatures, with the same
   `lib/slhdsa.c` the loader verifies with. `slhsign keygen PUBLIC SECRET` makes a key pair
   from `/dev/urandom` (the secret key file is mode 0600 and never overwritten);

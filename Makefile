@@ -133,7 +133,24 @@ stroke-font: $(MKSTROKE)
 	$(call echo_cmd,GEN,lib/stroke_font.c)
 	$(Q)$(MKSTROKE) lib/stroke_font.c
 
-.PHONY: all run debug image uefi uefi-run test format check-format clean distclean help stroke-font
+# The four font families in both weights as TrueType files, in build/fonts/.
+MKFONT := build/host/mkfont
+FONT_FILES := $(foreach f,sans rounded serif simple,$(foreach w,regular bold,build/fonts/$(f)-$(w).ttf))
+
+$(MKFONT): tools/mkfont.c lib/stroke.c lib/stroke_font.c lib/gfx.c include/lib/stroke.h
+	$(call echo_cmd,HOSTCC,$@)
+	$(Q)mkdir -p $(dir $@)
+	$(Q)$(HOSTCC) -std=c17 -O2 -Wall -Wextra -Werror -Iinclude tools/mkfont.c lib/stroke.c \
+		lib/stroke_font.c lib/gfx.c -lm -o $@
+
+build/fonts/%.ttf: $(MKFONT)
+	$(call echo_cmd,GEN,$@)
+	$(Q)mkdir -p $(dir $@)
+	$(Q)$(MKFONT) $(word 1,$(subst -, ,$*)) $(word 2,$(subst -, ,$*)) $@
+
+fonts: $(FONT_FILES)
+
+.PHONY: all run debug image uefi uefi-run test format check-format clean distclean help stroke-font fonts
 .DEFAULT_GOAL := all
 
 ifeq ($(ARCH),x86_64)
@@ -411,6 +428,7 @@ help:
 	@echo "  format        Format C sources and headers with clang-format"
 	@echo "  check-format  Fail if any C source or header is not formatted"
 	@echo "  stroke-font   Remake lib/stroke_font.c from tools/mkstroke.c"
+	@echo "  fonts         Build the Wyrm OS fonts as TrueType files in build/fonts/"
 	@echo "  clean         Remove build/<board>/"
 	@echo "  distclean     Remove build/"
 	@echo "  help          Show this help"
