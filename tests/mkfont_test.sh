@@ -5,7 +5,7 @@
 #
 # Builds tools/mkfont.c, makes the four families in both weights as TrueType files,
 # checks that making them again gives the same bytes, and has tests/font_check.py
-# (fontTools) read and check every file. Bad arguments must be refused.
+# (fontTools) read and check every file, its outlines against the kernel's own drawing. Bad arguments must be refused.
 
 set -eu
 
@@ -45,5 +45,6 @@ for bad in "sans" "mono regular x.ttf" "sans heavy x.ttf"; do
 done
 
 "$OUT/mkfont_test" > "$FONTS/advances.txt"
-$PYTHON -I tests/font_check.py "$FONTS" "$FONTS/advances.txt"
+"$OUT/mkfont_test" ink > "$FONTS/ink.txt"
+$PYTHON -I tests/font_check.py "$FONTS" "$FONTS/advances.txt" "$FONTS/ink.txt"
 echo "mkfont_test: all passed"

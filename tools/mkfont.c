@@ -4,10 +4,9 @@
  * Authors: kwan, oda, sokpheng001
  *
  * Builds a Wyrm OS font as a TrueType file (.ttf) for other systems, from the same
- * stroke data the kernel draws with (lib/stroke_font.c, lib/stroke.c): each stroke
- * segment becomes a rectangle of the stroke's width, and each round join or round end a
- * circle of quadratic curves, so the outlines overlap exactly where the kernel's strokes
- * do and are filled as their union (the non-zero rule). Layout from the OpenType
+ * stroke data the kernel draws with (lib/stroke_font.c, lib/stroke.c): each glyph's
+ * outline is traced around the ink the kernel's strokes cover, as contours that never
+ * overlap (see build). Layout from the OpenType
  * specification 1.9 (Microsoft), tables head, hhea, maxp, OS/2, hmtx, cmap (format 4),
  * loca, glyf, name and post.
  *
@@ -18,9 +17,8 @@
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <math.h>
 #include <string.h>
-
-double sqrt(double x);
 
 /* Design units: a tenth of a stroke-font unit is UNIT font units; the baseline lies at
  * stroke y = BASELINE (tenths). */
@@ -35,11 +33,9 @@ double sqrt(double x);
 #define VERSION	     "1.000"
 #define FONT_DATE    3880569600UL /* 2026-12-21 00:00 UTC, from 1904-01-01 */
 
-#define NGLYPHS	   (STROKE_LAST - STROKE_FIRST + 2) /* .notdef, then space to '~' */
-#define MAX_PTS	   4096
-#define MAX_CONT   512
-#define CIRCLE_N   8			  /* quadratic arcs per circle */
-#define COS_HALF_N 0.92387953251128675613 /* cos(22.5 degrees) */
+#define NGLYPHS	 (STROKE_LAST - STROKE_FIRST + 2) /* .notdef, then space to '~' */
+#define MAX_PTS	 8192
+#define MAX_CONT 512
 
 static const struct {
 	const char *key, *name, *ps;
@@ -119,13 +115,23 @@ static unsigned long checksum(const unsigned char *p, size_t n)
 
 struct glyph {
 	int x[MAX_PTS], y[MAX_PTS];
-	unsigned char on[MAX_PTS];
 	int end[MAX_CONT];
 	int npts, ncont;
 	int adv;
 };
 
-static void point(struct glyph *g, double x, double y, int on)
+static void *alloc(size_t n)
+{
+	void *p = calloc(n, 1);
+
+	if (!p) {
+		fprintf(stderr, "mkfont: out of memory\n");
+		exit(1);
+	}
+	return p;
+}
+
+static void point(struct glyph *g, double x, double y)
 {
 	if (g->npts == MAX_PTS) {
 		fprintf(stderr, "mkfont: too many points in a glyph\n");
@@ -133,7 +139,6 @@ static void point(struct glyph *g, double x, double y, int on)
 	}
 	g->x[g->npts] = (int)(x < 0 ? x - 0.5 : x + 0.5);
 	g->y[g->npts] = (int)(y < 0 ? y - 0.5 : y + 0.5);
-	g->on[g->npts] = (unsigned char)on;
 	g->npts++;
 }
 
@@ -146,105 +151,196 @@ static void close_contour(struct glyph *g)
 	g->end[g->ncont++] = g->npts - 1;
 }
 
-/* A circle of radius r about cx, cy, clockwise (TrueType's outer direction, y up):
- * CIRCLE_N quadratic arcs, on-curve points on the circle and off-curve ones on the
- * tangents' crossings, r / cos(180 / CIRCLE_N degrees) out. */
-static void circle(struct glyph *g, double cx, double cy, double r)
-{
-	static const double c[CIRCLE_N] = {1,  0.70710678118654752440,	0, -0.70710678118654752440,
-					   -1, -0.70710678118654752440, 0, 0.70710678118654752440};
-	double ro = r / COS_HALF_N;
-
-	for (int i = 0; i < CIRCLE_N; i++) {
-		/* Angle -45 i degrees, so clockwise: its cosine is c[i] and its sine
-		 * -sin(45 i) = cos(45 i + 90) = c[i + 2]. */
-		double ca = c[i], sa = c[(i + 2) % CIRCLE_N];
-		/* The off-curve point half way to the next. */
-		double cm = (ca + c[(i + 1) % CIRCLE_N]) / 2, sm = (sa + c[(i + 3) % CIRCLE_N]) / 2;
-		double len = sqrt(cm * cm + sm * sm);
-
-		point(g, cx + r * ca, cy + r * sa, 1);
-		point(g, cx + ro * cm / len, cy + ro * sm / len, 0);
-	}
-	close_contour(g);
-}
-
-/* The rectangle around segment a-b, hw either side, clockwise. */
-static void bar(struct glyph *g, double ax, double ay, double bx, double by, double hw)
-{
-	double dx = bx - ax, dy = by - ay, len = sqrt(dx * dx + dy * dy);
-	double nx = -dy / len * hw, ny = dx / len * hw; /* left of a -> b */
-
-	/* a+n, b+n, b-n, a-n turns clockwise when n is on the left (y up). */
-	point(g, ax + nx, ay + ny, 1);
-	point(g, bx + nx, by + ny, 1);
-	point(g, bx - nx, by - ny, 1);
-	point(g, ax - nx, ay - ny, 1);
-	close_contour(g);
-}
-
 /*
- * The join at x, y between the segment from p and the one to q. A sharp bend gets the
- * round join's circle; a gentle one (under BEVEL_MAX_TURN) only the triangle that fills
- * the gap on its outer side, which differs from the circle by at most
- * w (1 - cos 22.5 degrees), 8 % of half the stroke, and keeps the files small.
+ * The glyph's ink is the union of its stroke segments, each as lib/stroke.c covers it:
+ * every point within half the stroke width of the segment, a joined end round and a free
+ * end of a family with flat ends cut square. Its outline is traced on a grid
+ * GRID font units apart (marching squares, the crossings placed by linear interpolation
+ * of a function negative inside the ink and zero on its edge: W. E. Lorensen and H. E.
+ * Cline, "Marching cubes: a high resolution 3D surface construction algorithm",
+ * SIGGRAPH 1987, in two dimensions) and simplified to straight lines at most TOLERANCE
+ * from it (D. H. Douglas and T. K. Peucker, "Algorithms for the reduction of the number
+ * of points required to represent a digitized line or its caricature", Cartographica
+ * 10(2), 1973). So each glyph is one set of contours that never overlap: the outer ones
+ * clockwise, the holes counter-clockwise, as TrueType's rasterizers all expect.
  */
-#define COS_BEVEL_MAX 0.70710678118654752440 /* cos(45 degrees) */
+#define GRID	  2.0
+#define TOLERANCE 0.75
+#define GRID_DX	  0.371 /* the grid kept off whole units, so no sample lies on an edge */
+#define GRID_DY	  0.293
+#define MAX_SEGS  512
+#define FAR	  1e9
 
-static void join(struct glyph *g, double px, double py, double x, double y, double qx, double qy,
-		 double w)
+struct seg {
+	double ax, ay, bx, by, w;
+	bool flat_a, flat_b;
+};
+
+static double hyp(double x, double y)
 {
-	double ax = x - px, ay = y - py, bx = qx - x, by = qy - y;
-	double la = sqrt(ax * ax + ay * ay), lb = sqrt(bx * bx + by * by);
-
-	if (la == 0 || lb == 0 || (ax * bx + ay * by) / (la * lb) <= COS_BEVEL_MAX) {
-		circle(g, x, y, w);
-		return;
-	}
-	double cross = ax * by - ay * bx;
-
-	if (cross == 0)
-		return; /* straight on: the two rectangles meet edge to edge */
-	/* The outer side is right of a left turn (y up), left of a right turn. */
-	double s = cross > 0 ? 1 : -1;
-	double x1 = x + s * ay / la * w, y1 = y - s * ax / la * w;
-	double x2 = x + s * by / lb * w, y2 = y - s * bx / lb * w;
-	/* Clockwise: the shoelace sum is negative (y up). */
-	double area = (x1 - x) * (y2 - y) - (x2 - x) * (y1 - y);
-
-	point(g, x, y, 1);
-	if (area < 0) {
-		point(g, x1, y1, 1);
-		point(g, x2, y2, 1);
-	} else {
-		point(g, x2, y2, 1);
-		point(g, x1, y1, 1);
-	}
-	/* Rounded to whole units a tiny triangle may have no area left, or turn the other
-	 * way: drop it, or turn it back. */
-	int k = g->npts - 3;
-	long ia = (long)(g->x[k + 1] - g->x[k]) * (g->y[k + 2] - g->y[k]) -
-		  (long)(g->x[k + 2] - g->x[k]) * (g->y[k + 1] - g->y[k]);
-
-	if (ia == 0) {
-		g->npts = k;
-		return;
-	}
-	if (ia > 0) {
-		int tx = g->x[k + 1], ty = g->y[k + 1];
-
-		g->x[k + 1] = g->x[k + 2];
-		g->y[k + 1] = g->y[k + 2];
-		g->x[k + 2] = tx;
-		g->y[k + 2] = ty;
-	}
-	close_contour(g);
+	return sqrt(x * x + y * y);
 }
 
-/* Glyph c's outlines from the family's strokes, its ink moved shift tenths right. */
-static void build(struct glyph *g, const struct stroke_family *f, unsigned c, double hw, int shift)
+/* Negative inside the segment's ink, zero on its edge, positive outside. */
+static double seg_dist(const struct seg *s, double px, double py)
 {
-	const unsigned char *p = f->data + f->start[c - STROKE_FIRST];
+	double dx = s->bx - s->ax, dy = s->by - s->ay, len = hyp(dx, dy);
+	double qx = px - s->ax, qy = py - s->ay;
+
+	if (len == 0)
+		return hyp(qx, qy) - s->w; /* a dot */
+	double u = (qx * dx + qy * dy) / len, v = (qx * dy - qy * dx) / len;
+
+	v = v < 0 ? -v : v;
+	if (u < 0)
+		return s->flat_a ? (v - s->w > -u ? v - s->w : -u) : hyp(qx, qy) - s->w;
+	if (u > len)
+		return s->flat_b ? (v - s->w > u - len ? v - s->w : u - len)
+				 : hyp(px - s->bx, py - s->by) - s->w;
+	return v - s->w;
+}
+
+struct field {
+	double x0, y0;
+	int nx, ny;
+	double *v; /* nx * ny samples, row by row from the bottom */
+	int *next; /* per grid edge: the edge the outline goes on to, or -1 */
+};
+
+static double fx(const struct field *f, int i)
+{
+	return f->x0 + i * GRID;
+}
+
+static double fy(const struct field *f, int j)
+{
+	return f->y0 + j * GRID;
+}
+
+/* Edge key: 2 (j nx + i) for the one from sample (i, j) to (i + 1, j), plus 1 for the one
+ * to (i, j + 1). Where the outline crosses it: */
+static void crossing(const struct field *f, int key, double *x, double *y)
+{
+	int k = key / 2, i = k % f->nx, j = k / f->nx, up = key % 2;
+	double a = f->v[k], b = f->v[k + (up ? f->nx : 1)], t = a / (a - b);
+
+	*x = fx(f, i) + (up ? 0 : t * GRID);
+	*y = fy(f, j) + (up ? t * GRID : 0);
+}
+
+/* Link each grid cell's piece of outline, from the edge where it enters the ink to the
+ * one where it leaves (walking the cell's corners counter-clockwise), so the ink lies on
+ * its right. */
+static void link_cell(struct field *f, int i, int j)
+{
+	int c[4] = {j * f->nx + i, j * f->nx + i + 1, (j + 1) * f->nx + i + 1, (j + 1) * f->nx + i};
+	int e[4] = {2 * c[0], 2 * c[1] + 1, 2 * c[3], 2 * c[0] + 1};
+	bool in[4];
+	int cross[4], n = 0;
+
+	for (int m = 0; m < 4; m++)
+		in[m] = f->v[c[m]] < 0;
+	for (int m = 0; m < 4; m++)
+		if (in[m] != in[(m + 1) % 4])
+			cross[n++] = m;
+	if (n == 2) {
+		int from = in[(cross[0] + 1) % 4] ? cross[0] : cross[1];
+		int to = from == cross[0] ? cross[1] : cross[0];
+
+		f->next[e[from]] = e[to];
+	} else if (n == 4) {
+		/* A saddle: the cell's centre decides whether the ink corners join. */
+		bool joined = f->v[c[0]] + f->v[c[1]] + f->v[c[2]] + f->v[c[3]] < 0;
+
+		for (int m = 0; m < 4; m++)
+			if (!in[m])
+				f->next[e[m]] = e[joined ? (m + 3) % 4 : (m + 1) % 4];
+	}
+}
+
+/* Douglas-Peucker: keep the point of x[a + 1 .. b - 1] farthest from the line a-b if it is
+ * more than TOLERANCE from it, and do the same on either side of it. */
+static void simplify(const double *x, const double *y, bool *keep, int a, int b)
+{
+	double dx = x[b] - x[a], dy = y[b] - y[a], len = hyp(dx, dy), best = 0;
+	int far = -1;
+
+	for (int k = a + 1; k < b; k++) {
+		double d = len > 0 ? ((x[k] - x[a]) * dy - (y[k] - y[a]) * dx) / len
+				   : hyp(x[k] - x[a], y[k] - y[a]);
+
+		d = d < 0 ? -d : d;
+		if (d > best) {
+			best = d;
+			far = k;
+		}
+	}
+	if (far < 0 || best <= TOLERANCE)
+		return;
+	keep[far] = true;
+	simplify(x, y, keep, a, far);
+	simplify(x, y, keep, far, b);
+}
+
+/* Follow one outline from edge key start, simplify it and add it to the glyph. */
+static void trace(struct glyph *g, struct field *f, int start, double *x, double *y, bool *keep,
+		  int cap)
+{
+	int n = 0, far = 0;
+
+	for (int key = start;;) {
+		int to = f->next[key];
+
+		if (to < 0 || n + 1 >= cap) {
+			fprintf(stderr, "mkfont: broken outline\n");
+			exit(1);
+		}
+		crossing(f, key, &x[n], &y[n]);
+		keep[n++] = false;
+		f->next[key] = -1;
+		key = to;
+		if (key == start)
+			break;
+	}
+	/* Split at the point farthest from the first, so both halves are open lines. */
+	for (int k = 1; k < n; k++)
+		if (hyp(x[k] - x[0], y[k] - y[0]) > hyp(x[far] - x[0], y[far] - y[0]))
+			far = k;
+	x[n] = x[0];
+	y[n] = y[0];
+	keep[0] = keep[far] = true;
+	simplify(x, y, keep, 0, far);
+	simplify(x, y, keep, far, n);
+
+	int first = g->npts;
+
+	for (int k = 0; k < n; k++) {
+		if (!keep[k])
+			continue;
+		point(g, x[k], y[k]);
+		int m = g->npts - 1;
+
+		/* Rounded to whole units, neighbours may meet: keep one. */
+		if (m > first && g->x[m] == g->x[m - 1] && g->y[m] == g->y[m - 1])
+			g->npts--;
+	}
+	while (g->npts - first > 1 && g->x[g->npts - 1] == g->x[first] &&
+	       g->y[g->npts - 1] == g->y[first])
+		g->npts--;
+	if (g->npts - first < 3)
+		g->npts = first; /* nothing left of it */
+	else
+		close_contour(g);
+}
+
+/* Glyph c's outlines from the family's strokes, half width hw (font units), its ink
+ * moved shift tenths right. */
+static void build(struct glyph *g, const struct stroke_family *fam, unsigned c, double hw,
+		  int shift)
+{
+	static struct seg segs[MAX_SEGS];
+	const unsigned char *p = fam->data + fam->start[c - STROKE_FIRST];
+	int ns = 0;
 
 	g->npts = g->ncont = 0;
 	while (*p != STROKE_END_GLYPH) {
@@ -261,36 +357,81 @@ static void build(struct glyph *g, const struct stroke_family *f, unsigned c, do
 			n++;
 		bool closed = n > 2 && first[0] == first[2 * n - 2] && first[1] == first[2 * n - 1];
 
-#define PX(k) ((first[2 * (k)] + shift) * UNIT)
-#define PY(k) ((BASELINE - first[2 * (k) + 1]) * UNIT)
-		for (size_t i = 0; i < n; i++) {
-			double x = PX(i), y = PY(i);
-			bool end = !closed && (i == 0 || i + 1 == n);
-
-			/* A join inside the stroke (every point of a closed one, whose last point
-			 * is its first again); its ends are round only in a family with round
-			 * ends. */
-			if (end && f->round_ends) {
-				circle(g, x, y, w);
-			} else if (!end && !(closed && i + 1 == n)) {
-				size_t a = i ? i - 1 : n - 2, b = i + 1;
-
-				join(g, PX(a), PY(a), x, y, PX(b), PY(b), w);
+		for (size_t i = 0; i + 1 < n; i++) {
+			if (ns == MAX_SEGS) {
+				fprintf(stderr, "mkfont: too many segments in a glyph\n");
+				exit(1);
 			}
-			if (i + 1 < n) {
-				double x2 = (first[2 * i + 2] + shift) * UNIT;
-				double y2 = (BASELINE - first[2 * i + 3]) * UNIT;
-
-				if (x2 != x || y2 != y)
-					bar(g, x, y, x2, y2, w);
-				else if (n == 2)
-					circle(g, x, y, w); /* a dot */
-			}
+			segs[ns++] = (struct seg){(first[2 * i] + shift) * UNIT,
+						  (BASELINE - first[2 * i + 1]) * UNIT,
+						  (first[2 * i + 2] + shift) * UNIT,
+						  (BASELINE - first[2 * i + 3]) * UNIT,
+						  w,
+						  i == 0 && !closed && !fam->round_ends,
+						  i + 2 == n && !closed && !fam->round_ends};
 		}
 		p = first + 2 * n + 1;
 	}
-#undef PX
-#undef PY
+	if (!ns)
+		return;
+
+	/* The grid: the segments' bounds, two samples beyond. */
+	double x0 = FAR, y0 = FAR, x1 = -FAR, y1 = -FAR;
+
+	for (int k = 0; k < ns; k++) {
+		const struct seg *s = &segs[k];
+
+		x0 = fmin(x0, fmin(s->ax, s->bx) - s->w);
+		x1 = fmax(x1, fmax(s->ax, s->bx) + s->w);
+		y0 = fmin(y0, fmin(s->ay, s->by) - s->w);
+		y1 = fmax(y1, fmax(s->ay, s->by) + s->w);
+	}
+	struct field f;
+
+	f.x0 = floor(x0) - 2 * GRID + GRID_DX;
+	f.y0 = floor(y0) - 2 * GRID + GRID_DY;
+	f.nx = (int)((x1 - f.x0) / GRID) + 3;
+	f.ny = (int)((y1 - f.y0) / GRID) + 3;
+	f.v = alloc((size_t)f.nx * (size_t)f.ny * sizeof(double));
+	f.next = alloc(2 * (size_t)f.nx * (size_t)f.ny * sizeof(int));
+	for (int k = 0; k < f.nx * f.ny; k++)
+		f.v[k] = FAR;
+	/* Each segment sets the samples near it: the ink's sign is right everywhere, and its
+	 * edge's position exact, as only samples next to the edge are interpolated. */
+	for (int k = 0; k < ns; k++) {
+		const struct seg *s = &segs[k];
+		double m = s->w + 2 * GRID;
+		int i0 = (int)((fmin(s->ax, s->bx) - m - f.x0) / GRID);
+		int i1 = (int)((fmax(s->ax, s->bx) + m - f.x0) / GRID) + 1;
+		int j0 = (int)((fmin(s->ay, s->by) - m - f.y0) / GRID);
+		int j1 = (int)((fmax(s->ay, s->by) + m - f.y0) / GRID) + 1;
+
+		for (int j = j0 < 0 ? 0 : j0; j <= j1 && j < f.ny; j++)
+			for (int i = i0 < 0 ? 0 : i0; i <= i1 && i < f.nx; i++) {
+				double d = seg_dist(s, fx(&f, i), fy(&f, j));
+
+				if (d < f.v[j * f.nx + i])
+					f.v[j * f.nx + i] = d;
+			}
+	}
+	for (int k = 0; k < 2 * f.nx * f.ny; k++)
+		f.next[k] = -1;
+	for (int j = 0; j + 1 < f.ny; j++)
+		for (int i = 0; i + 1 < f.nx; i++)
+			link_cell(&f, i, j);
+
+	int cap = 2 * f.nx * f.ny + 1;
+	double *x = alloc((size_t)cap * sizeof(double)), *y = alloc((size_t)cap * sizeof(double));
+	bool *keep = alloc((size_t)cap);
+
+	for (int k = 0; k < 2 * f.nx * f.ny; k++)
+		if (f.next[k] >= 0)
+			trace(g, &f, k, x, y, keep, cap);
+	free(x);
+	free(y);
+	free(keep);
+	free(f.v);
+	free(f.next);
 }
 
 /* .notdef: an empty box, the usual sign of a missing character. */
@@ -299,15 +440,15 @@ static void notdef(struct glyph *g)
 	int l = 100, r = 700, b = 0, t = CAP_HEIGHT, s = 80;
 
 	g->npts = g->ncont = 0;
-	point(g, l, b, 1);
-	point(g, l, t, 1);
-	point(g, r, t, 1);
-	point(g, r, b, 1);
+	point(g, l, b);
+	point(g, l, t);
+	point(g, r, t);
+	point(g, r, b);
 	close_contour(g);
-	point(g, l + s, b + s, 1); /* the inner square, the other way: a hole */
-	point(g, r - s, b + s, 1);
-	point(g, r - s, t - s, 1);
-	point(g, l + s, t - s, 1);
+	point(g, l + s, b + s); /* the inner square, the other way: a hole */
+	point(g, r - s, b + s);
+	point(g, r - s, t - s);
+	point(g, l + s, t - s);
 	close_contour(g);
 	g->adv = 800;
 }
@@ -420,10 +561,9 @@ int main(int argc, char **argv)
 		for (int k = 0; k < g->ncont; k++)
 			put16(glyf, (unsigned)g->end[k]);
 		put16(glyf, 0); /* no instructions */
-		/* Flags: on-curve, x and y as 16-bit deltas; OVERLAP_SIMPLE on the first, as
-		 * the contours overlap on purpose. */
+		/* Flags: every point on the outline, x and y as 16-bit deltas. */
 		for (int k = 0; k < g->npts; k++)
-			put8(glyf, (g->on[k] ? 0x01u : 0u) | (k == 0 ? 0x40u : 0u));
+			put8(glyf, 0x01);
 		for (int k = 0, last = 0; k < g->npts; last = g->x[k], k++)
 			put16(glyf, (unsigned)(g->x[k] - last) & 0xffff);
 		for (int k = 0, last = 0; k < g->npts; last = g->y[k], k++)
