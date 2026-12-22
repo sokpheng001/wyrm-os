@@ -23,6 +23,10 @@ void time_init(void);
  * drivers of polled devices such as USB keyboards). NULL stops it. */
 void time_set_poll(void (*poll)(void));
 
+/* Call each_second once a second, in the tick's interrupt (one function: it should only
+ * wake a thread). NULL stops it. */
+void time_set_second(void (*each_second)(void));
+
 /* Ticks since time_init(). */
 u64 time_ticks(void);
 

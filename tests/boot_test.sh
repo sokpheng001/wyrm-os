@@ -127,6 +127,9 @@
 #   appearance (pc only) desktop, then the appearance command switches to dark mode,
 #          square corners, Wyrm Serif and the green accent: the shell reports them, a bad
 #          value changes nothing, and the screen dump must show the dark look
+#   daytime (pc only) the clock starts at 21:59 UTC; in the time zone +09:00 it is 06:59,
+#          so the desktop following the time of day starts dark and must turn light by
+#          itself at 07:00 (the shell is told, and the screen dump shows the light look)
 #   windows (pc only) desktop and about, then the tablet drags the About window and
 #          clicks the console's: keys typed while About has the focus must not reach the
 #          shell, and the screen dump must show the windows where they were moved
@@ -162,7 +165,7 @@ set -u
 
 QEMU=${QEMU:-qemu-system-aarch64}
 BOOT_TIMEOUT=${BOOT_TIMEOUT:-10}
-RUNS=${RUNS:-"virt virt-el2 rpi4 virt-fault rpi4-fault virt-abort rpi4-abort virt-irq rpi4-irq virt-timer rpi4-timer virt-pmm rpi4-pmm virt-rodata rpi4-rodata virt-nx rpi4-nx virt-null rpi4-null virt-heap rpi4-heap virt-thread rpi4-thread virt-sched rpi4-sched virt-user rpi4-user virt-disk rpi4-disk virt-keyboard virt-shell virt-desktop virt-appwin virt-pci virt-nvme virt-usbkbd virt-usbtablet virt-sata virt-vconsole virt-xhciacpi pc pc-basecpu pc-fullhd pc-pci pc-fault pc-stack pc-pmm pc-rodata pc-nx pc-null pc-guard pc-irq pc-timer pc-ioapic pc-keyboard pc-disk pc-user pc-shell pc-desktop pc-appearance pc-windows pc-appwin pc-appinput pc-poweroff pc-reboot pc-nvme pc-usb pc-usbkbd pc-usbmouse pc-usbtablet pc-usbstick pc-usbboot pc-virtio pc-virtkbd pc-image pc-vhd pc-badsig pc-nosig pc-otherkey virt-uefi virt-uefiimage virt-uefidt virt-uefibad virt-uefigic3 virt-uefipci virt-uefiboot virt-uefihvf virt-uefisata virt-gic3 virt-irqgic3 virt-smash rpi4-smash pc-smash virt-heapsmash rpi4-heapsmash pc-heapsmash virt-kstack rpi4-kstack pc-kstack"}
+RUNS=${RUNS:-"virt virt-el2 rpi4 virt-fault rpi4-fault virt-abort rpi4-abort virt-irq rpi4-irq virt-timer rpi4-timer virt-pmm rpi4-pmm virt-rodata rpi4-rodata virt-nx rpi4-nx virt-null rpi4-null virt-heap rpi4-heap virt-thread rpi4-thread virt-sched rpi4-sched virt-user rpi4-user virt-disk rpi4-disk virt-keyboard virt-shell virt-desktop virt-appwin virt-pci virt-nvme virt-usbkbd virt-usbtablet virt-sata virt-vconsole virt-xhciacpi pc pc-basecpu pc-fullhd pc-pci pc-fault pc-stack pc-pmm pc-rodata pc-nx pc-null pc-guard pc-irq pc-timer pc-ioapic pc-keyboard pc-disk pc-user pc-shell pc-desktop pc-appearance pc-daytime pc-windows pc-appwin pc-appinput pc-poweroff pc-reboot pc-nvme pc-usb pc-usbkbd pc-usbmouse pc-usbtablet pc-usbstick pc-usbboot pc-virtio pc-virtkbd pc-image pc-vhd pc-badsig pc-nosig pc-otherkey virt-uefi virt-uefiimage virt-uefidt virt-uefibad virt-uefigic3 virt-uefipci virt-uefiboot virt-uefihvf virt-uefisata virt-gic3 virt-irqgic3 virt-smash rpi4-smash pc-smash virt-heapsmash rpi4-heapsmash pc-heapsmash virt-kstack rpi4-kstack pc-kstack"}
 LOG_DIR=build/test
 MAKE=${MAKE:-make}
 QEMU_X86=${QEMU_X86:-qemu-system-x86_64}
@@ -1351,6 +1354,23 @@ for run in $RUNS; do
         screen_pixels="5,5=1b2433 640,792=1b2433 1274,400=1b2433 640,40=464a5a
             150,50=2a2d38 23,43=2a2d38 38,56=e5484d 640,772=$CONSOLE_BG"
         timeout=$((timeout + 15))
+        ;;
+    daytime)
+        # pc: the clock starts a minute before 07:00 local time (21:59 UTC in the zone
+        # +09:00). A bad zone is refused; date gives the local time; "By time of day" is
+        # dark now, and at 07:00 the desktop turns light by itself: the shell is told, and
+        # the screen dump must show the light desktop and title bar again.
+        rtc_base=2026-12-22T21:59:00
+        type_when="$SHELL_PROMPT"
+        type_text='desktop\ntimezone +15\ntimezone +09:00\ndate\nappearance mode time\n'
+        expect=$(printf '%s\n' "$expect" "$(first_program_expect "$board")" \
+            "${SHELL_PROMPT}desktop" "Desktop: the console is in a window, 66x35 characters" \
+            "timezone: give UTC or an offset from -12:00 to +14:00, like +09:00" \
+            "Time zone: +09:00" "${SHELL_PROMPT}date" "2026-12-23 06:59:" "+09:00" \
+            "Appearance: mode time (dark now), accent blue, corners round, font sans" \
+            "Appearance: light now (by time of day)")
+        screen_pixels="5,5=5b7fa6 640,792=5b7fa6 640,40=c4c4ce 150,50=f4f4f7 38,56=e5484d"
+        timeout=$((timeout + 45))
         ;;
     windows)
         # pc only: the normal kernel with a USB tablet and keyboard. desktop, then about

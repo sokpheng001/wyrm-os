@@ -74,6 +74,66 @@ bool clock_to_seconds(const struct clock_time *t, u64 *seconds)
 	return true;
 }
 
+bool clock_parse_zone(const char *s, s32 *minutes)
+{
+	if (s[0] == 'U' && s[1] == 'T' && s[2] == 'C' && s[3] == '\0') {
+		*minutes = 0;
+		return true;
+	}
+	if (s[0] != '+' && s[0] != '-')
+		return false;
+	s32 sign = s[0] == '-' ? -1 : 1, h = 0, m = 0;
+	usize i = 1, digits = 0;
+
+	while (s[i] >= '0' && s[i] <= '9' && digits < 2) {
+		h = h * 10 + (s[i++] - '0');
+		digits++;
+	}
+	if (digits == 0)
+		return false;
+	if (s[i] == ':') {
+		if (!(s[i + 1] >= '0' && s[i + 1] <= '5' && s[i + 2] >= '0' && s[i + 2] <= '9'))
+			return false;
+		m = (s[i + 1] - '0') * 10 + (s[i + 2] - '0');
+		i += 3;
+	}
+	s32 z = sign * (h * 60 + m);
+
+	if (s[i] != '\0' || z < CLOCK_ZONE_MIN || z > CLOCK_ZONE_MAX)
+		return false;
+	*minutes = z;
+	return true;
+}
+
+void clock_zone_text(s32 minutes, char out[CLOCK_ZONE_TEXT])
+{
+	if (minutes == 0) {
+		out[0] = 'U';
+		out[1] = 'T';
+		out[2] = 'C';
+		out[3] = '\0';
+		return;
+	}
+	u32 a = (u32)(minutes < 0 ? -minutes : minutes);
+
+	out[0] = minutes < 0 ? '-' : '+';
+	out[1] = (char)('0' + a / 600 % 10);
+	out[2] = (char)('0' + a / 60 % 10);
+	out[3] = ':';
+	out[4] = (char)('0' + a % 60 / 10);
+	out[5] = (char)('0' + a % 10);
+	out[6] = '\0';
+}
+
+u32 clock_local_minute(u64 utc_seconds, s32 zone)
+{
+	/* Moved by a whole number of days first, so a zone west of UTC near 1970 never
+	 * goes below zero. */
+	u64 m = utc_seconds / 60 % (24 * 60) + 24 * 60;
+
+	return (u32)((m + (u64)(s64)zone) % (24 * 60));
+}
+
 /* A register's value as a number: binary as it is, BCD digit by digit; false for a
  * BCD byte with a digit above 9. */
 static bool cmos_value(u8 v, bool binary, u32 *out)

@@ -179,8 +179,69 @@ static void test_cmos(void)
 		check(!clock_from_cmos(&bad[i], &s), "cmos: bad registers accepted");
 }
 
+static bool text_is(const char *a, const char *b)
+{
+	while (*a && *a == *b) {
+		a++;
+		b++;
+	}
+	return *a == *b;
+}
+
+static void test_zones(void)
+{
+	static const struct {
+		const char *in;
+		s32 minutes;
+		const char *out;
+	} good[] = {
+	    {"UTC", 0, "UTC"},	       {"+0", 0, "UTC"},	  {"+9", 540, "+09:00"},
+	    {"+09", 540, "+09:00"},    {"+09:00", 540, "+09:00"}, {"-05:30", -330, "-05:30"},
+	    {"+05:45", 345, "+05:45"}, {"-12", -720, "-12:00"},	  {"+14:00", 840, "+14:00"},
+	    {"-00:30", -30, "-00:30"},
+	};
+	static const char *const bad[] = {"",	    "utc",    "9",	 "+",	   "+123",
+					  "+09:6",  "+09:60", "+09:00x", "-12:01", "+14:01",
+					  "+09:0a", "UTC+1",  "+-1",	 "+15"};
+	char text[CLOCK_ZONE_TEXT];
+	s32 z;
+
+	for (unsigned i = 0; i < sizeof(good) / sizeof(good[0]); i++) {
+		z = 12345;
+		check(clock_parse_zone(good[i].in, &z) && z == good[i].minutes,
+		      "zone: a good zone not read");
+		clock_zone_text(z, text);
+		check(text_is(text, good[i].out), "zone: written wrong");
+	}
+	for (unsigned i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+		z = 12345;
+		check(!clock_parse_zone(bad[i], &z) && z == 12345, "zone: a bad zone accepted");
+	}
+	/* Every zone written and read back gives itself. */
+	for (s32 m = CLOCK_ZONE_MIN; m <= CLOCK_ZONE_MAX; m++) {
+		clock_zone_text(m, text);
+		check(clock_parse_zone(text, &z) && z == m, "zone: not read back");
+		if (failures)
+			break;
+	}
+
+	/* Local minutes: 2026-12-22 21:45:30 UTC in a few zones, and near 1970. */
+	u64 t;
+
+	clock_to_seconds(&(struct clock_time){2026, 12, 22, 21, 45, 30}, &t);
+	check(clock_local_minute(t, 0) == 21 * 60 + 45 &&
+		  clock_local_minute(t, 540) == 6 * 60 + 45 &&
+		  clock_local_minute(t, -330) == 16 * 60 + 15 &&
+		  clock_local_minute(t, 840) == 11 * 60 + 45 &&
+		  clock_local_minute(t, -720) == 9 * 60 + 45 &&
+		  clock_local_minute(0, -720) == 12 * 60 && clock_local_minute(59, 0) == 0 &&
+		  clock_local_minute(60, 0) == 1,
+	      "zone: local minute wrong");
+}
+
 int main(void)
 {
+	test_zones();
 	test_every_day();
 	test_known();
 	test_cmos();

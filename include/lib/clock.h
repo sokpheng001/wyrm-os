@@ -36,6 +36,22 @@ bool clock_to_seconds(const struct clock_time *t, u64 *seconds);
 u32 clock_days_in_month(u32 year, u32 month);
 
 /*
+ * Time zones as minutes east of UTC, CLOCK_ZONE_MIN..CLOCK_ZONE_MAX (every zone in use
+ * lies between UTC-12:00 and UTC+14:00). Parsed from "UTC" or a sign and hours with
+ * optional minutes ("+9", "+09", "+09:00", "-05:30"); written as "UTC" for 0, else as
+ * "+09:00" (CLOCK_ZONE_TEXT bytes with the final NUL).
+ */
+#define CLOCK_ZONE_MIN	(-12 * 60)
+#define CLOCK_ZONE_MAX	(14 * 60)
+#define CLOCK_ZONE_TEXT 7u
+
+bool clock_parse_zone(const char *s, s32 *minutes);
+void clock_zone_text(s32 minutes, char out[CLOCK_ZONE_TEXT]);
+
+/* The minute of the local day (0..1439) at utc_seconds in zone (minutes east of UTC). */
+u32 clock_local_minute(u64 utc_seconds, s32 zone);
+
+/*
  * The PC's CMOS clock (Motorola MC146818A data sheet, as in every PC): its time
  * registers, read while no update was in progress. status_b says how they are written:
  * bit 2 set for binary (else BCD), bit 1 set for 24-hour (else 12-hour, the hour's bit 7

@@ -15,6 +15,7 @@
 
 static volatile u64 tick_count;
 static void (*volatile tick_poll)(void);
+static void (*volatile tick_second)(void);
 
 static void time_tick(u32 irq, void *ctx)
 {
@@ -26,6 +27,10 @@ static void time_tick(u32 irq, void *ctx)
 
 	if (poll)
 		poll();
+	void (*second)(void) = tick_second;
+
+	if (second && tick_count % TIME_TICK_HZ == 0)
+		second();
 	thread_tick();
 }
 
@@ -38,6 +43,11 @@ void time_init(void)
 void time_set_poll(void (*poll)(void))
 {
 	tick_poll = poll;
+}
+
+void time_set_second(void (*each_second)(void))
+{
+	tick_second = each_second;
 }
 
 u64 time_ticks(void)

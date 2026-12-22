@@ -140,7 +140,8 @@ static void cmd_help(void)
 		"  help             this list\n"
 		"  version          the OS version\n"
 		"  uptime           time since boot\n"
-		"  date             the date and time (UTC) from the machine's clock\n"
+		"  date             the date and time from the machine's clock\n"
+		"  timezone [ZONE]  show or set the time zone: UTC, +09:00, -05:30 ...\n"
 		"  mem              free memory\n"
 		"  echo TEXT        print TEXT\n"
 		"  clear            empty the screen\n"
@@ -171,7 +172,10 @@ static void print_appearance(void)
 	struct theme_settings s;
 
 	console_appearance(&s);
-	kprintf("Appearance: mode %s, accent %s, corners %s, font %s\n", theme_mode_name(s.mode),
+	kprintf("Appearance: mode %s%s, accent %s, corners %s, font %s\n", theme_mode_name(s.mode),
+		s.mode != THEME_BY_TIME ? ""
+		: console_look_dark()	? " (dark now)"
+					: " (light now)",
 		theme_accent_name(s.accent), theme_corners_name(s.corners),
 		theme_font_name(s.font));
 }
@@ -303,11 +307,29 @@ static void run_command(char *line)
 		u64 now;
 		struct clock_time t;
 
-		if (hal_wall_time(&now) && clock_from_seconds(now, &t))
-			kprintf("%u-%02u-%02u %02u:%02u:%02u UTC\n", t.year, t.month, t.day, t.hour,
-				t.minute, t.second);
+		s32 z = console_zone();
+		char zt[CLOCK_ZONE_TEXT];
+
+		clock_zone_text(z, zt);
+		/* The local time: the zone is at most 12 hours west, and the clock is past
+		 * 1970-01-01 12:00 on any machine set to a real date. */
+		if (hal_wall_time(&now) && (s64)now + (s64)z * 60 >= 0 &&
+		    clock_from_seconds((u64)((s64)now + (s64)z * 60), &t))
+			kprintf("%u-%02u-%02u %02u:%02u:%02u %s\n", t.year, t.month, t.day, t.hour,
+				t.minute, t.second, zt);
 		else
 			kprintf("date: this machine has no clock\n");
+	} else if (equal(argv[0], "timezone") && argc <= 2) {
+		s32 z;
+		char zt[CLOCK_ZONE_TEXT];
+
+		if (argc == 2 && !(clock_parse_zone(argv[1], &z) && console_set_zone(z))) {
+			kprintf(
+			    "timezone: give UTC or an offset from -12:00 to +14:00, like +09:00\n");
+		} else {
+			clock_zone_text(console_zone(), zt);
+			kprintf("Time zone: %s\n", zt);
+		}
 	} else if (equal(argv[0], "mem")) {
 		usize free = pmm_free_count(), total = pmm_total_count();
 

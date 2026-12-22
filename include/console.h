@@ -90,6 +90,15 @@ bool console_about(void);
 void console_appearance(struct theme_settings *out);
 bool console_set_appearance(const struct theme_settings *s);
 
+/* Whether the look in effect now is dark (for "By time of day", at the local time). */
+bool console_look_dark(void);
+
+/* The time zone, minutes east of UTC (0 at boot), used for the local time: setting it
+ * (false if outside CLOCK_ZONE_MIN..CLOCK_ZONE_MAX) redraws a desktop that follows the
+ * time of day. */
+s32 console_zone(void);
+bool console_set_zone(s32 minutes);
+
 /* Bytes of output kept until a screen is attached. */
 #define CONSOLE_EARLY_LOG 4096u
 

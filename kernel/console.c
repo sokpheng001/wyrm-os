@@ -14,12 +14,15 @@
 #include "hal.h"
 #include "heap.h"
 #include "keyboard.h"
+#include "lib/clock.h"
 #include "lib/cursor.h"
 #include "lib/kprintf.h"
 #include "pointer.h"
 #include "version.h"
 #include "wm.h"
 #include "syscall.h"
+#include "thread.h"
+#include "time.h"
 
 /* Output before a screen is attached, kept for it: a ring of the latest bytes. */
 static char early[CONSOLE_EARLY_LOG];
@@ -48,6 +51,9 @@ static void back_damage(void *ctx, u32 x, u32 y, u32 w, u32 h)
 
 static struct wm wm;
 static struct theme_settings look = THEME_DEFAULTS; /* console_set_appearance */
+static s32 zone;				    /* console_set_zone */
+static struct thread *look_thread;		    /* follow_time */
+static volatile bool look_due;
 static struct gfx_surface desk;
 static struct fb win_fb; /* the console window's content */
 static u32 win_id;
@@ -294,17 +300,95 @@ const char *console_font_note(void)
 }
 
 /*
- * The window manager takes the look of the settings. There is no wall clock yet, so
- * "By time of day" is worked out for noon (light) until there is one.
+ * The window manager takes the look of the settings, "By time of day" at the local
+ * minute. A machine without a clock (the Pi 4) is taken to be at noon: light.
  */
-#define LOOK_MINUTE (12u * 60u)
+#define NO_CLOCK_MINUTE (12u * 60u)
+
+static void resolve_look(struct theme *t)
+{
+	u64 now;
+	u32 minute = NO_CLOCK_MINUTE;
+
+	if (hal_wall_time(&now))
+		minute = clock_local_minute(now, zone);
+	theme_resolve(&look, minute, t);
+}
 
 static void apply_look(void)
 {
 	struct theme t;
 
-	theme_resolve(&look, LOOK_MINUTE, &t);
+	resolve_look(&t);
 	wm_set_theme(&wm, &t);
+}
+
+bool console_look_dark(void)
+{
+	struct theme t;
+
+	resolve_look(&t);
+	return t.dark;
+}
+
+s32 console_zone(void)
+{
+	return zone;
+}
+
+bool console_set_zone(s32 minutes)
+{
+	if (minutes < CLOCK_ZONE_MIN || minutes > CLOCK_ZONE_MAX)
+		return false;
+
+	unsigned long flags = arch_irq_save();
+
+	zone = minutes;
+	if (desktop_on && look.mode == THEME_BY_TIME) {
+		apply_look();
+		show();
+	}
+	arch_irq_restore(flags);
+	return true;
+}
+
+/*
+ * "By time of day": once a second the tick wakes this thread, which switches the
+ * desktop between light and dark when the local time crosses THEME_DAY_START or
+ * THEME_DAY_END. The check is a clock read and a comparison; the desktop is drawn again
+ * only when the mode in effect changes.
+ */
+static void look_second(void)
+{
+	look_due = true;
+	thread_wake(look_thread);
+}
+
+static void follow_time(void *arg)
+{
+	(void)arg;
+	for (;;) {
+		unsigned long flags = arch_irq_save();
+
+		while (!look_due)
+			thread_block();
+		look_due = false;
+		arch_irq_restore(flags);
+
+		struct theme t;
+
+		resolve_look(&t);
+		flags = arch_irq_save();
+		bool changed = look.mode == THEME_BY_TIME && t.dark != wm.theme.dark;
+
+		if (changed) {
+			wm_set_theme(&wm, &t);
+			show();
+		}
+		arch_irq_restore(flags);
+		if (changed)
+			kprintf("Appearance: %s now (by time of day)\n", t.dark ? "dark" : "light");
+	}
 }
 
 void console_appearance(struct theme_settings *out)
@@ -398,6 +482,8 @@ bool console_desktop(void)
 	kfree(old.cells);
 	kprintf("Desktop: the console is in a window, %ux%u characters\n", screen.cols,
 		screen.rows);
+	if (!look_thread && (look_thread = thread_create("look", follow_time, NULL)))
+		time_set_second(look_second);
 	return true;
 }
 
