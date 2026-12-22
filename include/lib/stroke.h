@@ -20,6 +20,7 @@
 #define STROKE_LAST	 126 /* and the last ('~') */
 #define STROKE_END_LINE	 255 /* in the data: a stroke ends */
 #define STROKE_END_GLYPH 254 /* a glyph ends */
+#define STROKE_HAIR	 253 /* before a stroke: a hairline, half the stroke width */
 
 extern const u16 stroke_font_start[STROKE_LAST - STROKE_FIRST + 1];
 extern const u8 stroke_font_data[];
@@ -30,6 +31,9 @@ extern const u8 stroke_sans_data[];
 extern const u16 stroke_rounded_start[STROKE_LAST - STROKE_FIRST + 1];
 extern const u8 stroke_rounded_advance[STROKE_LAST - STROKE_FIRST + 1];
 extern const u8 stroke_rounded_data[];
+extern const u16 stroke_serif_start[STROKE_LAST - STROKE_FIRST + 1];
+extern const u8 stroke_serif_advance[STROKE_LAST - STROKE_FIRST + 1];
+extern const u8 stroke_serif_data[];
 
 /* Each character fills a cell of the console's size at the same scale (include/fbcon.h). */
 #define STROKE_CELL_W(scale) (6u * (scale))
@@ -79,7 +83,7 @@ bool stroke_glyph(u8 *cov, char c, u32 scale);
  */
 #define STROKE_REGULAR	     0u
 #define STROKE_BOLD	     1u
-#define STROKE_PROP_ADV_MAX  116
+#define STROKE_PROP_ADV_MAX  138
 #define STROKE_BOLD_BEAR_MAX 5
 #define STROKE_PROP_BOX_W(scale)                                                                   \
 	((STROKE_PROP_ADV_MAX + 2 * STROKE_BOLD_BEAR_MAX) * STROKE_UNIT_PX * (scale) / 1000u + 4u)
@@ -94,9 +98,11 @@ struct stroke_family {
 	bool round_ends;       /* round stroke ends (else flat) */
 };
 
-/* Wyrm Sans (the system default) and Wyrm Rounded (round ends, rounder bowls). */
+/* Wyrm Sans (the system default), Wyrm Rounded (round ends, rounder bowls) and Wyrm Serif
+ * (round bowls, fine serifs drawn as hairlines). */
 extern const struct stroke_family stroke_wyrm_sans;
 extern const struct stroke_family stroke_wyrm_rounded;
+extern const struct stroke_family stroke_wyrm_serif;
 
 /* Pixels the len characters of s take in family fam at scale in weight (STROKE_REGULAR
  * or STROKE_BOLD; 0 for a bad family, scale or weight; at most 0xffffffff). Characters

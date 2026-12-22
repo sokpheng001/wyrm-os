@@ -7,7 +7,8 @@
  * is covered by how far its centre lies inside it, measured as a distance (a smooth edge
  * one pixel wide, the coverage-by-distance method of Gupta and Sproull, "Filtering Edges
  * for Gray-Scale Displays", SIGGRAPH 1981). Inside a stroke the joins are round; the two
- * free ends of a stroke are cut flat, as Wyrm Sans is. A glyph's coverage is the most any
+ * free ends of a stroke are cut flat, as Wyrm Sans is (or round, as Wyrm Rounded's are),
+ * and a hairline stroke is half as wide. A glyph's coverage is the most any
  * of its segments gives each pixel, so joins are not darker, and is then blended into the
  * surface. All in integers: positions in 1/256 pixel.
  */
@@ -108,7 +109,8 @@ static void cover(u8 *cov, s32 cw, s32 ch, const struct seg *g, s64 hw)
 }
 
 /* The coverage of the glyph whose data starts at p in a cw x ch box, design x 0 lying x0
- * (1/256 pixel) from the box's left edge, its strokes width / 100 units wide. */
+ * (1/256 pixel) from the box's left edge, its strokes width / 100 units wide (hairlines
+ * half that). */
 static void glyph_cov(u8 *cov, s32 cw, s32 ch, const u8 *p, s64 x0, u32 scale, u32 width,
 		      bool round_ends)
 {
@@ -119,6 +121,12 @@ static void glyph_cov(u8 *cov, s32 cw, s32 ch, const u8 *p, s64 x0, u32 scale, u
 
 	while (*p != STROKE_END_GLYPH) {
 		/* One stroke: its points up to STROKE_END_LINE. */
+		s64 w = hw;
+
+		if (*p == STROKE_HAIR) {
+			w = hw / 2;
+			p++;
+		}
 		const u8 *first = p;
 		usize n = 0;
 
@@ -134,7 +142,7 @@ static void glyph_cov(u8 *cov, s32 cw, s32 ch, const u8 *p, s64 x0, u32 scale, u
 					i == 0 && !closed && !round_ends,
 					i + 2 == n && !closed && !round_ends};
 
-			cover(cov, cw, ch, &g, hw);
+			cover(cov, cw, ch, &g, w);
 		}
 		p = first + 2 * n + 1;
 	}
@@ -226,6 +234,11 @@ const struct stroke_family stroke_wyrm_sans = {
 /* Wyrm Rounded: strokes 1.65 units wide (Bold 2.64), with round ends. */
 const struct stroke_family stroke_wyrm_rounded = {
     stroke_rounded_start, stroke_rounded_advance, stroke_rounded_data, 165, 264, 5, true,
+};
+
+/* Wyrm Serif: strokes 1.25 units wide (Bold 2.0), serifs half that, flat ends. */
+const struct stroke_family stroke_wyrm_serif = {
+    stroke_serif_start, stroke_serif_advance, stroke_serif_data, 125, 200, 4, false,
 };
 
 /* A glyph's advance in weight, in 1/256 pixel (a space keeps its width). */

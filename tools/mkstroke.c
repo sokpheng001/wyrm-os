@@ -7,8 +7,9 @@
  * (docs/DESIGN.md, Typography), from the letter skeletons below. Each letter is a few
  * strokes on a 10-unit-wide cell (baseline y = 18, x-height 10, capitals 6, descender
  * 22), written like SVG paths: M and L for lines, Q for a quadratic curve, Z to close,
- * and {E cx cy rx ry a0 a1} for an arc of a superellipse |x/rx|^n + |y/ry|^n = 1 from
- * angle a0 to a1 in degrees (n = 2.6: the slightly squared bowls of Wyrm Sans). The tool
+ * {E cx cy rx ry a0 a1} for an arc of a superellipse |x/rx|^n + |y/ry|^n = 1 from angle
+ * a0 to a1 in degrees (n = 2.6: the slightly squared bowls of Wyrm Sans), and H, like M,
+ * for a hairline: a stroke half the family's width (Wyrm Serif's serifs). The tool
  * flattens every curve into short lines and writes the points in tenths of a unit, so
  * the kernel needs no floating point. Usage: mkstroke OUT.c
  *
@@ -18,6 +19,7 @@
  * every IEEE 754 host; built with -ffp-contract=off so none are fused) in its own series.
  */
 
+#include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -30,6 +32,7 @@
 #define MAX_PTS	  512
 #define END_LINE  255 /* in the output: the stroke ends here */
 #define END_GLYPH 254 /* the glyph ends here */
+#define HAIR	  253 /* the stroke that follows is a hairline */
 
 /* The skeletons, in the order of their characters from FIRST to LAST. */
 static const char *const glyphs[LAST - FIRST + 1] = {
@@ -164,10 +167,66 @@ static const struct {
 };
 
 /*
+ * Wyrm Serif: the proportional skeletons with fine serifs, hairlines across the ends of
+ * stems and arms (with add, they are added to the Wyrm Sans skeleton; without, they
+ * replace it). Its bowls are true ellipses (n = 2).
+ */
+static const struct own {
+	char ch;
+	const char *skeleton;
+	bool add;
+} serif_own[] = {
+    {'1', "M2.8 8.4 L5.6 6 L5.6 18 H3.6 18 L7.6 18", false},
+    {'A', "H-0.3 18 L2.7 18 H7.3 18 L10.3 18", true},
+    {'B', "H0.3 6 L1.8 6 H0.3 18 L1.8 18", true},
+    {'C', "H7.9 6.8 L7.9 9.6", true},
+    {'D', "H0.3 6 L1.8 6 H0.3 18 L1.8 18", true},
+    {'E', "H0.3 6 L1.8 6 H0.3 18 L1.8 18 H8.2 6 L8.2 8.2 H8.2 18 L8.2 15.8 H7 10.8 L7 13.2", true},
+    {'F', "H0.3 6 L1.8 6 H0.3 18 L3.3 18 H8.2 6 L8.2 8.2 H7 10.8 L7 13.2", true},
+    {'G', "H7.9 6.8 L7.9 9.6", true},
+    {'H', "H0.1 6 L3.1 6 H0.1 18 L3.1 18 H6.9 6 L9.9 6 H6.9 18 L9.9 18", true},
+    {'I', "M5 6 L5 18 H3.2 6 L6.8 6 H3.2 18 L6.8 18", false},
+    {'J', "M7 6 L7 15 Q7 18 4.3 18 Q2.4 18 1.6 16.4 H5.5 6 L8.5 6", false},
+    {'K', "H0.3 6 L3.3 6 H0.3 18 L3.3 18 H7 6 L9.8 6 H7.4 18 L10 18", true},
+    {'L', "H0.3 6 L3.3 6 H0.3 18 L1.8 18 H8.2 18 L8.2 15.8", true},
+    {'M', "H-0.5 6 L1 6 H-0.5 18 L2.5 18 H9 6 L10.5 6 H7.5 18 L10.5 18", true},
+    {'N', "H0.1 6 L1.6 6 H0.1 18 L3.1 18 H6.9 6 L9.9 6", true},
+    {'P', "H0.3 6 L1.8 6 H0.3 18 L3.3 18", true},
+    {'R', "H0.3 6 L1.8 6 H0.3 18 L3.3 18 H7.4 18 L10 18", true},
+    {'T', "H1.2 6 L1.2 8.2 H8.8 6 L8.8 8.2 H3.5 18 L6.5 18", true},
+    {'U', "H0.1 6 L3.1 6 H6.9 6 L9.9 6", true},
+    {'V', "H-0.3 6 L2.7 6 H7.3 6 L10.3 6", true},
+    {'W', "H-0.7 6 L1.9 6 H8.1 6 L10.7 6", true},
+    {'X', "H0 6 L2.8 6 H7.2 6 L10 6 H0 18 L2.8 18 H7.2 18 L10 18", true},
+    {'Y', "H-0.3 6 L2.7 6 H7.3 6 L10.3 6 H3.5 18 L6.5 18", true},
+    {'Z', "H1.8 6 L1.8 8.2 H8.2 18 L8.2 15.8", true},
+    {'a', "H8.5 18 L10 18", true},
+    {'b', "H0 5 L1.5 5", true},
+    {'d', "H7 5 L8.5 5 H8.5 18 L10 18", true},
+    {'f', "H2.5 18 L5.5 18", true},
+    {'h', "H0 5 L1.5 5 H0 18 L3 18 H7 18 L10 18", true},
+    {'i', "M5 10 L5 18 M5 6.2 L5 7.4 H3.5 10 L5 10 H3.5 18 L6.5 18", false},
+    {'j', "M6 10 L6 19.5 Q6 22 3.5 22 Q2.5 22 1.8 21.4 M6 6.2 L6 7.4 H4.5 10 L6 10", false},
+    {'k', "H0.5 5 L2 5 H0.5 18 L3.5 18 H6.6 10 L9.4 10 H7.2 18 L9.8 18", true},
+    {'l', "M5 5 L5 18 H3.5 5 L5 5 H3.5 18 L6.5 18", false},
+    {'m', "H-0.3 10 L1 10 H-0.3 18 L2.3 18 H3.7 18 L6.3 18 H7.7 18 L10.3 18", true},
+    {'n', "H0 10 L1.5 10 H0 18 L3 18 H7 18 L10 18", true},
+    {'p', "H0 10 L1.5 10 H0 22 L3 22", true},
+    {'q', "H7 22 L10 22", true},
+    {'r', "H1 10 L2.5 10 H1 18 L4.6 18", true},
+    {'u', "H0 10 L1.5 10 H7 10 L8.5 10 H8.5 18 L10 18", true},
+    {'v', "H0 10 L3 10 H7 10 L10 10", true},
+    {'w', "H-0.5 10 L2.1 10 H7.9 10 L10.5 10", true},
+    {'x', "H0.4 10 L3.2 10 H6.8 10 L9.6 10 H0.4 18 L3.2 18 H6.8 18 L9.6 18", true},
+    {'y', "H0 10 L3 10 H7 10 L10 10", true},
+};
+
+/*
  * The proportional families (docs/DESIGN.md, Typography), from the same skeletons: the
  * bowls' superellipse exponent, and the spacing in tenths of a unit: each glyph's ink
  * (its stroke centres) gets bear on either side, half the family's stroke width plus its
- * air (Sans: 1.45 / 2 + 0.45; Rounded: 1.65 / 2 + 0.55), and a space is SPACE wide.
+ * air (Sans: 1.45 / 2 + 0.45; Rounded: 1.65 / 2 + 0.55; Serif: 1.25 / 2 + 0.6), and a
+ * space is SPACE wide. own, if set, changes some of the skeletons (nown of them).
  */
 #define SPACE 40
 
@@ -175,9 +234,12 @@ static const struct {
 	const char *name; /* in the output: stroke_<name>_start, _advance, _data */
 	double bowl_n;
 	int bear;
+	const struct own *own;
+	size_t nown;
 } families[] = {
-    {"sans", BOWL_N, 12},
-    {"rounded", 2.4, 14},
+    {"sans", BOWL_N, 12, NULL, 0},
+    {"rounded", 2.4, 14, NULL, 0},
+    {"serif", 2.0, 12, serif_own, sizeof(serif_own) / sizeof(serif_own[0])},
 };
 
 static double bowl_n = BOWL_N; /* of the glyphs being made */
@@ -185,8 +247,11 @@ static double bowl_n = BOWL_N; /* of the glyphs being made */
 /* One stroke being built: its points in design units. */
 static double px[MAX_PTS], py[MAX_PTS];
 static int npts;
-/* Added to every x as it is written, in tenths (moves a proportional glyph). */
+static bool hair; /* the stroke being built is a hairline */
+/* Added to every x as it is written, in tenths (moves a proportional glyph; while one is
+ * measured, MEASURE_X, room for serifs reaching left of x = 0). */
 static int shift_x;
+#define MEASURE_X 50
 
 static unsigned char out[65536];
 static size_t nout;
@@ -200,17 +265,12 @@ static void emit(int b)
 	out[nout++] = (unsigned char)b;
 }
 
-/* A coordinate in tenths of a unit, as one byte (never an end marker). */
-static int tenths(double v, char ch)
+/* A coordinate in tenths of a unit, nearest (halves away from 0). */
+static long tenths(double v)
 {
 	double w = v * 10.0;
-	long t = (long)(w < 0 ? w - 0.5 : w + 0.5); /* nearest, halves away from 0 */
 
-	if (t < 0 || t >= END_GLYPH) {
-		fprintf(stderr, "mkstroke: '%c' has a point outside 0..25.3\n", ch);
-		exit(1);
-	}
-	return (int)t;
+	return (long)(w < 0 ? w - 0.5 : w + 0.5);
 }
 
 static void flush(char ch)
@@ -218,13 +278,17 @@ static void flush(char ch)
 	if (npts >= 2) {
 		int last_x = -1, last_y = -1, kept = 0;
 
+		if (hair)
+			emit(HAIR);
 		for (int i = 0; i < npts; i++) {
-			int x = tenths(px[i], ch) + shift_x, y = tenths(py[i], ch);
+			long tx = tenths(px[i]) + shift_x, ty = tenths(py[i]);
 
-			if (x < 0 || x >= END_GLYPH) {
-				fprintf(stderr, "mkstroke: '%c' moved outside 0..25.3\n", ch);
+			/* Each written as one byte, never a marker. */
+			if (tx < 0 || tx >= HAIR || ty < 0 || ty >= HAIR) {
+				fprintf(stderr, "mkstroke: '%c' has a point outside 0..25.2\n", ch);
 				exit(1);
 			}
+			int x = (int)tx, y = (int)ty;
 
 			if (x == last_x && y == last_y)
 				continue; /* a repeated point adds nothing */
@@ -241,6 +305,7 @@ static void flush(char ch)
 		emit(END_LINE);
 	}
 	npts = 0;
+	hair = false;
 }
 
 static void add(double x, double y, char ch)
@@ -362,8 +427,9 @@ static void glyph(char ch, const char *s)
 
 		if (c == ' ')
 			continue;
-		if (c == 'M') {
+		if (c == 'M' || c == 'H') {
 			flush(ch);
+			hair = c == 'H';
 			cx = sx = number(&s);
 			cy = sy = number(&s);
 			add(cx, cy, ch);
@@ -428,13 +494,35 @@ static const char *sans_skeleton(int c)
 	return glyphs[c - FIRST];
 }
 
+/* The skeleton of c in family fi. */
+static const char *skeleton(size_t fi, int c)
+{
+	static char joined[1024];
+
+	for (size_t i = 0; i < families[fi].nown; i++) {
+		const struct own *o = &families[fi].own[i];
+
+		if (o->ch != c)
+			continue;
+		if (!o->add)
+			return o->skeleton;
+		if ((size_t)snprintf(joined, sizeof(joined), "%s %s", sans_skeleton(c),
+				     o->skeleton) >= sizeof(joined)) {
+			fprintf(stderr, "mkstroke: '%c': skeleton too long\n", c);
+			exit(1);
+		}
+		return joined;
+	}
+	return sans_skeleton(c);
+}
+
 /* The smallest and largest x (tenths) of the glyph written from out[from] on. */
 static void ink(size_t from, int *lo, int *hi)
 {
 	*lo = END_GLYPH;
 	*hi = -1;
 	for (size_t i = from; out[i] != END_GLYPH; i++) {
-		if (out[i] == END_LINE)
+		if (out[i] == END_LINE || out[i] == HAIR)
 			continue;
 		if (out[i] < *lo)
 			*lo = out[i];
@@ -488,16 +576,20 @@ int main(int argc, char **argv)
 			size_t at = nout;
 			int lo, hi;
 
-			glyph((char)c, sans_skeleton(c));
+			shift_x = c == ' ' ? 0 : MEASURE_X;
+			glyph((char)c, skeleton(fi, c));
+			shift_x = 0;
 			fam_start[fi][c - FIRST] = at - fam_from[fi];
 			if (c == ' ') {
 				advance[fi][0] = SPACE;
 				continue;
 			}
 			ink(at, &lo, &hi);
+			lo -= MEASURE_X;
+			hi -= MEASURE_X;
 			nout = at;
 			shift_x = bear - lo;
-			glyph((char)c, sans_skeleton(c));
+			glyph((char)c, skeleton(fi, c));
 			shift_x = 0;
 			advance[fi][c - FIRST] = (size_t)(hi - lo + 2 * bear);
 		}
@@ -517,7 +609,8 @@ int main(int argc, char **argv)
 		" * fixed-width Wyrm Sans (stroke_font_*) and the proportional families\n"
 		" * (stroke_<family>_*). Each glyph is a list of strokes, each a list of x, y\n"
 		" * points in tenths of a unit, ended by STROKE_END_LINE; STROKE_END_GLYPH ends\n"
-		" * the glyph. A proportional glyph is its advance (tenths) wide, its ink inside.\n"
+		" * the glyph; STROKE_HAIR before a stroke makes it a hairline. A proportional\n"
+		" * glyph is its advance (tenths) wide, its ink inside.\n"
 		" */\n\n#include \"lib/stroke.h\"\n\n/* clang-format off */\n");
 	table(f, "u16", "stroke_font_start", start, LAST - FIRST + 1, 12);
 	bytes(f, "stroke_font_data", 0, fam_from[0]);

@@ -159,6 +159,12 @@ static int model_at(const u8 *p, double x0, u32 scale, u32 width, bool round_end
 
 	while (*p != STROKE_END_GLYPH) {
 		usize n = 0;
+		double w = hw;
+
+		if (*p == STROKE_HAIR) { /* a hairline: half as wide */
+			w = hw / 2;
+			p++;
+		}
 
 		while (p[2 * n] != STROKE_END_LINE)
 			n++;
@@ -171,7 +177,7 @@ static int model_at(const u8 *p, double x0, u32 scale, u32 width, bool round_end
 			double by = (p[2 * i + 3] - STROKE_TOP) * u;
 			double v =
 			    seg_cov(ax, ay, bx, by, i == 0 && !closed && !round_ends,
-				    i + 2 == n && !closed && !round_ends, px + 0.5, py + 0.5, hw);
+				    i + 2 == n && !closed && !round_ends, px + 0.5, py + 0.5, w);
 
 			if (v > best)
 				best = v;
@@ -266,10 +272,11 @@ static const struct family_spec {
 	const struct stroke_family *fam;
 	const char *name;
 	u32 bear, width, bold_width, bold_bear; /* tenths, hundredths, hundredths, tenths */
-	bool round_ends;
+	bool round_ends, serifs;		/* serifs: drawn as hairlines */
 } specs[] = {
-    {&stroke_wyrm_sans, "sans", 12, 145, 232, 4, false},
-    {&stroke_wyrm_rounded, "rounded", 14, 165, 264, 5, true},
+    {&stroke_wyrm_sans, "sans", 12, 145, 232, 4, false, false},
+    {&stroke_wyrm_rounded, "rounded", 14, 165, 264, 5, true, false},
+    {&stroke_wyrm_serif, "serif", 12, 125, 200, 4, false, true},
 };
 static const struct family_spec *spec = &specs[0];
 
@@ -373,6 +380,8 @@ static void test_sans_data(void)
 		  g->bold_bear == spec->bold_bear && g->bold_bear <= STROKE_BOLD_BEAR_MAX &&
 		  g->round_ends == spec->round_ends,
 	      "sans: family's strokes not as designed");
+	u32 hairs = 0;
+
 	for (unsigned c = STROKE_FIRST; c <= STROKE_LAST; c++) {
 		const struct stroke_family *f = spec->fam;
 		const u8 *p = f->data + f->start[c - STROKE_FIRST];
@@ -380,7 +389,9 @@ static void test_sans_data(void)
 		int lo = 255, hi = -1;
 
 		while (*p != STROKE_END_GLYPH) {
-			if (*p == STROKE_END_LINE) {
+			if (*p == STROKE_HAIR)
+				hairs++;
+			if (*p == STROKE_END_LINE || *p == STROKE_HAIR) {
 				p++;
 				continue;
 			}
@@ -399,10 +410,12 @@ static void test_sans_data(void)
 		check(lo == (int)spec->bear && (u32)hi + spec->bear == adv,
 		      "sans: ink not its bear from the sides");
 	}
-	/* Narrow letters are narrow and wide ones wide. */
+	/* Serifs only in a serif family; narrow letters are narrow and wide ones wide (an l
+	 * without serifs is only its stroke and its bears). */
+	check(spec->serifs ? hairs >= 100 : hairs == 0, "sans: serifs wrong");
 	check(spec->fam->advance['i' - STROKE_FIRST] < spec->fam->advance['n' - STROKE_FIRST] &&
 		  spec->fam->advance['n' - STROKE_FIRST] < spec->fam->advance['m' - STROKE_FIRST] &&
-		  spec->fam->advance['l' - STROKE_FIRST] == 2 * spec->bear,
+		  (spec->serifs || spec->fam->advance['l' - STROKE_FIRST] == 2 * spec->bear),
 	      "sans: widths not proportional");
 }
 
@@ -484,7 +497,7 @@ static void test_sans_guards(void)
 	struct test_surface t = make(100, 100, 0x123456);
 	bool same = true;
 
-	u32 rg = STROKE_REGULAR, bd = STROKE_BOLD, ll = 2 * spec->bear;
+	u32 rg = STROKE_REGULAR, bd = STROKE_BOLD, ll = spec->fam->advance['l' - STROKE_FIRST];
 	u32 ll5 = (u32)((2 * ll * 5 * STROKE_UNIT_PX * 256 / 1000 + 255) / 256);
 	u32 llb = 2 * (ll + 2 * spec->bold_bear);
 	u32 ll5b = (u32)((llb * 5 * STROKE_UNIT_PX * 256 / 1000 + 255) / 256);
