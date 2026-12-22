@@ -241,6 +241,11 @@ const struct stroke_family stroke_wyrm_serif = {
     stroke_serif_start, stroke_serif_advance, stroke_serif_data, 125, 200, 4, false,
 };
 
+/* Wyrm Simple: a light even stroke, 1.15 units wide (Bold 1.84), flat ends. */
+const struct stroke_family stroke_wyrm_simple = {
+    stroke_simple_start, stroke_simple_advance, stroke_simple_data, 115, 184, 3, false,
+};
+
 /* A glyph's advance in weight, in 1/256 pixel (a space keeps its width). */
 static s64 prop_advance(const struct stroke_family *fam, u32 index, u32 scale, u32 weight)
 {

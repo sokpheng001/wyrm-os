@@ -277,6 +277,7 @@ static const struct family_spec {
     {&stroke_wyrm_sans, "sans", 12, 145, 232, 4, false, false},
     {&stroke_wyrm_rounded, "rounded", 14, 165, 264, 5, true, false},
     {&stroke_wyrm_serif, "serif", 12, 125, 200, 4, false, true},
+    {&stroke_wyrm_simple, "simple", 11, 115, 184, 3, false, false},
 };
 static const struct family_spec *spec = &specs[0];
 
@@ -559,6 +560,13 @@ int main(void)
 		  !stroke_prop_text(NULL, R(0, 0, 1, 1), 0, 0, NULL, "A", 1, 3, STROKE_REGULAR, 0,
 				    NULL),
 	      "prop: no family accepted");
+	/* Wyrm Simple's o is a circle, as wide as the x-height (8 units), and its a has one
+	 * storey: that circle with a stem on its right edge, no wider. */
+	const u8 *sa = stroke_wyrm_simple.advance;
+
+	check(sa['o' - STROKE_FIRST] == 80 + 2 * 11 &&
+		  sa['a' - STROKE_FIRST] == sa['o' - STROKE_FIRST],
+	      "simple: o not a circle, or a not one storey");
 	test_guards();
 	if (failures) {
 		printf("stroke_test: %d failures\n", failures);

@@ -222,11 +222,48 @@ static const struct own {
 };
 
 /*
+ * Wyrm Simple: circles and straight lines. Its bowls are circles (n = 2, the same radius
+ * across and down), its arches half circles, and its a has one storey; the rest are the
+ * Wyrm Sans skeletons, already straight lines.
+ */
+static const struct own simple_own[] = {
+    {'C', "{E 5 12 6 6 -45 -315}", false},
+    {'D', "M1.8 6 L1.8 18 L4 18 {E 4 12 6 6 90 -90} L1.8 6", false},
+    {'G', "{E 5 12 6 6 -45 -360} L5.5 12", false},
+    {'J', "M7 6 L7 15 {E 4.5 15 2.5 3 0 160}", false},
+    {'O', "{E 5 12 6 6 0 360}", false},
+    {'Q', "{E 5 12 6 6 0 360} M7 15 L10.5 19", false},
+    {'U', "M1.6 6 L1.6 14.6 {E 5 14.6 3.4 3.4 180 0} L8.4 6", false},
+    {'a', "{E 5 14 4 4 0 360} M9 10 L9 18", false},
+    {'b', "M1 5 L1 18 {E 5 14 4 4 0 360}", false},
+    {'c', "{E 5 14 4 4 -45 -315}", false},
+    {'d', "M9 5 L9 18 {E 5 14 4 4 0 360}", false},
+    {'e', "M1 14 L9 14 {E 5 14 4 4 0 -315}", false},
+    {'f', "M4 18 L4 9 {E 7 9 3 4 180 270} M1.5 10 L7.5 10", false},
+    {'g', "{E 5 14 4 4 0 360} M9 10 L9 19 {E 5 19 4 3 0 150}", false},
+    {'h', "M1 5 L1 18 {E 5 14 4 4 180 360} L9 18", false},
+    {'i', "M5 10 L5 18 M5 6.4 L5 7.4", false},
+    {'j', "M6 10 L6 19 {E 3.5 19 2.5 3 0 130} M6 6.4 L6 7.4", false},
+    {'l', "M5 5 L5 18", false},
+    {'m',
+     "M0.5 10 L0.5 18 {E 2.75 12.25 2.25 2.25 180 360} L5 18 {E 7.25 12.25 2.25 2.25 180 360} L9.5 "
+     "18",
+     false},
+    {'n', "M1 10 L1 18 {E 5 14 4 4 180 360} L9 18", false},
+    {'o', "{E 5 14 4 4 0 360}", false},
+    {'p', "M1 10 L1 22 {E 5 14 4 4 0 360}", false},
+    {'q', "M9 10 L9 22 {E 5 14 4 4 0 360}", false},
+    {'r', "M2 10 L2 18 {E 6 14 4 4 180 270}", false},
+    {'t', "M4 6.5 L4 15 {E 7 15 3 3 180 90} M1.5 10 L8 10", false},
+    {'u', "M1 10 L1 14 {E 5 14 4 4 180 0} M9 10 L9 18", false},
+};
+
+/*
  * The proportional families (docs/DESIGN.md, Typography), from the same skeletons: the
  * bowls' superellipse exponent, and the spacing in tenths of a unit: each glyph's ink
  * (its stroke centres) gets bear on either side, half the family's stroke width plus its
- * air (Sans: 1.45 / 2 + 0.45; Rounded: 1.65 / 2 + 0.55; Serif: 1.25 / 2 + 0.6), and a
- * space is SPACE wide. own, if set, changes some of the skeletons (nown of them).
+ * air (Sans: 1.45 / 2 + 0.45; Rounded: 1.65 / 2 + 0.55; Serif: 1.25 / 2 + 0.6; Simple: 1.15 / 2 +
+ * 0.55), and a space is SPACE wide. own, if set, changes some of the skeletons (nown of them).
  */
 #define SPACE 40
 
@@ -240,6 +277,7 @@ static const struct {
     {"sans", BOWL_N, 12, NULL, 0},
     {"rounded", 2.4, 14, NULL, 0},
     {"serif", 2.0, 12, serif_own, sizeof(serif_own) / sizeof(serif_own[0])},
+    {"simple", 2.0, 11, simple_own, sizeof(simple_own) / sizeof(simple_own[0])},
 };
 
 static double bowl_n = BOWL_N; /* of the glyphs being made */

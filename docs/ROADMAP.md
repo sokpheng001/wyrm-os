@@ -190,7 +190,7 @@ Each step is checked by boot runs with screen dumps.
 - [x] Drawing, part 3d-3: Bold for Wyrm Sans (a heavier stroke with wider advances)
 - [x] Drawing, part 3d-4: Wyrm Rounded (round stroke ends, rounder bowls, a heavier stroke), Regular and Bold, from the same skeletons; text drawing takes the family
 - [x] Drawing, part 3d-5: Wyrm Serif (round bowls with fine serifs), Regular and Bold
-- [ ] Drawing, part 3d-6: Wyrm Simple (circles and straight lines, a light even stroke, a one-storey a), Regular and Bold
+- [x] Drawing, part 3d-6: Wyrm Simple (circles and straight lines, a light even stroke, a one-storey a), Regular and Bold
 - [x] Screen mode: the loader picks the display's own size (its EDID's preferred timing) from the modes the firmware offers (GOP), up to 3840x2160, instead of the default; a boot run on a 1920x1080 display
 - [x] Windows, part 1a: a window manager in memory: windows with a title bar (buttons on the left, the title centred) and rounded corners in the approved look, a stacking order (open, raise, move, close), drawing clipped to each window, and only changed parts redrawn; host-tested against a pixel model
 - [x] Windows, part 1b: the windows on the screen: the shell command `desktop` draws the desktop through the back buffer with the pointer above it and moves the text console into a window; boot runs with a screen dump
