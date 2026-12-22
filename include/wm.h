@@ -6,8 +6,9 @@
  * The window manager (kernel/wm.c): windows with a title bar and rounded corners, kept in
  * a stacking order and drawn onto a surface (the screen's back buffer) over a desktop
  * colour. Each window's content is its own surface; nothing a window draws can reach
- * outside its content area, and a window covers those below it. The look follows
- * docs/DESIGN.md (light mode, solid colours for now; glass comes later).
+ * outside its content area, and a window covers those below it. The look (colours,
+ * corners, the title's font) comes from the appearance settings (include/lib/theme.h);
+ * solid colours for now, glass comes later.
  */
 
 #ifndef WYRM_WM_H
@@ -15,6 +16,7 @@
 
 #include "lib/gfx.h"
 #include "lib/stroke.h"
+#include "lib/theme.h"
 #include "types.h"
 
 #ifndef __ASSEMBLY__
@@ -27,18 +29,10 @@
 #define WM_TITLE_TEXT_Y ((WM_TITLE_H - 1) / 2 - (120 - STROKE_TOP) * STROKE_UNIT_PX * 2 / 1000)
 #define WM_TITLE_SCALE	2
 #define WM_BORDER	1  /* frame line around the window */
-#define WM_RADIUS	22 /* corner radius: the "Round" style of docs/DESIGN.md */
+#define WM_RADIUS	22 /* the default corner radius ("Round"); the theme's is used */
 #define WM_MIN_W	(2 * WM_RADIUS + 80) /* smallest frame: room for the buttons */
 #define WM_MIN_H	(WM_TITLE_H + WM_RADIUS + WM_BORDER)
-
-/* Colours (0x00RRGGBB), light mode. */
-#define WM_TITLE_BG   0xf4f4f7u
-#define WM_TITLE_FG   0x1c1c24u
-#define WM_FRAME_LINE 0xc4c4ceu
-#define WM_CLOSE      0xe5484du
-#define WM_MINIMISE   0xf2a93bu
-#define WM_MAXIMISE   0x3fb06bu
-#define WM_BUTTON_D   12 /* button diameter */
+#define WM_BUTTON_D	12 /* button diameter */
 
 struct wm_window {
 	u32 id;			    /* 0: the slot is free */
@@ -50,6 +44,7 @@ struct wm_window {
 struct wm {
 	struct gfx_surface *surface; /* drawn onto */
 	u32 desktop;		     /* colour where no window is */
+	struct theme theme;	     /* the look windows are drawn in */
 	struct wm_window slots[WM_MAX_WINDOWS];
 	u8 order[WM_MAX_WINDOWS]; /* slot numbers, bottom first */
 	u32 count;		  /* windows open: order[0..count) */
@@ -73,8 +68,13 @@ struct wm {
 	u8 text_scratch[STROKE_PROP_SCRATCH(WM_TITLE_SCALE)]; /* for drawing titles */
 };
 
-/* Start with no windows on surface, the desktop in colour desktop. */
+/* Start with no windows on surface, the desktop in colour desktop, windows in the
+ * default look (THEME_DEFAULTS). */
 void wm_init(struct wm *wm, struct gfx_surface *surface, u32 desktop);
+
+/* Draw everything in look t from now on, the desktop in t's desktop colour: the whole
+ * surface is reported as damage. */
+void wm_set_theme(struct wm *wm, const struct theme *t);
 
 /* The content area of a window with this frame: below the title bar, inside the border. */
 struct gfx_rect wm_content_rect(struct gfx_rect frame);

@@ -78,7 +78,7 @@ static bool matches_model(struct wm *wm)
 			u32 id = wm_window_at(wm, x, y);
 
 			if (!id) {
-				if (p != DESK)
+				if (p != wm->desktop)
 					return printf("model: %d,%d should be desktop\n", x, y),
 					       false;
 				continue;
@@ -87,8 +87,9 @@ static bool matches_model(struct wm *wm)
 			struct gfx_rect c = wm_content_rect(w->frame);
 			struct gfx_rect inner = {w->frame.x + 1, w->frame.y + 1, w->frame.w - 2,
 						 w->frame.h - 2};
-			bool in_content = x >= c.x && y >= c.y && x < c.x + c.w && y < c.y + c.h &&
-					  wm_frame_holds(inner, WM_RADIUS - WM_BORDER, x, y);
+			bool in_content =
+			    x >= c.x && y >= c.y && x < c.x + c.w && y < c.y + c.h &&
+			    wm_frame_holds(inner, wm->theme.r_window - WM_BORDER, x, y);
 
 			if (in_content) {
 				u32 want =
@@ -98,7 +99,7 @@ static bool matches_model(struct wm *wm)
 				if (p != want)
 					return printf("model: %d,%d not the content\n", x, y),
 					       false;
-			} else if (p == DESK || is_content(p)) {
+			} else if (p == wm->desktop || is_content(p)) {
 				return printf("model: %d,%d not chrome (%06x)\n", x, y, p), false;
 			}
 		}
@@ -107,7 +108,7 @@ static bool matches_model(struct wm *wm)
 
 /*
  * Window id's title bar, from past the buttons to the rounded corner, is the bar colour
- * with the title in Wyrm Sans: centred, cut to fit TITLE_MARGIN from either side (as in
+ * with the title in the theme's font: centred, cut to fit TITLE_MARGIN from either side (as in
  * kernel/wm.c), at WM_TITLE_TEXT_Y. Only for a window nothing covers.
  */
 #define TITLE_MARGIN 76
@@ -124,22 +125,23 @@ static bool title_ok(struct wm *wm, u32 id, usize want_len)
 		len++;
 	s32 room = f.w - 2 * TITLE_MARGIN;
 
-	while (len && (s64)stroke_prop_width(&stroke_wyrm_sans, w->title, len, WM_TITLE_SCALE,
+	const struct theme *t = &wm->theme;
+
+	while (len && (s64)stroke_prop_width(t->font, w->title, len, WM_TITLE_SCALE,
 					     STROKE_REGULAR) > room)
 		len--;
 	if (len != want_len)
 		return printf("title: %zu characters shown, expected %zu\n", len, want_len), false;
-	s32 tw = (s32)stroke_prop_width(&stroke_wyrm_sans, w->title, len, WM_TITLE_SCALE,
-					STROKE_REGULAR);
+	s32 tw = (s32)stroke_prop_width(t->font, w->title, len, WM_TITLE_SCALE, STROKE_REGULAR);
 	struct gfx_surface r = {ref, (u32)f.w, WM_TITLE_H, (u32)f.w};
 
 	for (s32 i = 0; i < f.w * WM_TITLE_H; i++)
-		ref[i] = WM_TITLE_BG;
+		ref[i] = t->surface;
 	stroke_prop_text(&r, (struct gfx_rect){0, 0, f.w, WM_TITLE_H - 1}, (f.w - tw) / 2,
-			 WM_TITLE_TEXT_Y, &stroke_wyrm_sans, w->title, len, WM_TITLE_SCALE,
-			 STROKE_REGULAR, WM_TITLE_FG, scratch);
+			 WM_TITLE_TEXT_Y, t->font, w->title, len, WM_TITLE_SCALE, STROKE_REGULAR,
+			 t->text, scratch);
 	for (s32 y = f.y + WM_BORDER; y < f.y + WM_TITLE_H - 1; y++)
-		for (s32 x = f.x + 66; x < f.x + f.w - WM_RADIUS; x++)
+		for (s32 x = f.x + 66; x < f.x + f.w - t->r_window; x++)
 			if (surf.pixels[y * (s32)surf.stride + x] !=
 			    ref[(y - f.y) * f.w + (x - f.x)])
 				return printf("title: %d,%d wrong\n", x, y), false;
@@ -265,14 +267,14 @@ static void test_windows(void)
 
 	for (s32 y = fb.y; y < fb.y + WM_TITLE_H; y++)
 		for (s32 x = fb.x; x < fb.x + fb.w; x++)
-			ink += surf.pixels[y * (s32)surf.stride + x] == WM_TITLE_FG;
+			ink += surf.pixels[y * (s32)surf.stride + x] == wm.theme.text;
 	s32 by = fb.y + WM_TITLE_H / 2;
 
 	check(ink > 20, "windows: no title text");
 	check(title_ok(&wm, b, 5), "windows: title drawn wrong"); /* "Termi": 48 pixels */
-	check(surf.pixels[by * (s32)surf.stride + fb.x + 18] == WM_CLOSE &&
-		  surf.pixels[by * (s32)surf.stride + fb.x + 38] == WM_MINIMISE &&
-		  surf.pixels[by * (s32)surf.stride + fb.x + 58] == WM_MAXIMISE,
+	check(surf.pixels[by * (s32)surf.stride + fb.x + 18] == wm.theme.close &&
+		  surf.pixels[by * (s32)surf.stride + fb.x + 38] == wm.theme.minimise &&
+		  surf.pixels[by * (s32)surf.stride + fb.x + 58] == wm.theme.maximise,
 	      "windows: the buttons missing");
 	check(wm_window_at(&wm, 100, 70) == b && wm_window_at(&wm, 30, 50) == a,
 	      "windows: the wrong window at a point");
@@ -591,6 +593,144 @@ static void test_titles(void)
 	check(a && title_ok(&wm, a, 5), "titles: a long title not cut");
 }
 
+/* Appearance settings worked out (lib/theme.c), against docs/DESIGN.md. */
+static void test_theme_values(void)
+{
+	static const s32 radii[THEME_CORNERS][5] = {
+	    {6, 4, 4, 6, 8}, {12, 8, 6, 10, 16}, {22, 14, 9, 14, 26}, {32, 20, 14, 19, 34}};
+	const struct stroke_family *fonts[THEME_FONTS] = {&stroke_wyrm_sans, &stroke_wyrm_rounded,
+							  &stroke_wyrm_serif, &stroke_wyrm_simple};
+	struct theme t, d;
+
+	/* The defaults are the look windows had before there were settings. */
+	theme_resolve(&THEME_DEFAULTS, 0, &d);
+	check(!d.dark && d.desktop == 0x5b7fa6u && d.surface == 0xf4f4f7u && d.text == 0x1c1c24u &&
+		  d.line == 0xc4c4ceu && d.r_window == WM_RADIUS && d.font == &stroke_wyrm_sans,
+	      "theme: defaults changed");
+	for (u32 m = 0; m < THEME_MODES; m++)
+		for (u32 a = 0; a < THEME_ACCENTS; a++)
+			for (u32 c = 0; c < THEME_CORNERS; c++)
+				for (u32 f = 0; f < THEME_FONTS; f++) {
+					struct theme_settings s = {(u8)m, (u8)a, (u8)c, (u8)f};
+
+					theme_resolve(&s, 12 * 60, &t);
+					check(
+					    theme_settings_valid(&s) &&
+						t.dark == (m == THEME_DARK) &&
+						t.r_window == radii[c][0] &&
+						t.r_pane == radii[c][1] &&
+						t.r_control == radii[c][2] &&
+						t.r_bar == radii[c][3] && t.r_dock == radii[c][4] &&
+						t.r_window <= THEME_RADIUS_MAX &&
+						t.r_dock <= THEME_RADIUS_MAX && t.font == fonts[f],
+					    "theme: a choice worked out wrong");
+					/* Text stands out from its background in either mode. */
+					check((t.text & 0xff) > (t.surface & 0xff) ? t.dark
+										   : !t.dark,
+					      "theme: text not lighter in dark mode, darker in "
+					      "light");
+				}
+	/* Different accents differ, and so do the two modes' colours. */
+	struct theme_settings s = THEME_DEFAULTS;
+	struct theme other;
+
+	s.accent = THEME_PINK;
+	theme_resolve(&s, 0, &t);
+	check(t.accent != d.accent, "theme: accents the same");
+	s.mode = THEME_DARK;
+	theme_resolve(&s, 0, &other);
+	check(other.dark && other.surface != t.surface && other.desktop != t.desktop &&
+		  other.text != t.text && other.accent != t.accent,
+	      "theme: dark mode looks like light");
+
+	/* By time of day: light from 07:00 up to 19:00, minutes read modulo a day. */
+	static const struct {
+		u32 minute;
+		bool dark;
+	} times[] = {{0, true},		  {7 * 60 - 1, true},	     {7 * 60, false},
+		     {12 * 60, false},	  {19 * 60 - 1, false},	     {19 * 60, true},
+		     {24 * 60 - 1, true}, {24 * 60 + 8 * 60, false}, {0xffffffffu, true}};
+
+	s.mode = THEME_BY_TIME;
+	for (usize i = 0; i < sizeof(times) / sizeof(times[0]); i++) {
+		theme_resolve(&s, times[i].minute, &t);
+		check(t.dark == times[i].dark, "theme: time of day gives the wrong mode");
+	}
+
+	/* Bad choices fall back to the defaults one by one; no settings at all, to all. */
+	struct theme_settings bad[4] = {
+	    {THEME_MODES, THEME_GREEN, THEME_SOFT, THEME_SERIF},
+	    {THEME_DARK, THEME_ACCENTS, THEME_SOFT, THEME_SERIF},
+	    {THEME_DARK, THEME_GREEN, THEME_CORNERS, THEME_SERIF},
+	    {THEME_DARK, THEME_GREEN, THEME_SOFT, 0xff},
+	};
+
+	for (int i = 0; i < 4; i++) {
+		check(!theme_settings_valid(&bad[i]), "theme: a bad choice accepted");
+		theme_resolve(&bad[i], 0, &t);
+		check(t.dark == (i != 0) && t.r_window == (i == 2 ? 22 : 12) &&
+			  t.font == (i == 3 ? &stroke_wyrm_sans : &stroke_wyrm_serif),
+		      "theme: a bad choice not replaced by its default alone");
+	}
+	check(!theme_settings_valid(NULL), "theme: no settings accepted");
+	theme_resolve(NULL, 0, &t);
+	check(t.dark == d.dark && t.desktop == d.desktop && t.surface == d.surface &&
+		  t.text == d.text && t.line == d.line && t.accent == d.accent &&
+		  t.on_accent == d.on_accent && t.r_window == d.r_window && t.r_dock == d.r_dock &&
+		  t.font == d.font,
+	      "theme: no settings not the defaults");
+
+	/* Names. */
+	check(!__builtin_strcmp(theme_mode_name(THEME_BY_TIME), "time") &&
+		  !__builtin_strcmp(theme_accent_name(THEME_VIOLET), "violet") &&
+		  !__builtin_strcmp(theme_corners_name(THEME_EXTRA_ROUND), "extra") &&
+		  !__builtin_strcmp(theme_font_name(THEME_SIMPLE), "simple") &&
+		  !theme_mode_name(THEME_MODES) && !theme_accent_name(THEME_ACCENTS) &&
+		  !theme_corners_name(THEME_CORNERS) && !theme_font_name(THEME_FONTS),
+	      "theme: names wrong");
+}
+
+/* Windows drawn in every corner style, font and mode: a new look redraws the whole
+ * surface, which then matches the model (corners, colours) and the title reference. */
+static void test_theme_windows(void)
+{
+	static struct wm wm;
+	struct gfx_rect fa = {20, 15, 150, 110}, fb = {58, 60, 200, 105};
+
+	reset_surface();
+	wm_init(&wm, &surf, DESK);
+	wm.damage = on_damage;
+	wm.damage_ctx = &wm;
+	fill_content(0, fa);
+	fill_content(1, fb);
+	u32 a = wm_open(&wm, fa, "Notes", content[0]);
+	u32 b = wm_open(&wm, fb, "Help", content[1]);
+
+	for (u32 m = THEME_LIGHT; m <= THEME_DARK; m++)
+		for (u32 c = 0; c < THEME_CORNERS; c++)
+			for (u32 f = 0; f < THEME_FONTS; f++) {
+				struct theme_settings s = {(u8)m, THEME_ORANGE, (u8)c, (u8)f};
+				struct theme t;
+
+				theme_resolve(&s, 0, &t);
+				forget_damage();
+				wm_set_theme(&wm, &t);
+				check(covers(damage_all, (struct gfx_rect){0, 0, SW, SH}),
+				      "theme: a new look not drawn everywhere");
+				check(wm.desktop == t.desktop &&
+					  surf.pixels[2 * (s32)surf.stride + 2] == t.desktop,
+				      "theme: the desktop not in the look's colour");
+				check(matches_model(&wm), "theme: windows drawn wrong in a look");
+				check(title_ok(&wm, b, 4), "theme: title drawn wrong in a look");
+				/* The top window's corner follows the style: inside the frame's
+				 * square, just outside the rounding, the window below shows. */
+				s32 r = t.r_window, k = r / 4;
+
+				check(wm_window_at(&wm, fb.x + k, fb.y + k) == (k > 0 ? a : b),
+				      "theme: the corner not the style's");
+			}
+}
+
 int main(void)
 {
 	test_holds();
@@ -598,6 +738,8 @@ int main(void)
 	test_titles();
 	test_pointer();
 	test_fast_move();
+	test_theme_values();
+	test_theme_windows();
 	if (failures) {
 		printf("wm_test: %d failure(s)\n", failures);
 		return 1;

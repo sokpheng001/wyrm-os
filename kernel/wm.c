@@ -29,6 +29,7 @@ void wm_init(struct wm *wm, struct gfx_surface *surface, u32 desktop)
 {
 	wm->surface = surface;
 	wm->desktop = desktop;
+	theme_resolve(&THEME_DEFAULTS, 0, &wm->theme);
 	wm->count = 0;
 	wm->next_id = 1;
 	wm->damage = NULL;
@@ -39,6 +40,13 @@ void wm_init(struct wm *wm, struct gfx_surface *surface, u32 desktop)
 	wm->close_id = 0;
 	for (u32 i = 0; i < WM_MAX_WINDOWS; i++)
 		wm->slots[i].id = 0;
+}
+
+void wm_set_theme(struct wm *wm, const struct theme *t)
+{
+	wm->theme = *t;
+	wm->desktop = t->desktop;
+	tell(wm, gfx_surface_rect(wm->surface));
 }
 
 struct gfx_rect wm_content_rect(struct gfx_rect frame)
@@ -140,6 +148,8 @@ static void button(struct gfx_surface *s, struct gfx_rect clip, s32 x, s32 y, u3
 static void draw_window(struct wm *wm, const struct wm_window *w, struct gfx_rect clip)
 {
 	struct gfx_surface *s = wm->surface;
+	const struct theme *t = &wm->theme;
+	s32 radius = t->r_window;
 	struct gfx_rect f = w->frame;
 	struct gfx_rect inner = {f.x + WM_BORDER, f.y + WM_BORDER, f.w - 2 * WM_BORDER,
 				 f.h - 2 * WM_BORDER};
@@ -148,20 +158,20 @@ static void draw_window(struct wm *wm, const struct wm_window *w, struct gfx_rec
 	clip = gfx_rect_intersect(clip, f);
 	if (gfx_rect_empty(clip))
 		return;
-	fill_round(s, clip, f, WM_RADIUS, WM_FRAME_LINE);
-	fill_round(s, clip, inner, WM_RADIUS - WM_BORDER, WM_TITLE_BG);
+	fill_round(s, clip, f, radius, t->line);
+	fill_round(s, clip, inner, radius - WM_BORDER, t->surface);
 	struct gfx_rect line = {inner.x, f.y + WM_TITLE_H - 1, inner.w, 1};
 
-	gfx_fill_rect(s, clip, line, WM_FRAME_LINE);
+	gfx_fill_rect(s, clip, line, t->line);
 
 	/* The buttons on the left: close, minimise, maximise. */
-	static const u32 colors[3] = {WM_CLOSE, WM_MINIMISE, WM_MAXIMISE};
+	const u32 colors[3] = {t->close, t->minimise, t->maximise};
 	s32 by = (s32)button_y(f);
 
 	for (s32 i = 0; i < 3; i++)
 		button(s, clip, (s32)close_x(f) + i * BUTTON_STEP, by, colors[i]);
 
-	/* The title in Wyrm Sans, centred, its capitals' middle on the bar's, cut to the
+	/* The title in the theme's font, centred, its capitals' middle on the bar's, cut to the
 	 * characters that fit between the margins. */
 	usize len = 0;
 
@@ -169,23 +179,22 @@ static void draw_window(struct wm *wm, const struct wm_window *w, struct gfx_rec
 		len++;
 	s32 room = f.w - 2 * TITLE_MARGIN;
 
-	while (len && (s64)stroke_prop_width(&stroke_wyrm_sans, w->title, len, TEXT_SCALE,
-					     STROKE_REGULAR) > room)
+	while (len &&
+	       (s64)stroke_prop_width(t->font, w->title, len, TEXT_SCALE, STROKE_REGULAR) > room)
 		len--;
-	s32 tw =
-	    (s32)stroke_prop_width(&stroke_wyrm_sans, w->title, len, TEXT_SCALE, STROKE_REGULAR);
+	s32 tw = (s32)stroke_prop_width(t->font, w->title, len, TEXT_SCALE, STROKE_REGULAR);
 	struct gfx_rect bar = {inner.x, inner.y, inner.w, WM_TITLE_H - 1 - WM_BORDER};
 
 	(void)stroke_prop_text(s, gfx_rect_intersect(clip, bar), f.x + (f.w - tw) / 2,
-			       f.y + WM_TITLE_TEXT_Y, &stroke_wyrm_sans, w->title, len, TEXT_SCALE,
-			       STROKE_REGULAR, WM_TITLE_FG, wm->text_scratch);
+			       f.y + WM_TITLE_TEXT_Y, t->font, w->title, len, TEXT_SCALE,
+			       STROKE_REGULAR, t->text, wm->text_scratch);
 
 	/* The content, row by row inside the rounded outline (its bottom corners). */
 	struct gfx_rect c = wm_content_rect(f);
 	struct gfx_rect rows = gfx_rect_intersect(c, clip);
 
 	for (s32 y = rows.y; y < rows.y + rows.h; y++) {
-		s32 in = inset(inner, WM_RADIUS - WM_BORDER, y);
+		s32 in = inset(inner, radius - WM_BORDER, y);
 		struct gfx_rect span = {inner.x + in, y, inner.w - 2 * in, 1};
 		struct gfx_rect src = {0, y - c.y, c.w, 1};
 
@@ -352,7 +361,7 @@ static void move_top(struct wm *wm, struct gfx_rect old, struct gfx_rect now)
 	for (u32 i = 0; i < n; i++)
 		wm_draw(wm, parts[i]);
 
-	s32 r = corner(now, WM_RADIUS);
+	s32 r = corner(now, wm->theme.r_window);
 	s32 right = now.x + now.w - r, bottom = now.y + now.h - r;
 	const struct gfx_rect corners[4] = {{now.x, now.y, r, r},
 					    {right, now.y, r, r},
@@ -411,7 +420,7 @@ u32 wm_window_at(const struct wm *wm, s32 x, s32 y)
 	for (u32 i = wm->count; i-- > 0;) {
 		const struct wm_window *w = &wm->slots[wm->order[i]];
 
-		if (wm_frame_holds(w->frame, WM_RADIUS, x, y))
+		if (wm_frame_holds(w->frame, wm->theme.r_window, x, y))
 			return w->id;
 	}
 	return 0;

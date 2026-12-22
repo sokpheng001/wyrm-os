@@ -19,7 +19,7 @@ if ! echo 'int main(void){return 0;}' | $HOSTCC $SAN -x c - -o "$OUT/san_probe" 
 fi
 
 $HOSTCC -std=c17 -O1 -g -Wall -Wextra -Werror -ffreestanding $SAN -Iinclude \
-    tests/wm_test.c kernel/wm.c lib/gfx.c lib/gfx_text.c lib/font.c lib/stroke.c lib/stroke_font.c \
+    tests/wm_test.c kernel/wm.c lib/gfx.c lib/gfx_text.c lib/font.c lib/stroke.c lib/stroke_font.c lib/theme.c \
     -o "$OUT/wm_test"
 
 "$OUT/wm_test"
