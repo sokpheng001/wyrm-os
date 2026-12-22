@@ -15,6 +15,7 @@
 #include "exec.h"
 #include "hal.h"
 #include "keyboard.h"
+#include "lib/clock.h"
 #include "lib/kprintf.h"
 #include "lib/string.h"
 #include "perm.h"
@@ -139,6 +140,7 @@ static void cmd_help(void)
 		"  help             this list\n"
 		"  version          the OS version\n"
 		"  uptime           time since boot\n"
+		"  date             the date and time (UTC) from the machine's clock\n"
 		"  mem              free memory\n"
 		"  echo TEXT        print TEXT\n"
 		"  clear            empty the screen\n"
@@ -297,6 +299,15 @@ static void run_command(char *line)
 		u64 ms = time_uptime_ms();
 
 		kprintf("up %lu.%03lu s\n", (unsigned long)(ms / 1000), (unsigned long)(ms % 1000));
+	} else if (equal(argv[0], "date") && argc == 1) {
+		u64 now;
+		struct clock_time t;
+
+		if (hal_wall_time(&now) && clock_from_seconds(now, &t))
+			kprintf("%u-%02u-%02u %02u:%02u:%02u UTC\n", t.year, t.month, t.day, t.hour,
+				t.minute, t.second);
+		else
+			kprintf("date: this machine has no clock\n");
 	} else if (equal(argv[0], "mem")) {
 		usize free = pmm_free_count(), total = pmm_total_count();
 

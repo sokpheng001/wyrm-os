@@ -1,0 +1,58 @@
+/*
+ * Project: Wyrm OS
+ * Date: 2026-12-22
+ * Authors: kwan, oda, sokpheng001
+ *
+ * Wall-clock time (lib/clock.c): seconds since 1970-01-01 00:00:00 UTC to and from a
+ * date and time of day in the proleptic Gregorian calendar, and the PC's CMOS clock
+ * registers decoded into seconds. No hardware access, so the host tests can check it.
+ */
+
+#ifndef WYRM_LIB_CLOCK_H
+#define WYRM_LIB_CLOCK_H
+
+#include "types.h"
+
+#ifndef __ASSEMBLY__
+
+#define CLOCK_YEAR_MIN 1970u
+#define CLOCK_YEAR_MAX 9999u
+
+struct clock_time {
+	u32 year;	 /* CLOCK_YEAR_MIN..CLOCK_YEAR_MAX */
+	u8 month, day;	 /* 1..12, 1..31 */
+	u8 hour, minute; /* 0..23, 0..59 */
+	u8 second;	 /* 0..59 */
+};
+
+/* The date and time seconds after 1970-01-01 00:00:00 UTC (no leap seconds); false,
+ * leaving *t unset, past CLOCK_YEAR_MAX. */
+bool clock_from_seconds(u64 seconds, struct clock_time *t);
+
+/* The other way; false if *t is not a real date and time in the range above. */
+bool clock_to_seconds(const struct clock_time *t, u64 *seconds);
+
+/* Days in month (1..12) of year; 0 for a bad month. */
+u32 clock_days_in_month(u32 year, u32 month);
+
+/*
+ * The PC's CMOS clock (Motorola MC146818A data sheet, as in every PC): its time
+ * registers, read while no update was in progress. status_b says how they are written:
+ * bit 2 set for binary (else BCD), bit 1 set for 24-hour (else 12-hour, the hour's bit 7
+ * meaning PM). century is the ACPI FADT's century register's value, or 0 if there is
+ * none (then the year is taken as 20xx).
+ */
+#define CLOCK_CMOS_BINARY 0x04u
+#define CLOCK_CMOS_24H	  0x02u
+#define CLOCK_CMOS_PM	  0x80u
+
+struct clock_cmos {
+	u8 second, minute, hour, day, month, year, century, status_b;
+};
+
+/* Seconds since 1970 for the registers; false if any is not a valid value. */
+bool clock_from_cmos(const struct clock_cmos *r, u64 *seconds);
+
+#endif /* !__ASSEMBLY__ */
+
+#endif /* WYRM_LIB_CLOCK_H */

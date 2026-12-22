@@ -100,6 +100,13 @@ void hal_acpi_devices(const struct hal_acpi *acpi);
 void hal_poweroff(void);
 void hal_reboot(void);
 
+/*
+ * The wall clock: seconds since 1970-01-01 00:00:00 UTC into *seconds. False if the
+ * board has no clock (the Pi 4 has none) or it gave no valid time. Ready after
+ * hal_devices_init.
+ */
+bool hal_wall_time(u64 *seconds);
+
 /* Short, stable board identifier, e.g. "qemu-virt" (shown at boot and in logs). */
 const char *hal_board_name(void);
 

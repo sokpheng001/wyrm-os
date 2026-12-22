@@ -21,6 +21,7 @@
 #include "drivers/virtio_pci.h"
 #include "drivers/xhci.h"
 #include "drivers/pl011.h"
+#include "drivers/pl031.h"
 #include "drivers/ramfb.h"
 #include "drivers/virtio.h"
 #include "hal.h"
@@ -897,6 +898,8 @@ static void pci_report(void)
 	}
 }
 
+static void rtc_init(uptr dtb);
+
 void hal_devices_init(uptr dtb)
 {
 	struct fdt_device dev[BOARD_VIRTIO_MAX];
@@ -977,6 +980,32 @@ void hal_devices_init(uptr dtb)
 	if (!have_keyboard)
 		kprintf("Keys:   no keyboard\n");
 	screen_init(dtb);
+	rtc_init(dtb);
+}
+
+/* The PL031 clock's registers, 0 if there is none: from the device tree, or else at
+ * QEMU's fixed address (an ACPI boot), used only if its ID registers say it is one. */
+static uptr rtc_base;
+
+static void rtc_init(uptr dtb)
+{
+	struct fdt_device dev;
+	u64 base = BOARD_RTC_BASE, size = 0x1000;
+
+	if (dtb && fdt_find_compatible((const void *)dtb, "arm,pl031", &dev, 1) == 1) {
+		base = dev.base;
+		size = dev.size;
+	}
+	if (in_mmio(base, size) && size >= 0x1000 && pl031_present((uptr)base))
+		rtc_base = (uptr)base;
+}
+
+bool hal_wall_time(u64 *seconds)
+{
+	if (!rtc_base)
+		return false;
+	*seconds = pl031_seconds(rtc_base);
+	return true;
 }
 
 /* Not yet on this board (PSCI SYSTEM_OFF and SYSTEM_RESET later): the shell says so. */

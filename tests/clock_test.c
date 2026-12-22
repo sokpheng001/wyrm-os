@@ -1,0 +1,193 @@
+/*
+ * Project: Wyrm OS
+ * Date: 2026-12-22
+ * Authors: kwan, oda, sokpheng001
+ *
+ * Host tests for wall-clock dates (lib/clock.c), run by tests/clock_test.sh: every day
+ * from 1970 to 9999 against a plain day-by-day count, known dates, times of day, bad
+ * dates refused, and the PC's CMOS clock registers in BCD and binary, 12 and 24 hours.
+ */
+
+#include "lib/clock.h"
+
+int puts(const char *s);
+int printf(const char *fmt, ...);
+
+static int failures;
+
+static void check(bool ok, const char *what)
+{
+	if (!ok) {
+		puts(what);
+		failures++;
+	}
+}
+
+static bool same(const struct clock_time *a, u32 y, u32 mo, u32 d, u32 h, u32 mi, u32 s)
+{
+	return a->year == y && a->month == mo && a->day == d && a->hour == h && a->minute == mi &&
+	       a->second == s;
+}
+
+/* Every day, counted one by one with the calendar's rules written out plainly. */
+static void test_every_day(void)
+{
+	static const u32 len[12] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+	u32 y = 1970, m = 1, d = 1;
+	u64 day = 0;
+	int bad = 0;
+
+	for (;;) {
+		struct clock_time t;
+		u64 s = day * 86400 + 12 * 3600 + 34 * 60 + 56, back = 0;
+		bool leap = (y % 4 == 0 && y % 100 != 0) || y % 400 == 0;
+		u32 days = len[m - 1] + (m == 2 && leap);
+
+		if (!clock_from_seconds(s, &t) || !same(&t, y, m, d, 12, 34, 56) ||
+		    !clock_to_seconds(&t, &back) || back != s ||
+		    clock_days_in_month(y, m) != days) {
+			if (bad++ < 5)
+				printf("day %llu (%u-%u-%u) wrong\n", (unsigned long long)day, y, m,
+				       d);
+		}
+		if (y == 9999 && m == 12 && d == 31)
+			break;
+		day++;
+		if (++d > days) {
+			d = 1;
+			if (++m > 12) {
+				m = 1;
+				y++;
+			}
+		}
+	}
+	check(bad == 0, "clock: a day converts wrong");
+	struct clock_time t;
+
+	check(!clock_from_seconds((day + 1) * 86400, &t), "clock: a date past 9999 given");
+}
+
+static void test_known(void)
+{
+	static const struct {
+		u64 s;
+		u32 y, mo, d, h, mi, sec;
+	} known[] = {
+	    {0, 1970, 1, 1, 0, 0, 0},
+	    {86399, 1970, 1, 1, 23, 59, 59},
+	    {951782400, 2000, 2, 29, 0, 0, 0}, /* a leap day in a year divisible by 400 */
+	    {1767225599, 2025, 12, 31, 23, 59, 59},
+	    {1798502400, 2026, 12, 29, 0, 0, 0},
+	    {2147483647, 2038, 1, 19, 3, 14, 7}, /* the last second of a signed 32-bit count */
+	    {4107542400, 2100, 3, 1, 0, 0, 0},	 /* 2100 is not a leap year */
+	};
+	struct clock_time t;
+	u64 s;
+
+	for (unsigned i = 0; i < sizeof(known) / sizeof(known[0]); i++) {
+		check(clock_from_seconds(known[i].s, &t) &&
+			  same(&t, known[i].y, known[i].mo, known[i].d, known[i].h, known[i].mi,
+			       known[i].sec),
+		      "clock: a known date wrong");
+		check(clock_to_seconds(&t, &s) && s == known[i].s, "clock: a known date not back");
+	}
+	/* Every second of one day. */
+	for (u32 i = 0; i < 86400; i++) {
+		check(clock_from_seconds(1798502400 + i, &t) &&
+			  same(&t, 2026, 12, 29, i / 3600, i / 60 % 60, i % 60),
+		      "clock: a time of day wrong");
+		if (failures)
+			break;
+	}
+
+	/* Not real dates and times. */
+	static const struct clock_time bad[] = {
+	    {1969, 12, 31, 0, 0, 0}, {10000, 1, 1, 0, 0, 0}, {2026, 0, 1, 0, 0, 0},
+	    {2026, 13, 1, 0, 0, 0},  {2026, 1, 0, 0, 0, 0},  {2026, 4, 31, 0, 0, 0},
+	    {2100, 2, 29, 0, 0, 0},  {2026, 2, 29, 0, 0, 0}, {2026, 1, 1, 24, 0, 0},
+	    {2026, 1, 1, 0, 60, 0},  {2026, 1, 1, 0, 0, 60},
+	};
+
+	for (unsigned i = 0; i < sizeof(bad) / sizeof(bad[0]); i++)
+		check(!clock_to_seconds(&bad[i], &s), "clock: a bad date accepted");
+	check(clock_to_seconds(&(struct clock_time){2024, 2, 29, 0, 0, 0}, &s),
+	      "clock: a real leap day refused");
+	check(clock_days_in_month(2026, 0) == 0 && clock_days_in_month(2026, 13) == 0,
+	      "clock: a bad month has days");
+}
+
+static void test_cmos(void)
+{
+	u64 s, want;
+
+	clock_to_seconds(&(struct clock_time){2026, 12, 22, 21, 45, 9}, &want);
+	/* BCD, 24 hours, with and without the century register. */
+	check(clock_from_cmos(
+		  &(struct clock_cmos){0x09, 0x45, 0x21, 0x22, 0x12, 0x26, 0x20, CLOCK_CMOS_24H},
+		  &s) &&
+		  s == want,
+	      "cmos: BCD 24-hour wrong");
+	check(
+	    clock_from_cmos(
+		&(struct clock_cmos){0x09, 0x45, 0x21, 0x22, 0x12, 0x26, 0, CLOCK_CMOS_24H}, &s) &&
+		s == want,
+	    "cmos: no century not 20xx");
+	/* Binary, 24 hours. */
+	check(clock_from_cmos(&(struct clock_cmos){9, 45, 21, 22, 12, 26, 20,
+						   CLOCK_CMOS_24H | CLOCK_CMOS_BINARY},
+			      &s) &&
+		  s == want,
+	      "cmos: binary wrong");
+	/* 12 hours: 9 PM, and midnight and noon. */
+	check(clock_from_cmos(&(struct clock_cmos){0x09, 0x45, 0x89, 0x22, 0x12, 0x26, 0x20, 0},
+			      &s) &&
+		  s == want,
+	      "cmos: 12-hour PM wrong");
+	clock_to_seconds(&(struct clock_time){2026, 12, 22, 0, 0, 0}, &want);
+	check(clock_from_cmos(&(struct clock_cmos){0, 0, 0x12, 0x22, 0x12, 0x26, 0x20, 0}, &s) &&
+		  s == want,
+	      "cmos: 12 AM not midnight");
+	check(clock_from_cmos(&(struct clock_cmos){0, 0, 0x92, 0x22, 0x12, 0x26, 0x20, 0}, &s) &&
+		  s == want + 12 * 3600,
+	      "cmos: 12 PM not noon");
+	/* A century from the register: 1999. */
+	clock_to_seconds(&(struct clock_time){1999, 12, 31, 23, 59, 59}, &want);
+	check(clock_from_cmos(
+		  &(struct clock_cmos){0x59, 0x59, 0x23, 0x31, 0x12, 0x99, 0x19, CLOCK_CMOS_24H},
+		  &s) &&
+		  s == want,
+	      "cmos: century register not used");
+
+	/* Bad registers are refused: BCD digits above 9, out-of-range values, hour 0 or 13
+	 * in 12-hour mode, a date that does not exist, a year before 1970. */
+	static const struct clock_cmos bad[] = {
+	    {0x0a, 0x45, 0x21, 0x22, 0x12, 0x26, 0x20, CLOCK_CMOS_24H},
+	    {0x60, 0x45, 0x21, 0x22, 0x12, 0x26, 0x20, CLOCK_CMOS_24H},
+	    {0x09, 0x45, 0x24, 0x22, 0x12, 0x26, 0x20, CLOCK_CMOS_24H},
+	    {0x09, 0x45, 0x00, 0x22, 0x12, 0x26, 0x20, 0},
+	    {0x09, 0x45, 0x13, 0x22, 0x12, 0x26, 0x20, 0},
+	    {0x09, 0x45, 0x21, 0x31, 0x11, 0x26, 0x20, CLOCK_CMOS_24H},
+	    {0x09, 0x45, 0x21, 0x29, 0x02, 0x26, 0x20, CLOCK_CMOS_24H},
+	    {0x09, 0x45, 0x21, 0x22, 0x13, 0x26, 0x20, CLOCK_CMOS_24H},
+	    {0x09, 0x45, 0x21, 0x22, 0x12, 0x69, 0x19, CLOCK_CMOS_24H},
+	    {0x09, 0x45, 0x21, 0x22, 0x12, 0xa6, 0x20, CLOCK_CMOS_24H},
+	    {0x09, 0x45, 0x21, 0x22, 0x12, 0x26, 0x2f, CLOCK_CMOS_24H},
+	    {9, 45, 21, 22, 12, 100, 20, CLOCK_CMOS_24H | CLOCK_CMOS_BINARY},
+	};
+
+	for (unsigned i = 0; i < sizeof(bad) / sizeof(bad[0]); i++)
+		check(!clock_from_cmos(&bad[i], &s), "cmos: bad registers accepted");
+}
+
+int main(void)
+{
+	test_every_day();
+	test_known();
+	test_cmos();
+	if (failures) {
+		printf("clock_test: %d failures\n", failures);
+		return 1;
+	}
+	puts("clock_test: all passed");
+	return 0;
+}

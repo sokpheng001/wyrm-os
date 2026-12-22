@@ -409,6 +409,7 @@ for run in $RUNS; do
 
     make_args="BOARD=$board"
     qemu_cmd=$QEMU
+    rtc_base=
     timeout=$BOOT_TIMEOUT
     [ "$board" = pc ] && timeout=$PC_BOOT_TIMEOUT
     type_when=
@@ -1287,11 +1288,15 @@ for run in $RUNS; do
         expect=$(printf '%s\n' "$expect" "Self-test: user mode OK")
         ;;
     shell)
-        # The normal kernel: commands typed at its shell must give these answers.
+        # The normal kernel: commands typed at its shell must give these answers. The
+        # machine's clock starts at a known time, so date must print it (within the
+        # minute the run takes).
         type_when="$SHELL_PROMPT"
-        type_text="$SHELL_INPUT"
+        type_text="date\\n$SHELL_INPUT"
+        rtc_base=2026-12-22T21:45:00
         # (ls also lists HELLO.BIN and WINDOW.BIN with their sizes: added once built, below.)
         expect=$(printf '%s\n' "$expect" "$(first_program_expect "$board")" \
+            "${SHELL_PROMPT}date" "2026-12-22 21:45:" "UTC" \
             "${SHELL_PROMPT}version" "$BANNER" \
             "$(ls_line CONTROL.TXT)" "$(ls_line HELLO.TXT)" "$(ls_line NOTES.TXT)" "5 files" \
             "Hello from the Wyrm OS test disk!" \
@@ -1557,6 +1562,8 @@ for run in $RUNS; do
         continue
         ;;
     esac
+    # The wall clock's starting time, where the run checks it.
+    [ -n "$rtc_base" ] && qemu_args="$qemu_args -rtc base=$rtc_base"
 
     log="$LOG_DIR/boot-$run.log"
     : > "$log"

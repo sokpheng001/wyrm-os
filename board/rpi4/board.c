@@ -173,6 +173,13 @@ void hal_devices_init(uptr dtb)
 	screen_init();
 }
 
+/* The Pi 4 has no battery-backed clock: the time comes later from the network. */
+bool hal_wall_time(u64 *seconds)
+{
+	(void)seconds;
+	return false;
+}
+
 /* Not yet on this board (PSCI SYSTEM_OFF and SYSTEM_RESET later): the shell says so. */
 void hal_poweroff(void)
 {

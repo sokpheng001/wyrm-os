@@ -19,6 +19,7 @@
 #include "arch/x86_64/pc_irq.h"
 #include "arch.h"
 #include "arch/x86_64/acpi.h"
+#include "drivers/cmos_rtc.h"
 #include "drivers/i8042.h"
 #include "drivers/uart16550.h"
 #include "compiler.h"
@@ -181,6 +182,11 @@ void hal_console_putc(char c)
 int hal_console_getc(void)
 {
 	return uart16550_getc(UART16550_COM1);
+}
+
+bool hal_wall_time(u64 *seconds)
+{
+	return cmos_rtc_read(seconds);
 }
 
 void hal_poweroff(void)
