@@ -47,6 +47,7 @@ static void back_damage(void *ctx, u32 x, u32 y, u32 w, u32 h)
 #define DESKTOP_CONSOLE_W 800	    /* narrowest console window, if the screen allows */
 
 static struct wm wm;
+static struct theme_settings look = THEME_DEFAULTS; /* console_set_appearance */
 static struct gfx_surface desk;
 static struct fb win_fb; /* the console window's content */
 static u32 win_id;
@@ -292,6 +293,41 @@ const char *console_font_note(void)
 	return screen.glyphs ? " in Wyrm Sans" : "";
 }
 
+/*
+ * The window manager takes the look of the settings. There is no wall clock yet, so
+ * "By time of day" is worked out for noon (light) until there is one.
+ */
+#define LOOK_MINUTE (12u * 60u)
+
+static void apply_look(void)
+{
+	struct theme t;
+
+	theme_resolve(&look, LOOK_MINUTE, &t);
+	wm_set_theme(&wm, &t);
+}
+
+void console_appearance(struct theme_settings *out)
+{
+	*out = look;
+}
+
+bool console_set_appearance(const struct theme_settings *s)
+{
+	if (!theme_settings_valid(s))
+		return false;
+
+	unsigned long flags = arch_irq_save();
+
+	look = *s;
+	if (desktop_on) {
+		apply_look(); /* reports the whole screen, drawn at once */
+		show();
+	}
+	arch_irq_restore(flags);
+	return true;
+}
+
 bool console_desktop(void)
 {
 	if (desktop_on)
@@ -338,6 +374,7 @@ bool console_desktop(void)
 	desk = (struct gfx_surface){(u32 *)back.back.base, back.back.width, back.back.height,
 				    back.back.stride / FB_BYTES_PER_PIXEL};
 	wm_init(&wm, &desk, DESKTOP_COLOR);
+	apply_look(); /* nobody is told yet: the whole desktop is drawn below */
 	if (!fbcon_init(&screen, &win_fb, cells, ncells) ||
 	    !(win_id = wm_open(&wm, frame, "Console", pixels))) {
 		screen = old;

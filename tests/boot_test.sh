@@ -124,6 +124,9 @@
 #   desktop the normal kernel (virt, pc): the shell command desktop must move the
 #          console into a window over the desktop; a screen dump must show the desktop,
 #          the window's frame, buttons and title bar, and the console's background inside
+#   appearance (pc only) desktop, then the appearance command switches to dark mode,
+#          square corners, Wyrm Serif and the green accent: the shell reports them, a bad
+#          value changes nothing, and the screen dump must show the dark look
 #   windows (pc only) desktop and about, then the tablet drags the About window and
 #          clicks the console's: keys typed while About has the focus must not reach the
 #          shell, and the screen dump must show the windows where they were moved
@@ -159,7 +162,7 @@ set -u
 
 QEMU=${QEMU:-qemu-system-aarch64}
 BOOT_TIMEOUT=${BOOT_TIMEOUT:-10}
-RUNS=${RUNS:-"virt virt-el2 rpi4 virt-fault rpi4-fault virt-abort rpi4-abort virt-irq rpi4-irq virt-timer rpi4-timer virt-pmm rpi4-pmm virt-rodata rpi4-rodata virt-nx rpi4-nx virt-null rpi4-null virt-heap rpi4-heap virt-thread rpi4-thread virt-sched rpi4-sched virt-user rpi4-user virt-disk rpi4-disk virt-keyboard virt-shell virt-desktop virt-appwin virt-pci virt-nvme virt-usbkbd virt-usbtablet virt-sata virt-vconsole virt-xhciacpi pc pc-basecpu pc-fullhd pc-pci pc-fault pc-stack pc-pmm pc-rodata pc-nx pc-null pc-guard pc-irq pc-timer pc-ioapic pc-keyboard pc-disk pc-user pc-shell pc-desktop pc-windows pc-appwin pc-appinput pc-poweroff pc-reboot pc-nvme pc-usb pc-usbkbd pc-usbmouse pc-usbtablet pc-usbstick pc-usbboot pc-virtio pc-virtkbd pc-image pc-vhd pc-badsig pc-nosig pc-otherkey virt-uefi virt-uefiimage virt-uefidt virt-uefibad virt-uefigic3 virt-uefipci virt-uefiboot virt-uefihvf virt-uefisata virt-gic3 virt-irqgic3 virt-smash rpi4-smash pc-smash virt-heapsmash rpi4-heapsmash pc-heapsmash virt-kstack rpi4-kstack pc-kstack"}
+RUNS=${RUNS:-"virt virt-el2 rpi4 virt-fault rpi4-fault virt-abort rpi4-abort virt-irq rpi4-irq virt-timer rpi4-timer virt-pmm rpi4-pmm virt-rodata rpi4-rodata virt-nx rpi4-nx virt-null rpi4-null virt-heap rpi4-heap virt-thread rpi4-thread virt-sched rpi4-sched virt-user rpi4-user virt-disk rpi4-disk virt-keyboard virt-shell virt-desktop virt-appwin virt-pci virt-nvme virt-usbkbd virt-usbtablet virt-sata virt-vconsole virt-xhciacpi pc pc-basecpu pc-fullhd pc-pci pc-fault pc-stack pc-pmm pc-rodata pc-nx pc-null pc-guard pc-irq pc-timer pc-ioapic pc-keyboard pc-disk pc-user pc-shell pc-desktop pc-appearance pc-windows pc-appwin pc-appinput pc-poweroff pc-reboot pc-nvme pc-usb pc-usbkbd pc-usbmouse pc-usbtablet pc-usbstick pc-usbboot pc-virtio pc-virtkbd pc-image pc-vhd pc-badsig pc-nosig pc-otherkey virt-uefi virt-uefiimage virt-uefidt virt-uefibad virt-uefigic3 virt-uefipci virt-uefiboot virt-uefihvf virt-uefisata virt-gic3 virt-irqgic3 virt-smash rpi4-smash pc-smash virt-heapsmash rpi4-heapsmash pc-heapsmash virt-kstack rpi4-kstack pc-kstack"}
 LOG_DIR=build/test
 MAKE=${MAKE:-make}
 QEMU_X86=${QEMU_X86:-qemu-system-x86_64}
@@ -1323,6 +1326,26 @@ for run in $RUNS; do
             $((sw / 2)),$((sh_ - 28))=$CONSOLE_BG 21,78=d0d0d0 23,78=$CONSOLE_BG
             25,94=d0d0d0 21,94=$CONSOLE_BG"
         timeout=$((timeout + 5))
+        ;;
+    appearance)
+        # pc: on the desktop, one appearance command changes all four settings; the
+        # shell prints them back. A bad value is refused and changes nothing (the next
+        # appearance shows the same). The screen dump must show the dark look: the
+        # desktop's dark navy above and below the console's window, its dark frame line
+        # and title bar, the close button, and, just inside the frame's top-left corner,
+        # the title bar where round corners would show the desktop (square: 6 pixels).
+        type_when="$SHELL_PROMPT"
+        type_text='desktop\nappearance mode dark accent green corners square font serif\nappearance mode purple\nappearance\n'
+        look="Appearance: mode dark, accent green, corners square, font serif"
+        expect=$(printf '%s\n' "$expect" "$(first_program_expect "$board")" \
+            "${SHELL_PROMPT}desktop" "Desktop: the console is in a window, 66x35 characters" \
+            "${SHELL_PROMPT}appearance mode dark accent green corners square font serif" \
+            "$look" "${SHELL_PROMPT}appearance mode purple" \
+            "appearance: unknown setting or value (try help)" "${SHELL_PROMPT}appearance" \
+            "$look")
+        screen_pixels="5,5=1b2433 640,792=1b2433 1274,400=1b2433 640,40=464a5a
+            150,50=2a2d38 23,43=2a2d38 38,56=e5484d 640,772=$CONSOLE_BG"
+        timeout=$((timeout + 15))
         ;;
     windows)
         # pc only: the normal kernel with a USB tablet and keyboard. desktop, then about

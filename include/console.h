@@ -11,6 +11,7 @@
 
 #include "fb.h"
 #include "lib/gfx.h"
+#include "lib/theme.h"
 #include "types.h"
 
 #ifndef __ASSEMBLY__
@@ -82,6 +83,12 @@ void console_win_put(u32 id, s32 x, s32 y, s32 w, s32 h, const u32 *pixels);
  * so keys no longer reach the console until its window is clicked. False if the
  * desktop is not shown or out of memory. */
 bool console_about(void);
+
+/* The appearance settings (include/lib/theme.h), THEME_DEFAULTS at boot. Setting them
+ * (false, changing nothing, if a choice is not valid) redraws the desktop in the new look
+ * if it is shown, else the desktop takes it when it starts. */
+void console_appearance(struct theme_settings *out);
+bool console_set_appearance(const struct theme_settings *s);
 
 /* Bytes of output kept until a screen is attached. */
 #define CONSOLE_EARLY_LOG 4096u

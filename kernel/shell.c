@@ -25,7 +25,7 @@
 #include "version.h"
 
 /* Words a command line is split into (the command and its arguments). */
-#define SHELL_MAX_ARGS 4u
+#define SHELL_MAX_ARGS 9u /* appearance and its four settings */
 
 /* Characters from a serial terminal: Enter sends CR, Backspace often sends DEL. */
 #define CH_CR  '\r'
@@ -144,12 +144,74 @@ static void cmd_help(void)
 		"  clear            empty the screen\n"
 		"  desktop          show the desktop, with this console in a window\n"
 		"  about            on the desktop: open the About window\n"
+		"  appearance [mode light|dark|time] [accent blue|green|orange|violet|pink]\n"
+		"     [corners square|soft|round|extra] [font sans|rounded|serif|simple]\n"
+		"                   show or change the look of the desktop\n"
 		"  ls               files on the disk\n"
 		"  cat FILE         print a file\n"
 		"  run PROGRAM [N]  run a program from the disk with argument N\n"
 		"  run -w PROGRAM [N]  the same, and let it open windows\n"
 		"  poweroff         switch the machine off\n"
 		"  reboot           restart the machine\n");
+}
+
+/* The index of word among the names that names(i) gives, or -1. */
+static int choice(const char *word, const char *(*names)(u32))
+{
+	for (u32 i = 0; names(i); i++)
+		if (equal(word, names(i)))
+			return (int)i;
+	return -1;
+}
+
+static void print_appearance(void)
+{
+	struct theme_settings s;
+
+	console_appearance(&s);
+	kprintf("Appearance: mode %s, accent %s, corners %s, font %s\n", theme_mode_name(s.mode),
+		theme_accent_name(s.accent), theme_corners_name(s.corners),
+		theme_font_name(s.font));
+}
+
+/* appearance [KEY VALUE]...: every pair is checked before any is used. */
+static void cmd_appearance(char **argv, u32 argc)
+{
+	struct theme_settings s;
+
+	console_appearance(&s);
+	if (argc % 2 == 0) {
+		kprintf("appearance: unknown setting or value (try help)\n");
+		return;
+	}
+	for (u32 i = 1; i < argc; i += 2) {
+		int v = -1;
+		u8 *field = NULL;
+
+		if (equal(argv[i], "mode")) {
+			v = choice(argv[i + 1], theme_mode_name);
+			field = &s.mode;
+		} else if (equal(argv[i], "accent")) {
+			v = choice(argv[i + 1], theme_accent_name);
+			field = &s.accent;
+		} else if (equal(argv[i], "corners")) {
+			v = choice(argv[i + 1], theme_corners_name);
+			field = &s.corners;
+		} else if (equal(argv[i], "font")) {
+			v = choice(argv[i + 1], theme_font_name);
+			field = &s.font;
+		}
+		if (v < 0) {
+			kprintf("appearance: unknown setting or value (try help)\n");
+			return;
+		}
+		*field = (u8)v;
+	}
+	if (argc > 1 && !console_set_appearance(&s)) {
+		kprintf("appearance: not changed\n");
+		return;
+	}
+	print_appearance();
 }
 
 static void cmd_ls(void)
@@ -253,6 +315,8 @@ static void run_command(char *line)
 	} else if (equal(argv[0], "about") && argc == 1) {
 		if (!console_about())
 			kprintf("about: only on the desktop\n");
+	} else if (equal(argv[0], "appearance")) {
+		cmd_appearance(argv, argc);
 	} else if (equal(argv[0], "poweroff") && argc == 1) {
 		kprintf("Switching off\n");
 		hal_poweroff();
