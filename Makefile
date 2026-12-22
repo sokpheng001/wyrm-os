@@ -150,7 +150,16 @@ build/fonts/%.ttf: $(MKFONT)
 
 fonts: $(FONT_FILES)
 
-.PHONY: all run debug image uefi uefi-run test format check-format clean distclean help stroke-font fonts
+# The fonts with their readme and licence, as attached to each release.
+FONT_ZIP := build/wyrm-fonts.zip
+
+$(FONT_ZIP): $(FONT_FILES) fonts/README.md fonts/OFL.txt tools/mkzip.py
+	$(call echo_cmd,ZIP,$@)
+	$(Q)python3 tools/mkzip.py $@ wyrm-fonts $(FONT_FILES) fonts/README.md fonts/OFL.txt
+
+fonts-zip: $(FONT_ZIP)
+
+.PHONY: all run debug image uefi uefi-run test format check-format clean distclean help stroke-font fonts fonts-zip
 .DEFAULT_GOAL := all
 
 ifeq ($(ARCH),x86_64)
@@ -429,6 +438,7 @@ help:
 	@echo "  check-format  Fail if any C source or header is not formatted"
 	@echo "  stroke-font   Remake lib/stroke_font.c from tools/mkstroke.c"
 	@echo "  fonts         Build the Wyrm OS fonts as TrueType files in build/fonts/"
+	@echo "  fonts-zip     Pack the fonts, their readme and licence as build/wyrm-fonts.zip"
 	@echo "  clean         Remove build/<board>/"
 	@echo "  distclean     Remove build/"
 	@echo "  help          Show this help"
