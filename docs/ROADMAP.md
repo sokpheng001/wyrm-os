@@ -218,8 +218,8 @@ Each step is checked by boot runs with screen dumps.
 - [x] Adding fonts, part 3a: filled outlines, anti-aliased (`lib/outline.c`: signed area accumulation in fixed point, curves cut into straight pieces), host-tested against a 256-sample reference on every glyph of two fonts
 - [x] Adding fonts, part 3b: text in an added font (`lib/fonttext.c`): characters from the checked answer, each glyph filled at its exact sub-pixel pen position and blended into a surface inside a clip; host-tested against glyphs filled straight from the font file
 - [x] Adding fonts, part 3c: added fonts kept by the kernel (`fonts add FILE`, at most 4, only the reader's checked answer) and a sample of each shown in a window on the desktop (`fonts show FILE`)
-- [ ] Adding fonts, part 3d: added fonts offered in Appearance (window titles drawn in the chosen added font)
-- [ ] Adding fonts (the whole step, for reference): TrueType and OpenType files (their `glyf` outlines, from the OpenType specification) added from the disk and offered in Appearance; each file is read by a separate user program with no other permissions, checked and turned into our own outline format before the desktop uses it; fuzz-tested with broken font files
+- [x] Adding fonts, part 3d: added fonts offered in Appearance (window titles drawn in the chosen added font)
+- [x] Adding fonts (the whole step, for reference): TrueType and OpenType files (their `glyf` outlines, from the OpenType specification) added from the disk and offered in Appearance; each file is read by a separate user program with no other permissions, checked and turned into our own outline format before the desktop uses it; fuzz-tested with broken font files
 - [ ] Glass, part 1: see-through panels over a wallpaper blurred once when it is set (a box blur run three times, close to a Gaussian), with the bright edge and top highlight of docs/DESIGN.md; host-tested
 - [ ] Glass, part 2: the glass slider, from frosted to clear
 - [ ] Terminal window: the shell runs in a window, several at once

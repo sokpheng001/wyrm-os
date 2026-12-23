@@ -179,15 +179,29 @@ static void draw_window(struct wm *wm, const struct wm_window *w, struct gfx_rec
 		len++;
 	s32 room = f.w - 2 * TITLE_MARGIN;
 
-	while (len &&
-	       (s64)stroke_prop_width(t->font, w->title, len, TEXT_SCALE, STROKE_REGULAR) > room)
-		len--;
-	s32 tw = (s32)stroke_prop_width(t->font, w->title, len, TEXT_SCALE, STROKE_REGULAR);
 	struct gfx_rect bar = {inner.x, inner.y, inner.w, WM_TITLE_H - 1 - WM_BORDER};
 
-	(void)stroke_prop_text(s, gfx_rect_intersect(clip, bar), f.x + (f.w - tw) / 2,
-			       f.y + WM_TITLE_TEXT_Y, t->font, w->title, len, TEXT_SCALE,
-			       STROKE_REGULAR, t->text, wm->text_scratch);
+	if (t->added && wm->font_work) {
+		/* An added font: the same cut and centring, in 1/256 pixel. */
+		while (len && fonttext_width(t->added, w->title, len, WM_ADDED_SIZE) >
+				  (s64)room * OUTLINE_SUB)
+			len--;
+		s64 tw = fonttext_width(t->added, w->title, len, WM_ADDED_SIZE);
+
+		(void)fonttext_draw(
+		    s, gfx_rect_intersect(clip, bar), t->added,
+		    (s32)((s64)f.x * OUTLINE_SUB + ((s64)f.w * OUTLINE_SUB - tw) / 2),
+		    f.y + WM_ADDED_BASE, WM_ADDED_SIZE, w->title, len, t->text, wm->font_work);
+	} else {
+		while (len && (s64)stroke_prop_width(t->font, w->title, len, TEXT_SCALE,
+						     STROKE_REGULAR) > room)
+			len--;
+		s32 tw = (s32)stroke_prop_width(t->font, w->title, len, TEXT_SCALE, STROKE_REGULAR);
+
+		(void)stroke_prop_text(s, gfx_rect_intersect(clip, bar), f.x + (f.w - tw) / 2,
+				       f.y + WM_TITLE_TEXT_Y, t->font, w->title, len, TEXT_SCALE,
+				       STROKE_REGULAR, t->text, wm->text_scratch);
+	}
 
 	/* The content, row by row inside the rounded outline (its bottom corners). */
 	struct gfx_rect c = wm_content_rect(f);

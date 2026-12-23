@@ -14,6 +14,7 @@
 #ifndef WYRM_WM_H
 #define WYRM_WM_H
 
+#include "lib/fonttext.h"
 #include "lib/gfx.h"
 #include "lib/stroke.h"
 #include "lib/theme.h"
@@ -28,11 +29,16 @@
  * the capitals' middle (y = 12 in the design) on the bar's middle row. */
 #define WM_TITLE_TEXT_Y ((WM_TITLE_H - 1) / 2 - (120 - STROKE_TOP) * STROKE_UNIT_PX * 2 / 1000)
 #define WM_TITLE_SCALE	2
-#define WM_BORDER	1  /* frame line around the window */
-#define WM_RADIUS	22 /* the default corner radius ("Round"); the theme's is used */
-#define WM_MIN_W	(2 * WM_RADIUS + 80) /* smallest frame: room for the buttons */
-#define WM_MIN_H	(WM_TITLE_H + WM_RADIUS + WM_BORDER)
-#define WM_BUTTON_D	12 /* button diameter */
+/* An added font in titles: the stroke fonts' em (180 units) and baseline (180 units below
+ * the cell's y 0, STROKE_TOP above the top) at WM_TITLE_SCALE, so it lines up with them. */
+#define WM_ADDED_SIZE	(180 * STROKE_UNIT_PX * WM_TITLE_SCALE / 1000)
+#define WM_ADDED_BASE                                                                              \
+	(WM_TITLE_TEXT_Y + (180 - STROKE_TOP) * STROKE_UNIT_PX * WM_TITLE_SCALE / 1000)
+#define WM_BORDER   1  /* frame line around the window */
+#define WM_RADIUS   22 /* the default corner radius ("Round"); the theme's is used */
+#define WM_MIN_W    (2 * WM_RADIUS + 80) /* smallest frame: room for the buttons */
+#define WM_MIN_H    (WM_TITLE_H + WM_RADIUS + WM_BORDER)
+#define WM_BUTTON_D 12 /* button diameter */
 
 struct wm_window {
 	u32 id;			    /* 0: the slot is free */
@@ -66,6 +72,9 @@ struct wm {
 	 * reported as damage. */
 	void (*shown)(void *ctx, struct gfx_rect r);
 	u8 text_scratch[STROKE_PROP_SCRATCH(WM_TITLE_SCALE)]; /* for drawing titles */
+	/* Working space for titles in an added font (theme.added); without it they are
+	 * drawn in the theme's own font. */
+	struct fonttext_work *font_work;
 };
 
 /* Start with no windows on surface, the desktop in colour desktop, windows in the

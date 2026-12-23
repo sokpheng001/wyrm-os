@@ -1461,7 +1461,8 @@ for run in $RUNS; do
     fonts)
         # fonts added from the disk: SANS.TTF (Wyrm Sans) is read by FONTRD.BIN with no
         # permissions and listed; adding it again and adding a text file are refused; a
-        # sample needs the desktop. On the desktop the sample window (640x200 content,
+        # sample needs the desktop. On the desktop, Appearance takes the added font for
+        # window titles (refusing one not added) and gives it back for a family. The sample window (640x200 content,
         # centred, its top at 120) must show its title bar and white margin, and the
         # kernel's count of inked pixels must equal the host's drawing of the same sample
         # (tests/fonttext_test.c, the same library code on the same font).
@@ -1469,6 +1470,8 @@ for run in $RUNS; do
         pointer_steps="key:fonts%20add%20SANS.TTF%0a wait:2 key:fonts%0a wait:1
             key:fonts%20add%20sans.ttf%0a wait:1 key:fonts%20add%20HELLO.TXT%0a wait:2
             key:fonts%20show%20SANS.TTF%0a wait:1 key:desktop%0a wait:2
+            key:appearance%20font%20NOPE.TTF%0a wait:1 key:appearance%20font%20SANS.TTF%0a wait:2
+            key:appearance%20font%20sans%0a wait:2 key:appearance%20font%20SANS.TTF%0a wait:2
             key:fonts%20show%20SANS.TTF%0a"
         sh tests/fonttext_test.sh > "$LOG_DIR/fonttext-$run.log" 2>&1
         inked=$(build/host/fonttext_test --sample build/disk-files/SANS.TTF SANS.TTF)
@@ -1482,6 +1485,10 @@ for run in $RUNS; do
             "fonts: HELLO.TXT is not a font the reader can read" \
             "fonts: only on the desktop" \
             "Desktop: the console is in a window, $chars characters" \
+            "appearance: unknown setting or value (try help)" \
+            "Appearance: mode light, accent blue, corners round, font SANS.TTF (added)" \
+            "Appearance: mode light, accent blue, corners round, font sans" \
+            "Appearance: mode light, accent blue, corners round, font SANS.TTF (added)" \
             "fonts: SANS.TTF sample shown, $inked pixels inked")
         screen_pixels="$((wx + 300)),125=f4f4f7 $((cx + 4)),$((cy + 4))=ffffff
             $((cx + 630)),$((cy + 190))=ffffff $((sw - 6)),400=5b7fa6"

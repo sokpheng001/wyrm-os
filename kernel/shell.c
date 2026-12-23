@@ -176,18 +176,23 @@ static void print_appearance(void)
 	struct theme_settings s;
 
 	console_appearance(&s);
-	kprintf("Appearance: mode %s%s, accent %s, corners %s, font %s\n", theme_mode_name(s.mode),
+	const char *added = console_added_font();
+
+	kprintf("Appearance: mode %s%s, accent %s, corners %s, font %s%s\n",
+		theme_mode_name(s.mode),
 		s.mode != THEME_BY_TIME ? ""
 		: console_look_dark()	? " (dark now)"
 					: " (light now)",
 		theme_accent_name(s.accent), theme_corners_name(s.corners),
-		theme_font_name(s.font));
+		added ? added : theme_font_name(s.font), added ? " (added)" : "");
 }
 
 /* appearance [KEY VALUE]...: every pair is checked before any is used. */
 static void cmd_appearance(char **argv, u32 argc)
 {
 	struct theme_settings s;
+	const char *added = console_added_font();
+	const struct fonttext_font *added_f = added ? fonts_find(added) : NULL;
 
 	console_appearance(&s);
 	if (argc % 2 == 0) {
@@ -210,6 +215,13 @@ static void cmd_appearance(char **argv, u32 argc)
 		} else if (equal(argv[i], "font")) {
 			v = choice(argv[i + 1], theme_font_name);
 			field = &s.font;
+			if (v >= 0) {
+				added = NULL; /* a family: no added font */
+				added_f = NULL;
+			} else if ((added_f = fonts_find(argv[i + 1]))) {
+				added = fonts_name_of(added_f);
+				v = s.font; /* the family stays for when it is dropped */
+			}
 		}
 		if (v < 0) {
 			kprintf("appearance: unknown setting or value (try help)\n");
@@ -217,7 +229,7 @@ static void cmd_appearance(char **argv, u32 argc)
 		}
 		*field = (u8)v;
 	}
-	if (argc > 1 && !console_set_appearance(&s)) {
+	if (argc > 1 && (!console_set_appearance(&s) || !console_set_added_font(added, added_f))) {
 		kprintf("appearance: not changed\n");
 		return;
 	}

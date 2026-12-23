@@ -14,6 +14,10 @@
 
 int puts(const char *s);
 int printf(const char *fmt, ...);
+/* For reading the font file (the C library's, FILE as an opaque pointer). */
+void *fopen(const char *path, const char *mode);
+unsigned long fread(void *buf, unsigned long size, unsigned long n, void *f);
+int fclose(void *f);
 
 #define GUARD 0xdeadbeefu
 #define DESK  0x123456u
@@ -126,25 +130,45 @@ static bool title_ok(struct wm *wm, u32 id, usize want_len)
 	s32 room = f.w - 2 * TITLE_MARGIN;
 
 	const struct theme *t = &wm->theme;
-
-	while (len && (s64)stroke_prop_width(t->font, w->title, len, WM_TITLE_SCALE,
-					     STROKE_REGULAR) > room)
-		len--;
-	if (len != want_len)
-		return printf("title: %zu characters shown, expected %zu\n", len, want_len), false;
-	s32 tw = (s32)stroke_prop_width(t->font, w->title, len, WM_TITLE_SCALE, STROKE_REGULAR);
 	struct gfx_surface r = {ref, (u32)f.w, WM_TITLE_H, (u32)f.w};
 
 	for (s32 i = 0; i < f.w * WM_TITLE_H; i++)
 		ref[i] = t->surface;
-	stroke_prop_text(&r, (struct gfx_rect){0, 0, f.w, WM_TITLE_H - 1}, (f.w - tw) / 2,
-			 WM_TITLE_TEXT_Y, t->font, w->title, len, WM_TITLE_SCALE, STROKE_REGULAR,
-			 t->text, scratch);
+	if (t->added && wm->font_work) {
+		/* An added font: its own widths, the same margins and centring. */
+		while (len &&
+		       fonttext_width(t->added, w->title, len, WM_ADDED_SIZE) > (s64)room * 256)
+			len--;
+		if (len != want_len)
+			return printf("title: %zu characters shown, expected %zu\n", len, want_len),
+			       false;
+		s64 tw = fonttext_width(t->added, w->title, len, WM_ADDED_SIZE);
+
+		fonttext_draw(&r, (struct gfx_rect){0, 0, f.w, WM_TITLE_H - 1}, t->added,
+			      (s32)(((s64)f.w * 256 - tw) / 2), WM_ADDED_BASE, WM_ADDED_SIZE,
+			      w->title, len, t->text, wm->font_work);
+	} else {
+		while (len && (s64)stroke_prop_width(t->font, w->title, len, WM_TITLE_SCALE,
+						     STROKE_REGULAR) > room)
+			len--;
+		if (len != want_len)
+			return printf("title: %zu characters shown, expected %zu\n", len, want_len),
+			       false;
+		s32 tw =
+		    (s32)stroke_prop_width(t->font, w->title, len, WM_TITLE_SCALE, STROKE_REGULAR);
+
+		stroke_prop_text(&r, (struct gfx_rect){0, 0, f.w, WM_TITLE_H - 1}, (f.w - tw) / 2,
+				 WM_TITLE_TEXT_Y, t->font, w->title, len, WM_TITLE_SCALE,
+				 STROKE_REGULAR, t->text, scratch);
+	}
 	for (s32 y = f.y + WM_BORDER; y < f.y + WM_TITLE_H - 1; y++)
 		for (s32 x = f.x + 66; x < f.x + f.w - t->r_window; x++)
 			if (surf.pixels[y * (s32)surf.stride + x] !=
 			    ref[(y - f.y) * f.w + (x - f.x)])
-				return printf("title: %d,%d wrong\n", x, y), false;
+				return printf("title: %d,%d wrong (%06x, want %06x)\n", x, y,
+					      surf.pixels[y * (s32)surf.stride + x],
+					      ref[(y - f.y) * f.w + (x - f.x)]),
+				       false;
 	return true;
 }
 
@@ -731,7 +755,58 @@ static void test_theme_windows(void)
 			}
 }
 
-int main(void)
+/* Titles in an added font (Wyrm Sans read as a TrueType file and passed through the font
+ * reader's answer, as the kernel keeps it): cut and centred like the stroke fonts', the
+ * title bar's pixels exactly the reference's, a long title cut to what fits, and the
+ * theme's own font again once the added one is dropped. */
+static void test_added_titles(const char *path)
+{
+	static unsigned char file[1 << 20];
+	static u8 answer[1 << 18];
+	static struct ttf_outline o;
+	static struct fonttext_font font;
+	static struct fonttext_work work;
+	static struct wm wm;
+	void *fp = fopen(path, "rb");
+	usize len = fp ? fread(file, 1, sizeof(file), fp) : 0;
+	struct ttf_font f;
+	struct fontout_header h;
+
+	if (fp)
+		fclose(fp);
+	long n = len && ttf_open(&f, file, len)
+		     ? fontout_write(&f, 0x20, 0x5f, &o, answer, sizeof(answer))
+		     : -1;
+
+	check(n > 0 && fontout_check(answer, (usize)n, 0x20, 0x5f, &h, &o) &&
+		  fonttext_open(&font, answer, &h, 0x20, 0x5f, &work),
+	      "added: the font read");
+	reset_surface();
+	wm_init(&wm, &surf, DESK);
+	wm.font_work = &work;
+	struct gfx_rect fr = {10, 10, 220, 80}, fs = {40, 95, 210, 80};
+
+	fill_content(0, fr);
+	fill_content(1, fs);
+	u32 a = wm_open(&wm, fr, "Notes", content[0]);
+	u32 b = wm_open(&wm, fs, "Terminal window", content[1]);
+	struct theme t;
+
+	theme_resolve(&THEME_DEFAULTS, 0, &t);
+	t.added = &font;
+	wm_set_theme(&wm, &t);
+	wm_draw(&wm, (struct gfx_rect){0, 0, SW, SH});
+	check(a && b, "added: windows opened");
+	check(title_ok(&wm, a, 5), "added: a title in the added font drawn wrong");
+	/* 58 pixels free: "Termin" is 55.6 wide at 20 pixels per em, "Termina" 66. */
+	check(title_ok(&wm, b, 6), "added: a long title in the added font not cut to fit");
+	t.added = NULL;
+	wm_set_theme(&wm, &t);
+	wm_draw(&wm, (struct gfx_rect){0, 0, SW, SH});
+	check(title_ok(&wm, a, 5), "added: the theme's font not back");
+}
+
+int main(int argc, char **argv)
 {
 	test_holds();
 	test_windows();
@@ -740,6 +815,10 @@ int main(void)
 	test_fast_move();
 	test_theme_values();
 	test_theme_windows();
+	if (argc == 2)
+		test_added_titles(argv[1]);
+	else
+		check(false, "usage: wm_test SANS.ttf");
 	if (failures) {
 		printf("wm_test: %d failure(s)\n", failures);
 		return 1;

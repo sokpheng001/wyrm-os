@@ -20,6 +20,11 @@ fi
 
 $HOSTCC -std=c17 -O1 -g -Wall -Wextra -Werror -ffreestanding $SAN -Iinclude \
     tests/wm_test.c kernel/wm.c lib/gfx.c lib/gfx_text.c lib/font.c lib/stroke.c lib/stroke_font.c lib/theme.c \
-    -o "$OUT/wm_test"
+    lib/fonttext.c lib/fontout.c lib/outline.c lib/ttf.c -o "$OUT/wm_test"
+# Wyrm Sans as a TrueType file, for titles in an added font.
+SRC="tools/mkfont.c lib/stroke.c lib/stroke_font.c lib/gfx.c"
+# shellcheck disable=SC2086 # SRC holds several files on purpose
+$HOSTCC -std=c17 -O2 -Wall -Wextra -Werror -Iinclude $SRC -lm -o "$OUT/mkfont"
+"$OUT/mkfont" sans regular "$OUT/wm-sans.ttf"
 
-"$OUT/wm_test"
+"$OUT/wm_test" "$OUT/wm-sans.ttf"

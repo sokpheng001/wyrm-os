@@ -89,6 +89,14 @@ const char *fonts_name(u32 i)
 	return NULL;
 }
 
+const char *fonts_name_of(const struct fonttext_font *f)
+{
+	for (u32 i = 0; f && i < FONTS_MAX; i++)
+		if (added[i].text == f)
+			return added[i].name;
+	return NULL;
+}
+
 const struct fonttext_font *fonts_find(const char *name)
 {
 	struct added *a = find(name);

@@ -30,6 +30,9 @@ int fonts_add(struct fat32 *fs, const char *name, int *reader_exit);
 /* The i-th added font's file name, or NULL past the last. */
 const char *fonts_name(u32 i);
 
+/* The name an added font was added under (upper case), or NULL if f is not one. */
+const char *fonts_name_of(const struct fonttext_font *f);
+
 /* The added font named name (as added, case ignored), or NULL. */
 const struct fonttext_font *fonts_find(const char *name);
 

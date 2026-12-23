@@ -305,6 +305,10 @@ const char *console_font_note(void)
  */
 #define NO_CLOCK_MINUTE (12u * 60u)
 
+/* The added font chosen for titles (console_set_added_font), or none. */
+static const struct fonttext_font *added_font;
+static const char *added_name;
+
 static void resolve_look(struct theme *t)
 {
 	u64 now;
@@ -313,6 +317,7 @@ static void resolve_look(struct theme *t)
 	if (hal_wall_time(&now))
 		minute = clock_local_minute(now, zone);
 	theme_resolve(&look, minute, t);
+	t->added = added_font;
 }
 
 static void apply_look(void)
@@ -394,6 +399,28 @@ static void follow_time(void *arg)
 void console_appearance(struct theme_settings *out)
 {
 	*out = look;
+}
+
+const char *console_added_font(void)
+{
+	return added_name;
+}
+
+bool console_set_added_font(const char *name, const struct fonttext_font *f)
+{
+	if (f && !wm.font_work && !(wm.font_work = kmalloc(sizeof(*wm.font_work))))
+		return false;
+
+	unsigned long flags = arch_irq_save();
+
+	added_font = f;
+	added_name = f ? name : NULL;
+	if (desktop_on) {
+		apply_look();
+		show();
+	}
+	arch_irq_restore(flags);
+	return true;
 }
 
 bool console_set_appearance(const struct theme_settings *s)

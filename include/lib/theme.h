@@ -49,6 +49,8 @@
 #define THEME_SIMPLE  3u
 #define THEME_FONTS   4u
 
+struct fonttext_font; /* lib/fonttext.h */
+
 struct theme_settings {
 	u8 mode, accent, corners, font;
 };
@@ -69,6 +71,9 @@ struct theme {
 	/* Corner radii in pixels: window, inner pane, small control, top bar, dock. */
 	s32 r_window, r_pane, r_control, r_bar, r_dock;
 	const struct stroke_family *font;
+	/* A font the user added, drawn instead of font where it is set (never by
+	 * theme_resolve: the kernel sets it, include/console.h). */
+	const struct fonttext_font *added;
 };
 
 /* True if every choice in s is one of those above. */

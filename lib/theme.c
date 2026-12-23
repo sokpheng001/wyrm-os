@@ -86,6 +86,7 @@ void theme_resolve(const struct theme_settings *s, u32 minute, struct theme *out
 	out->r_bar = r[3];
 	out->r_dock = r[4];
 	out->font = fonts[v.font];
+	out->added = NULL;
 }
 
 static const char *name(const char *const *names, u32 n, u32 i)

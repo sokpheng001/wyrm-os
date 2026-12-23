@@ -90,6 +90,13 @@ bool console_about(void);
 void console_appearance(struct theme_settings *out);
 bool console_set_appearance(const struct theme_settings *s);
 
+/* Window titles in the added font f, named name (fonts_find; it must stay while used), or
+ * back in the Appearance font family for NULL. False if out of memory. */
+bool console_set_added_font(const char *name, const struct fonttext_font *f);
+
+/* The added font titles are drawn in, or NULL for the Appearance font family. */
+const char *console_added_font(void);
+
 /* Whether the look in effect now is dark (for "By time of day", at the local time). */
 bool console_look_dark(void);
 
