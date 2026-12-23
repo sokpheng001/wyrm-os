@@ -1,0 +1,33 @@
+Project: Wyrm OS
+Date: 2026-12-23
+Authors: kwan, oda, sokpheng001
+
+Wyrm OS Freeware Licence
+
+Copyright (c) 2025 Kim Enterprise. All rights reserved.
+
+Wyrm OS (its source code, the programs and images built from it, documentation, build
+files and tools) is the property of Kim Enterprise. It is free of charge.
+
+Kim Enterprise grants everyone, free of charge, the right to:
+  1. download, install and use Wyrm OS, for any purpose, on any number of computers;
+  2. copy Wyrm OS and pass on copies to others, provided each copy is complete and
+     unchanged, carries this licence, and is given away free of charge.
+
+Without the prior written permission of Kim Enterprise, no one may:
+  a. modify Wyrm OS, or distribute modified versions of it or works derived from it;
+  b. sell Wyrm OS, or charge for copies of it;
+  c. use any part of its source code in other software;
+  d. remove or change this licence or the copyright notice.
+
+All rights not expressly granted here are reserved by Kim Enterprise.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED,
+INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL KIM ENTERPRISE OR THE
+AUTHORS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR ITS USE.
+
+Exception: the Wyrm OS fonts (the files made by tools/mkfont.c and packed with
+fonts/README.md and fonts/OFL.txt) are licensed under the SIL Open Font License,
+Version 1.1; see fonts/OFL.txt.

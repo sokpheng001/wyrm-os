@@ -76,7 +76,7 @@ want = sorted(["wyrm-fonts/%s-%s.ttf" % (f, w) for f in ("sans", "rounded", "ser
 if names != want or z.testzip() is not None:
     sys.exit("mkfont_test: the fonts zip holds the wrong files")
 ofl = z.read("wyrm-fonts/OFL.txt").decode("ascii")
-if "Copyright (c) 2026, kwan, oda, sokpheng001" not in ofl:
+if "Copyright (c) 2025, Kim Enterprise" not in ofl:
     sys.exit("mkfont_test: the licence has no copyright line")
 body = ofl[ofl.index("This Font Software is licensed"):]
 if hashlib.sha256(body.encode()).hexdigest() != sys.argv[2]:

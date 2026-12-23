@@ -2,7 +2,7 @@ Project: Wyrm OS
 Date: 2026-12-23
 Authors: kwan, oda, sokpheng001
 
-Copyright (c) 2026, kwan, oda, sokpheng001 (https://github.com/sokpheng001/wyrm-os).
+Copyright (c) 2025, Kim Enterprise (https://github.com/sokpheng001/wyrm-os).
 
 This Font Software is licensed under the SIL Open Font License, Version 1.1.
 This license is copied below, and is also available with a FAQ at:

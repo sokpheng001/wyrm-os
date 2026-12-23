@@ -705,7 +705,7 @@ int main(int argc, char **argv)
 	snprintf(unique, sizeof(unique), "%s %s %s", name, style, VERSION);
 	snprintf(psname, sizeof(psname), "%s-%s", ps, style);
 	const char *names[][2] = {
-	    {"0", "Copyright 2026 kwan, oda, sokpheng001 (Wyrm OS)"},
+	    {"0", "Copyright 2025 Kim Enterprise (Wyrm OS)"},
 	    {"1", name},
 	    {"2", style},
 	    {"3", unique},

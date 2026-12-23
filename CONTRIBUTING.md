@@ -27,10 +27,10 @@ Every file we write starts with this header, in that file's comment syntax:
  * Authors: kwan, oda, sokpheng001
  *
  * <one or two lines: what this file does>
- * SPDX-License-Identifier: <license, once chosen>
  */
 ```
 
+- Wyrm OS is freeware owned by Kim Enterprise ([LICENSE](LICENSE): free to use and share unchanged, all other rights reserved); the fonts alone are under the SIL Open Font License 1.1 (`fonts/OFL.txt`). The `Authors` line names who wrote a file, not who owns it.
 - `Date` records when the file was first written (ISO 8601, `YYYY-MM-DD`). It never changes on later edits; git history tracks those.
 - Assembly (`.S`), linker scripts (`.ld`): same `/* ... */` form.
 - Makefile, shell, Python: `#` comments.

@@ -42,4 +42,9 @@ make help            # all targets and options
 
 kwan, oda, sokpheng001 (see [AUTHORS](AUTHORS))
 
-Copyright © 2024–present kwan, oda, sokpheng001. All rights reserved.
+## Licence
+
+Copyright © 2025 Kim Enterprise. All rights reserved. Wyrm OS is free of charge: anyone
+may download, use and share unchanged copies for free; changing or selling it needs
+Kim Enterprise's permission. See [LICENSE](LICENSE). The Wyrm OS fonts are the exception: they are
+free to use under the SIL Open Font License 1.1 ([fonts/OFL.txt](fonts/OFL.txt)).

@@ -32,6 +32,6 @@ file and the licence as `build/wyrm-fonts.zip`, the file attached to each releas
 
 ## Licence
 
-The fonts are licensed under the SIL Open Font License, Version 1.1 (`OFL.txt`): free to
+Copyright 2025 Kim Enterprise. The fonts are licensed under the SIL Open Font License, Version 1.1 (`OFL.txt`): free to
 use, study, change and share, also bundled with other software, but not sold on their
 own. Documents made with them are not affected by the licence.
