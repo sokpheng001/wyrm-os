@@ -1288,6 +1288,10 @@ for run in $RUNS; do
                 "[user] destroyed key refused" "[user] key limit per program enforced")
         fi
         # Last: the run ends as soon as the last expected line appears.
+        # IOTEST.BIN (user/c/iotest.c) from the disk, with input and output areas and
+        # no permissions: written input and writes past the output kill it.
+        expect=$(printf '%s\n' "$expect" "(IOTEST.BIN) killed" \
+            "[user] input and output areas work; writing the input or past the output is refused")
         expect=$(printf '%s\n' "$expect" "Self-test: user mode OK")
         ;;
     shell)
@@ -1297,12 +1301,12 @@ for run in $RUNS; do
         type_when="$SHELL_PROMPT"
         type_text="date\\n$SHELL_INPUT"
         rtc_base=2026-12-22T21:45:00
-        # (ls also lists HELLO.BIN, CHELLO.BIN and WINDOW.BIN with their sizes: added once
-        # built, below.)
+        # (ls also lists the programs (HELLO.BIN, CHELLO.BIN, IOTEST.BIN, WINDOW.BIN) with
+        # their sizes: added once built, below.)
         expect=$(printf '%s\n' "$expect" "$(first_program_expect "$board")" \
             "${SHELL_PROMPT}date" "2026-12-22 21:45:" "UTC" \
             "${SHELL_PROMPT}version" "$BANNER" \
-            "$(ls_line CONTROL.TXT)" "$(ls_line HELLO.TXT)" "$(ls_line NOTES.TXT)" "6 files" \
+            "$(ls_line CONTROL.TXT)" "$(ls_line HELLO.TXT)" "$(ls_line NOTES.TXT)" "7 files" \
             "Hello from the Wyrm OS test disk!" \
             "A file with terminal control bytes: ?[2J? must reach the screen as ?[2J?." \
             "[HELLO.BIN exited with code 42]" \
@@ -1623,6 +1627,7 @@ f.seek(n); b = f.read(1); f.seek(n); f.write(bytes([b[0] ^ 1]))' "$refused/WYRM/
         expect=$(printf '%s\n' "$expect" \
             "$(printf '%8s  HELLO.BIN' "$(wc -c < "$build_dir/user/HELLO.BIN" | tr -d ' ')")" \
             "$(printf '%8s  CHELLO.BIN' "$(wc -c < "$build_dir/user/CHELLO.BIN" | tr -d ' ')")" \
+            "$(printf '%8s  IOTEST.BIN' "$(wc -c < "$build_dir/user/IOTEST.BIN" | tr -d ' ')")" \
             "$(printf '%8s  WINDOW.BIN' "$(wc -c < "$build_dir/user/WINDOW.BIN" | tr -d ' ')")" \
             "bogus: unknown command or wrong arguments (try help)")
     fi

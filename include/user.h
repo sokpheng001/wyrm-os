@@ -20,7 +20,8 @@
 
 /*
  * Every program has its own address space with the same layout: code at USER_BASE,
- * a one-page stack ending at USER_BASE + USER_SIZE, unmapped guard space between.
+ * its input area (if any) at USER_IN_BASE, its output area (if any) at USER_OUT_BASE,
+ * a one-page stack ending at USER_BASE + USER_SIZE, unmapped guard space between them.
  * Another program's pages are simply not in its page tables.
  */
 #if defined(__aarch64__)
@@ -35,6 +36,22 @@
 #define USER_MAX_PROCS	 64u	      /* programs alive at once (one ASID each) */
 #define USER_MAX_PAGES	 4u	      /* code pages per program */
 #define USER_EXIT_KILLED (-1)
+#define USER_IN_BASE	 (USER_BASE + 0x10000000ul) /* 256 MB in */
+#define USER_OUT_BASE	 (USER_BASE + 0x20000000ul) /* 512 MB in */
+#define USER_IN_MAX	 (4ul << 20)		    /* largest input area: 4 MB */
+#define USER_OUT_MAX	 (1ul << 20)		    /* largest output area: 1 MB */
+
+/*
+ * A program's input and output areas (user_spawn_io): in_len bytes copied from in into
+ * read-only pages before it starts, and out_len zeroed writable bytes copied back to out
+ * when it ends, however it ends (out must stay valid until then). Either length may be 0.
+ */
+struct user_io {
+	const void *in;
+	usize in_len;
+	void *out;
+	usize out_len;
+};
 
 struct thread;
 
@@ -45,8 +62,13 @@ struct user_proc {
 	u32 code_pages;
 	uptr code_pa[USER_MAX_PAGES];
 	uptr stack_pa;
-	u64 arg;   /* passed to the program in x0 */
-	u32 perms; /* PERM_* bits the program holds (perm.h) */
+	/* Input and output areas: their pages (kernel-allocated arrays) and lengths. */
+	uptr *in_pa, *out_pa;
+	u32 in_pages, out_pages;
+	usize in_len, out_len;
+	void *out_dst; /* where the output goes when the program ends */
+	u64 arg;       /* passed to the program in x0 */
+	u32 perms;     /* PERM_* bits the program holds (perm.h) */
 	struct thread *thread;
 	int exit_code;
 	bool exited;
@@ -74,6 +96,11 @@ struct user_proc {
  * ignored). Returns the program, which stays valid after it ends (exit_code), or NULL.
  */
 struct user_proc *user_spawn(const char *name, const void *code, usize size, u64 arg, u32 perms);
+
+/* user_spawn with an input and an output area (io may be NULL for none); NULL also if
+ * an area is larger than USER_IN_MAX or USER_OUT_MAX, or a length has no buffer. */
+struct user_proc *user_spawn_io(const char *name, const void *code, usize size, u64 arg, u32 perms,
+				const struct user_io *io);
 
 /* Release a finished program's bookkeeping (its pages were freed when it ended). */
 void user_release(struct user_proc *p);

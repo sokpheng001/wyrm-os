@@ -29,6 +29,9 @@ struct file_slot {
 /* The volume programs' files live on, or NULL if there is none. */
 void file_set_volume(struct fat32 *fs);
 
+/* The volume set by file_set_volume, or NULL. */
+struct fat32 *file_get_volume(void);
+
 /*
  * Open the file name (an 8.3 name, NUL-terminated) for reading into a free slot of
  * table. Returns the slot number (the file descriptor), or a negated SYS_E* error:

@@ -91,32 +91,45 @@
  * SYS_WIN_TITLE_MAX), -EFAULT, -EMFILE (SYS_WINDOWS_PER_PROGRAM open), -ENODEV (the
  * desktop is not on), -ENOMEM. The window is the caller's alone and closes when it ends.
  */
-#define SYS_WIN_OPEN   16
+#define SYS_WIN_OPEN	16
 /* win_fill(handle, x, y, w, h, colour 0x00RRGGBB): fill a rectangle of the content, cut
  * to it. -EBADF (not the caller's window), -EINVAL (a coordinate beyond SYS_WIN_COORD_MAX). */
-#define SYS_WIN_FILL   17
+#define SYS_WIN_FILL	17
 /* win_text(handle, x, y, text, length, colour | scale << 24): draw text in the kernel's
  * font at an integer scale (1..16), cut to the content. -EBADF, -EINVAL, -E2BIG (over
  * SYS_WIN_TEXT_MAX), -EFAULT. */
-#define SYS_WIN_TEXT   18
+#define SYS_WIN_TEXT	18
 /* win_close(handle). -EBADF. */
-#define SYS_WIN_CLOSE  19
+#define SYS_WIN_CLOSE	19
 /* win_put(handle, x, y, w, h, pixels): copy a w x h picture (1..SYS_WIN_MAX_W by
  * 1..SYS_WIN_MAX_H, row by row, 0x00RRGGBB, the top byte ignored) from the caller's own
  * memory into the content with its top left at x, y, cut to the content. -EBADF,
  * -EINVAL, -EFAULT (the picture is not all in the caller's memory), -ENOMEM. */
-#define SYS_WIN_PUT    20
+#define SYS_WIN_PUT	20
 /* win_event(handle): the oldest input event for the window, removed, or 0 if there is
  * none (it never waits). An event is (type << 32) | data: SYS_EV_KEY (data: the
  * character typed while the window had the focus), SYS_EV_CLICK (a left press in the
  * content: data x << 16 | y, in content pixels) or SYS_EV_CLOSE (its close button was
  * clicked; the program decides whether to close). Up to SYS_WIN_EVENTS wait; more are
  * dropped. -EBADF. */
-#define SYS_WIN_EVENT  21
-#define SYS_EV_KEY     1
-#define SYS_EV_CLICK   2
-#define SYS_EV_CLOSE   3
-#define SYS_WIN_EVENTS 32
+#define SYS_WIN_EVENT	21
+/*
+ * area(which, field): where the caller's input or output area lies (which:
+ * SYS_AREA_INPUT or SYS_AREA_OUTPUT) - its address or its length in bytes (field:
+ * SYS_AREA_ADDR or SYS_AREA_LEN); 0 for both if the program was started without one.
+ * The kernel fills the input area (read-only, never executed) before the program
+ * starts and hands the output area (zeroed, writable) back to whoever started it when
+ * the program ends. No permission: they are the program's own memory. -EINVAL.
+ */
+#define SYS_AREA	22
+#define SYS_AREA_INPUT	0
+#define SYS_AREA_OUTPUT 1
+#define SYS_AREA_ADDR	0
+#define SYS_AREA_LEN	1
+#define SYS_EV_KEY	1
+#define SYS_EV_CLICK	2
+#define SYS_EV_CLOSE	3
+#define SYS_WIN_EVENTS	32
 
 #define SYS_WINDOWS_PER_PROGRAM 4
 #define SYS_WIN_MIN_W		128

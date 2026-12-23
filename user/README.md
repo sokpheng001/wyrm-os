@@ -28,6 +28,14 @@ position-independent, with the kernel's warnings and hardening flags except the 
 canary, and may hold only code, constants and its stack: its pages are read-only, so the
 link fails if it has writable data or a table of addresses the loader would have to fix.
 
+A program can be started with an input and an output area (`user_spawn_io`,
+`exec_file_io`): the kernel copies up to 4 MB of input into read-only pages that are never
+executed, gives up to 1 MB of zeroed writable pages for output, and copies the output area
+back to whoever started the program when it ends, even if it was killed. `SYS_AREA` tells
+the program where they are and how long (`wyrm_area` in `user/rt/wyrm.h`); it needs no
+permission, so a program with none at all can still take data in and hand results back.
+Writing the input or past the output's last page kills the program.
+
 Programs can keep data secret with the kernel's key store (`SYS_KEY_NEW`, `SYS_KEY_SEAL`,
 `SYS_KEY_OPEN`, `SYS_KEY_DESTROY`): the key stays in the kernel and the program holds a handle.
 Sealing works in place in a buffer on the program's stack: the data starts 12 bytes in (after
@@ -61,6 +69,9 @@ Programs:
   plus one.
 - `c/chello.c` (`CHELLO.BIN`, both architectures): the first C program; prints a greeting,
   its argument times six and a word chosen by a switch, and exits with its argument plus two.
+- `c/iotest.c` (`IOTEST.BIN`, both architectures): checks the input and output areas for
+  the user-mode self-test (copies the input XOR 0xa5 into the output; with other arguments
+  writes where it must not, or looks for areas it was not given).
 - `window.S` (`WINDOW.BIN`, both architectures): opens a window, draws a bar, a line of
   text and an 8x8 picture in it, checks that a handle it was not given and pictures outside
   its memory are refused, and with an argument N waits

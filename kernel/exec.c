@@ -13,6 +13,12 @@
 
 struct user_proc *exec_file(struct fat32 *fs, const char *name, u64 arg, u32 perms)
 {
+	return exec_file_io(fs, name, arg, perms, NULL);
+}
+
+struct user_proc *exec_file_io(struct fat32 *fs, const char *name, u64 arg, u32 perms,
+			       const struct user_io *io)
+{
 	struct fat32_file f;
 
 	if (fat32_find(fs, name, &f) != 0 || f.directory || f.size == 0 || f.size > EXEC_MAX_SIZE)
@@ -22,7 +28,7 @@ struct user_proc *exec_file(struct fat32 *fs, const char *name, u64 arg, u32 per
 	struct user_proc *p = NULL;
 
 	if (code && fat32_read(fs, &f, 0, code, f.size) == (long)f.size)
-		p = user_spawn(name, code, f.size, arg, perms);
+		p = user_spawn_io(name, code, f.size, arg, perms, io);
 	kfree(code);
 	return p;
 }

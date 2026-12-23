@@ -21,6 +21,11 @@ void file_set_volume(struct fat32 *fs)
 	file_volume = fs;
 }
 
+struct fat32 *file_get_volume(void)
+{
+	return file_volume;
+}
+
 long file_open(struct file_slot table[FILE_MAX_OPEN], const char *name)
 {
 	struct fat32_file f;

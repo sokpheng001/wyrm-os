@@ -50,6 +50,14 @@ static inline long wyrm_getpid(void)
 	return wyrm_syscall3(SYS_GETPID, 0, 0, 0);
 }
 
+/* Where the input or output area lies (which: SYS_AREA_INPUT or SYS_AREA_OUTPUT), and its
+ * length into *len; NULL and 0 if the program has none. */
+static inline void *wyrm_area(long which, wyrm_word *len)
+{
+	*len = (wyrm_word)wyrm_syscall3(SYS_AREA, (wyrm_word)which, SYS_AREA_LEN, 0);
+	return *len ? (void *)wyrm_syscall3(SYS_AREA, (wyrm_word)which, SYS_AREA_ADDR, 0) : 0;
+}
+
 /* The program's argument comes in, its exit code goes out. */
 long main(long arg);
 

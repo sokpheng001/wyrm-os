@@ -380,6 +380,8 @@ bool arch_mmu_map_user(uptr space, u64 va, u64 pa, enum arch_user_perm perm)
 
 	if (perm == ARCH_USER_CODE)
 		attrs = (attrs & ~DESC_UXN) | DESC_AP_ALL_RO;
+	else if (perm == ARCH_USER_RODATA)
+		attrs |= DESC_AP_ALL_RO;
 	else
 		attrs |= DESC_AP_ALL_RW;
 	if (!space || (va | pa) & ((1ul << L3_SHIFT) - 1) || va < USER_BASE ||

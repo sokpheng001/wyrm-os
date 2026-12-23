@@ -490,9 +490,12 @@ bool arch_mmu_map_user(uptr space, u64 va, u64 pa, enum arch_user_perm perm)
 
 	if (*leaf & PTE_PRESENT)
 		return false;
-	/* Code: read and execute, never written. Data: read and write, never executed. */
-	*leaf =
-	    pa | PTE_PRESENT | PTE_USER | (perm == ARCH_USER_CODE ? 0 : (PTE_WRITABLE | nx_bit));
+	/* Code: read and execute, never written. Data: read and write, never executed.
+	 * Read-only data: read, never written or executed. */
+	*leaf = pa | PTE_PRESENT | PTE_USER |
+		(perm == ARCH_USER_CODE	    ? 0
+		 : perm == ARCH_USER_RODATA ? nx_bit
+					    : (PTE_WRITABLE | nx_bit));
 	return true;
 }
 

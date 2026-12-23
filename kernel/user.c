@@ -53,6 +53,18 @@ static void free_process(struct user_proc *p)
 		pmm_free_page(p->code_pa[i]);
 	}
 	p->code_pages = 0;
+	for (u32 i = 0; i < p->in_pages; i++) {
+		arch_mmu_unmap_user(p->space, USER_IN_BASE + i * PMM_PAGE_SIZE);
+		pmm_free_page(p->in_pa[i]);
+	}
+	for (u32 i = 0; i < p->out_pages; i++) {
+		arch_mmu_unmap_user(p->space, USER_OUT_BASE + i * PMM_PAGE_SIZE);
+		pmm_free_page(p->out_pa[i]);
+	}
+	p->in_pages = p->out_pages = 0;
+	kfree(p->in_pa);
+	kfree(p->out_pa);
+	p->in_pa = p->out_pa = NULL;
 	if (p->stack_pa) {
 		arch_mmu_unmap_user(p->space, stack_va());
 		pmm_free_page(p->stack_pa);
@@ -78,12 +90,56 @@ static void user_thread(void *arg)
 	arch_enter_user(USER_BASE, USER_BASE + USER_SIZE, p->arg);
 }
 
+static u32 pages_for(usize len)
+{
+	return (u32)((len + PMM_PAGE_SIZE - 1) / PMM_PAGE_SIZE);
+}
+
+/*
+ * Map n fresh pages at va in p's space with perm, recording them in *pa (a new array of
+ * n), filled from src (len bytes, the rest zero; src may be NULL for all zero).
+ */
+static bool map_area(struct user_proc *p, uptr **pa, u32 *count, u64 va, u32 n, const u8 *src,
+		     usize len, enum arch_user_perm perm)
+{
+	if (n == 0)
+		return true;
+	*pa = kzalloc(n * sizeof(uptr));
+	if (!*pa)
+		return false;
+	for (u32 i = 0; i < n; i++) {
+		u8 *page = (u8 *)pmm_alloc_page();
+
+		if (!page)
+			return false;
+		for (usize b = 0; b < PMM_PAGE_SIZE; b++) {
+			usize at = (usize)i * PMM_PAGE_SIZE + b;
+
+			page[b] = src && at < len ? src[at] : 0;
+		}
+		(*pa)[i] = (uptr)page;
+		*count = i + 1;
+		if (!arch_mmu_map_user(p->space, va + (u64)i * PMM_PAGE_SIZE, (uptr)page, perm))
+			return false;
+	}
+	return true;
+}
+
 struct user_proc *user_spawn(const char *name, const void *code, usize size, u64 arg, u32 perms)
 {
-	u32 npages = (u32)((size + PMM_PAGE_SIZE - 1) / PMM_PAGE_SIZE);
+	return user_spawn_io(name, code, size, arg, perms, NULL);
+}
+
+struct user_proc *user_spawn_io(const char *name, const void *code, usize size, u64 arg, u32 perms,
+				const struct user_io *io)
+{
+	u32 npages = pages_for(size);
 	const char *why;
 
 	if (!arch_user_allowed(&why))
+		return NULL;
+	if (io && (io->in_len > USER_IN_MAX || io->out_len > USER_OUT_MAX ||
+		   (io->in_len && !io->in) || (io->out_len && !io->out)))
 		return NULL;
 	struct user_proc *p = kzalloc(sizeof(*p));
 	u32 a = 0;
@@ -121,6 +177,15 @@ struct user_proc *user_spawn(const char *name, const void *code, usize size, u64
 		p->code_pages = i + 1;
 		ok = arch_mmu_map_user(p->space, USER_BASE + i * PMM_PAGE_SIZE, (uptr)page,
 				       ARCH_USER_CODE);
+	}
+	if (ok && io) {
+		p->in_len = io->in_len;
+		p->out_len = io->out_len;
+		p->out_dst = io->out;
+		ok = map_area(p, &p->in_pa, &p->in_pages, USER_IN_BASE, pages_for(io->in_len),
+			      io->in, io->in_len, ARCH_USER_RODATA) &&
+		     map_area(p, &p->out_pa, &p->out_pages, USER_OUT_BASE, pages_for(io->out_len),
+			      NULL, 0, ARCH_USER_DATA);
 	}
 	if (ok) {
 		u64 *stack = (u64 *)pmm_alloc_page();
@@ -183,31 +248,40 @@ static void user_end(int code)
 	t->space = 0;
 	arch_mmu_switch(0);
 	arch_irq_restore(flags);
+	/* The output area goes back to whoever started the program, read through the
+	 * kernel's own mapping of its pages, before they are freed. */
+	u8 *dst = p->out_dst;
+
+	for (usize b = 0; dst && b < p->out_len; b++)
+		dst[b] = ((const u8 *)p->out_pa[b / PMM_PAGE_SIZE])[b % PMM_PAGE_SIZE];
 	free_process(p);
 	p->exit_code = code;
 	p->exited = true;
 	thread_exit();
 }
 
-/* True if [va, va + len) lies inside memory p may read: its code or its stack. */
-static bool user_range_ok(const struct user_proc *p, u64 va, u64 len)
+/* True if [va, va + len) lies inside [base, base + size). */
+static bool inside(u64 va, u64 len, u64 base, u64 size)
 {
-	u64 code_end = USER_BASE + (u64)p->code_pages * PMM_PAGE_SIZE;
-	u64 stack = stack_va();
-
-	if (va + len < va)
-		return false;
-	return (va >= USER_BASE && va + len <= code_end) ||
-	       (va >= stack && va + len <= stack + PMM_PAGE_SIZE);
+	return va + len >= va && va >= base && va + len <= base + size;
 }
 
-/* True if [va, va + len) lies inside memory a program may write: its stack (its code is
- * read-only; every program's stack is at the same address, in its own space). */
-static bool user_range_writable(u64 va, u64 len)
+/* True if [va, va + len) lies inside memory a program may write: its stack or its output
+ * area (its code and input are read-only; every program's areas are at the same
+ * addresses, in its own space). */
+static bool user_range_writable(const struct user_proc *p, u64 va, u64 len)
 {
-	u64 stack = stack_va();
+	return inside(va, len, stack_va(), PMM_PAGE_SIZE) ||
+	       inside(va, len, USER_OUT_BASE, (u64)p->out_pages * PMM_PAGE_SIZE);
+}
 
-	return va + len >= va && va >= stack && va + len <= stack + PMM_PAGE_SIZE;
+/* True if [va, va + len) lies inside memory p may read: its code, its input, or memory it
+ * may write. */
+static bool user_range_ok(const struct user_proc *p, u64 va, u64 len)
+{
+	return inside(va, len, USER_BASE, (u64)p->code_pages * PMM_PAGE_SIZE) ||
+	       inside(va, len, USER_IN_BASE, (u64)p->in_pages * PMM_PAGE_SIZE) ||
+	       user_range_writable(p, va, len);
 }
 
 /* Copy n bytes between kernel and program memory, in a user access bracket. */
@@ -252,7 +326,7 @@ static long user_key_crypt(const struct user_proc *p, u64 handle, u64 va, u64 le
 		return -SYS_E2BIG;
 	if (!seal && len < SYS_KEY_OVERHEAD)
 		return -SYS_EBADMSG;
-	if (!user_range_writable(va, total))
+	if (!user_range_writable(p, va, total))
 		return -SYS_EFAULT;
 	if (handle > 0xffffffffu)
 		return -SYS_EBADF;
@@ -318,7 +392,7 @@ static long user_file_read(struct user_proc *p, u64 fd, u64 va, u64 len)
 	u8 buf[USER_FILE_CHUNK];
 	long done = 0;
 
-	if (!user_range_writable(va, len))
+	if (!user_range_writable(p, va, len))
 		return -SYS_EFAULT;
 	while ((u64)done < len) {
 		u32 want =
@@ -340,12 +414,12 @@ static long user_file_read(struct user_proc *p, u64 fd, u64 va, u64 len)
 _Static_assert(SYS_LIST_MAX == FAT32_NAME_SIZE, "a directory's name and its '/' fit");
 
 /* list (syscall.h): one name of the root directory into the program's stack. */
-static long user_file_list(u64 index, u64 va, u64 len)
+static long user_file_list(const struct user_proc *p, u64 index, u64 va, u64 len)
 {
 	char name[FAT32_NAME_SIZE + 1];
 	bool directory = false;
 
-	if (!user_range_writable(va, len))
+	if (!user_range_writable(p, va, len))
 		return -SYS_EFAULT;
 	if (index > 0xffffffffu)
 		return 0;
@@ -547,7 +621,7 @@ long user_syscall(u64 nr, u64 *regs)
 	case SYS_LIST:
 		if (!user_may(p, PERM_FILES))
 			return -SYS_EPERM;
-		return user_file_list(a0, a1, regs[2]);
+		return user_file_list(p, a0, a1, regs[2]);
 	case SYS_CLOSE:
 		return file_close(p->files, a0);
 	case SYS_WIN_OPEN:
@@ -581,6 +655,16 @@ long user_syscall(u64 nr, u64 *regs)
 		p->windows[a0 - 1] = 0;
 		return 0;
 	}
+	case SYS_AREA:
+		if (a0 > SYS_AREA_OUTPUT || a1 > SYS_AREA_LEN)
+			return -SYS_EINVAL;
+		if (a0 == SYS_AREA_INPUT)
+			return p->in_len == 0	    ? 0
+			       : a1 == SYS_AREA_LEN ? (long)p->in_len
+						    : (long)USER_IN_BASE;
+		return p->out_len == 0	    ? 0
+		       : a1 == SYS_AREA_LEN ? (long)p->out_len
+					    : (long)USER_OUT_BASE;
 	case SYS_KEY_DESTROY:
 		if (a0 > 0xffffffffu)
 			return -SYS_EBADF;

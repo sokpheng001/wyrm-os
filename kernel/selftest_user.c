@@ -8,6 +8,7 @@
  * programs with its own instructions and system call convention.
  */
 
+#include "exec.h"
 #include "file.h"
 #include "heap.h"
 #include "lib/kprintf.h"
@@ -59,6 +60,84 @@ static long selftest_hello_size(void)
 		total += n;
 	file_close(table, (u64)fd);
 	return n < 0 ? -1 : total;
+}
+
+#define SELFTEST_IO_IN	 (3u * PMM_PAGE_SIZE + 100u) /* spans four pages */
+#define SELFTEST_IO_OUT	 (SELFTEST_IO_IN + 50u)	     /* 50 bytes the program leaves */
+#define SELFTEST_IO_FILL 0xeeu			     /* must all be replaced */
+
+/* Wait until only this thread is left (every program ended); false if it takes too long. */
+static bool selftest_wait_programs(void)
+{
+	for (u32 spins = 0; thread_count() > 1 && spins < 1000; spins++)
+		thread_yield();
+	return thread_count() == 1;
+}
+
+static struct user_proc *selftest_iotest(u64 arg, const struct user_io *io)
+{
+	return exec_file_io(file_get_volume(), "IOTEST.BIN", arg, 0, io);
+}
+
+/*
+ * Input and output areas (IOTEST.BIN from the disk, user/c/iotest.c), with no
+ * permissions: the output must be the input XOR 0xa5 followed by zeros, writing the
+ * input or past the output must kill it with what it wrote before still handed back, a
+ * program without areas sees none, and areas over the limits are refused.
+ */
+static bool selftest_io_round(void)
+{
+	u8 *in = kmalloc(SELFTEST_IO_IN), *out = kmalloc(SELFTEST_IO_OUT),
+	   *out2 = kmalloc(SELFTEST_IO_OUT);
+	bool ok = in && out && out2;
+
+	for (u32 i = 0; ok && i < SELFTEST_IO_IN; i++)
+		in[i] = (u8)(i * 7u + 3u);
+	for (u32 i = 0; ok && i < SELFTEST_IO_OUT; i++)
+		out[i] = out2[i] = SELFTEST_IO_FILL;
+	struct user_io io = {in, SELFTEST_IO_IN, out, SELFTEST_IO_OUT};
+	struct user_io io2 = {in, SELFTEST_IO_IN, out2, SELFTEST_IO_OUT};
+	struct user_io big_in = {in, USER_IN_MAX + 1, NULL, 0};
+	struct user_io big_out = {NULL, 0, out, USER_OUT_MAX + 1};
+	struct user_io no_buf = {NULL, 16, NULL, 0};
+	struct user_io in_only = {in, SELFTEST_IO_IN, NULL, 0};
+	struct user_proc *copy = ok ? selftest_iotest(0, &io) : NULL;
+	struct user_proc *write_in = ok ? selftest_iotest(1, &in_only) : NULL;
+	struct user_proc *write_past = ok ? selftest_iotest(2, &io2) : NULL;
+	struct user_proc *none = ok ? selftest_iotest(3, NULL) : NULL;
+	bool refused = ok && !selftest_iotest(0, &big_in) && !selftest_iotest(0, &big_out) &&
+		       !selftest_iotest(0, &no_buf);
+
+	ok = ok && copy && write_in && write_past && none && selftest_wait_programs();
+	ok = ok && copy->exit_code == (int)SELFTEST_IO_IN &&
+	     write_in->exit_code == USER_EXIT_KILLED && write_past->exit_code == USER_EXIT_KILLED &&
+	     none->exit_code == 101 && refused;
+	/* The program's whole output comes back: what it wrote, then zeros (its pages start
+	 * zeroed); a killed program's output comes back too. */
+	for (u32 i = 0; ok && i < SELFTEST_IO_OUT; i++)
+		ok = out[i] == (i < SELFTEST_IO_IN ? (u8)(in[i] ^ 0xa5u) : 0) &&
+		     out2[i] == (i == 0 ? 0x42 : 0);
+	if (ok)
+		kprintf("[user] input and output areas work; writing the input or past the "
+			"output is refused\n");
+	else
+		kprintf("Self-test: io areas: copy %d, write-in %d, write-past %d, none %d, "
+			"refused %d\n",
+			copy ? copy->exit_code : -99, write_in ? write_in->exit_code : -99,
+			write_past ? write_past->exit_code : -99, none ? none->exit_code : -99,
+			refused);
+	if (copy)
+		user_release(copy);
+	if (write_in)
+		user_release(write_in);
+	if (write_past)
+		user_release(write_past);
+	if (none)
+		user_release(none);
+	kfree(in);
+	kfree(out);
+	kfree(out2);
+	return ok;
 }
 
 /* Run the programs to the end; true if each ended the way it must. */
@@ -171,7 +250,7 @@ static bool user_round(void)
 	if (files)
 		user_release(files);
 	kfree(peek);
-	return ok;
+	return ok && selftest_io_round();
 }
 
 /*

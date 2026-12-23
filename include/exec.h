@@ -29,6 +29,10 @@
  */
 struct user_proc *exec_file(struct fat32 *fs, const char *name, u64 arg, u32 perms);
 
+/* exec_file with an input and an output area (user_spawn_io; io may be NULL). */
+struct user_proc *exec_file_io(struct fat32 *fs, const char *name, u64 arg, u32 perms,
+			       const struct user_io *io);
+
 #endif /* !__ASSEMBLY__ */
 
 #endif /* WYRM_EXEC_H */

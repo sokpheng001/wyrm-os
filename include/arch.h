@@ -51,8 +51,9 @@ void arch_context_switch(uptr *save_sp, uptr new_sp);
 
 /* User (EL0) page permissions. The kernel never executes user pages. */
 enum arch_user_perm {
-	ARCH_USER_CODE, /* user: read and execute; kernel: read */
-	ARCH_USER_DATA, /* user and kernel: read and write; never executed */
+	ARCH_USER_CODE,	  /* user: read and execute; kernel: read */
+	ARCH_USER_DATA,	  /* user and kernel: read and write; never executed */
+	ARCH_USER_RODATA, /* user and kernel: read only; never executed */
 };
 
 /*
