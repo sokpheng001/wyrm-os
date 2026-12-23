@@ -133,6 +133,8 @@
 #   windows (pc only) desktop and about, then the tablet drags the About window and
 #          clicks the console's: keys typed while About has the focus must not reach the
 #          shell, and the screen dump must show the windows where they were moved
+#   fonts  the normal kernel (virt, pc): SANS.TTF added through the font reader and its
+#          sample drawn on the desktop exactly as the host draws it
 #   appwin the normal kernel (virt, pc): on the desktop, WINDOW.BIN without -w must be
 #          refused the windows permission; with -w it opens a window and draws in it,
 #          the kernel closes the window when the program ends, and the screen dump
@@ -165,7 +167,7 @@ set -u
 
 QEMU=${QEMU:-qemu-system-aarch64}
 BOOT_TIMEOUT=${BOOT_TIMEOUT:-10}
-RUNS=${RUNS:-"virt virt-el2 rpi4 virt-fault rpi4-fault virt-abort rpi4-abort virt-irq rpi4-irq virt-timer rpi4-timer virt-pmm rpi4-pmm virt-rodata rpi4-rodata virt-nx rpi4-nx virt-null rpi4-null virt-heap rpi4-heap virt-thread rpi4-thread virt-sched rpi4-sched virt-user rpi4-user virt-disk rpi4-disk virt-keyboard virt-shell virt-desktop virt-appwin virt-pci virt-nvme virt-usbkbd virt-usbtablet virt-sata virt-vconsole virt-xhciacpi pc pc-basecpu pc-fullhd pc-pci pc-fault pc-stack pc-pmm pc-rodata pc-nx pc-null pc-guard pc-irq pc-timer pc-ioapic pc-keyboard pc-disk pc-user pc-shell pc-desktop pc-appearance pc-daytime pc-windows pc-appwin pc-appinput pc-poweroff pc-reboot pc-nvme pc-usb pc-usbkbd pc-usbmouse pc-usbtablet pc-usbstick pc-usbboot pc-virtio pc-virtkbd pc-image pc-vhd pc-badsig pc-nosig pc-otherkey virt-uefi virt-uefiimage virt-uefidt virt-uefibad virt-uefigic3 virt-uefipci virt-uefiboot virt-uefihvf virt-uefisata virt-gic3 virt-irqgic3 virt-smash rpi4-smash pc-smash virt-heapsmash rpi4-heapsmash pc-heapsmash virt-kstack rpi4-kstack pc-kstack"}
+RUNS=${RUNS:-"virt virt-el2 rpi4 virt-fault rpi4-fault virt-abort rpi4-abort virt-irq rpi4-irq virt-timer rpi4-timer virt-pmm rpi4-pmm virt-rodata rpi4-rodata virt-nx rpi4-nx virt-null rpi4-null virt-heap rpi4-heap virt-thread rpi4-thread virt-sched rpi4-sched virt-user rpi4-user virt-disk rpi4-disk virt-keyboard virt-shell virt-desktop virt-appwin virt-fonts virt-pci virt-nvme virt-usbkbd virt-usbtablet virt-sata virt-vconsole virt-xhciacpi pc pc-basecpu pc-fullhd pc-pci pc-fault pc-stack pc-pmm pc-rodata pc-nx pc-null pc-guard pc-irq pc-timer pc-ioapic pc-keyboard pc-disk pc-user pc-shell pc-desktop pc-appearance pc-daytime pc-windows pc-appwin pc-fonts pc-appinput pc-poweroff pc-reboot pc-nvme pc-usb pc-usbkbd pc-usbmouse pc-usbtablet pc-usbstick pc-usbboot pc-virtio pc-virtkbd pc-image pc-vhd pc-badsig pc-nosig pc-otherkey virt-uefi virt-uefiimage virt-uefidt virt-uefibad virt-uefigic3 virt-uefipci virt-uefiboot virt-uefihvf virt-uefisata virt-gic3 virt-irqgic3 virt-smash rpi4-smash pc-smash virt-heapsmash rpi4-heapsmash pc-heapsmash virt-kstack rpi4-kstack pc-kstack"}
 LOG_DIR=build/test
 MAKE=${MAKE:-make}
 QEMU_X86=${QEMU_X86:-qemu-system-x86_64}
@@ -1455,6 +1457,35 @@ for run in $RUNS; do
             $((cx + 300)),$((cy + 30))=e5484d $((cx + 301)),$((cy + 30))=3fb06b
             $((cx + 300)),$((cy + 31))=3fb06b $((cx + 308)),$((cy + 30))=ffffff"
         timeout=$((timeout + 15))
+        ;;
+    fonts)
+        # fonts added from the disk: SANS.TTF (Wyrm Sans) is read by FONTRD.BIN with no
+        # permissions and listed; adding it again and adding a text file are refused; a
+        # sample needs the desktop. On the desktop the sample window (640x200 content,
+        # centred, its top at 120) must show its title bar and white margin, and the
+        # kernel's count of inked pixels must equal the host's drawing of the same sample
+        # (tests/fonttext_test.c, the same library code on the same font).
+        type_when="$SHELL_PROMPT"
+        pointer_steps="key:fonts%20add%20SANS.TTF%0a wait:2 key:fonts%0a wait:1
+            key:fonts%20add%20sans.ttf%0a wait:1 key:fonts%20add%20HELLO.TXT%0a wait:2
+            key:fonts%20show%20SANS.TTF%0a wait:1 key:desktop%0a wait:2
+            key:fonts%20show%20SANS.TTF%0a"
+        sh tests/fonttext_test.sh > "$LOG_DIR/fonttext-$run.log" 2>&1
+        inked=$(build/host/fonttext_test --sample build/disk-files/SANS.TTF SANS.TTF)
+        sw=$SCREEN_W sh_=$SCREEN_H chars=66x33
+        [ "$board" = pc ] && sw=1280 sh_=800 chars=66x35
+        wx=$(((sw - 642) / 2)) cx=$(((sw - 642) / 2 + 1)) cy=152
+        expect=$(printf '%s\n' "$expect" "$(first_program_expect "$board")" \
+            "${SHELL_PROMPT}fonts add SANS.TTF" \
+            "fonts: SANS.TTF added (read and checked by FONTRD.BIN, no permissions)" \
+            "  SANS.TTF" "1 added fonts" "fonts: sans.ttf is already added" \
+            "fonts: HELLO.TXT is not a font the reader can read" \
+            "fonts: only on the desktop" \
+            "Desktop: the console is in a window, $chars characters" \
+            "fonts: SANS.TTF sample shown, $inked pixels inked")
+        screen_pixels="$((wx + 300)),125=f4f4f7 $((cx + 4)),$((cy + 4))=ffffff
+            $((cx + 630)),$((cy + 190))=ffffff $((sw - 6)),400=5b7fa6"
+        timeout=$((timeout + 20))
         ;;
     appinput)
         # pc only: the normal kernel with a USB tablet and keyboard. desktop, then

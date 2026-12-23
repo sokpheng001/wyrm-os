@@ -57,6 +57,14 @@ bool fonttext_draw(struct gfx_surface *dst, struct gfx_rect clip, const struct f
 		   s32 x, s32 y, u32 size, const char *s, usize len, u32 color,
 		   struct fonttext_work *w);
 
+/* The sample a font is shown with: a w x h picture (at least FONTTEXT_SAMPLE_W x
+ * FONTTEXT_SAMPLE_H) filled white, its name and three lines at 16, 28 and 44 pixels per
+ * em in near-black. Returns how many pixels are not white (0 if s is too small). */
+#define FONTTEXT_SAMPLE_W 640
+#define FONTTEXT_SAMPLE_H 200
+u32 fonttext_sample(struct gfx_surface *s, const struct fonttext_font *f, const char *name,
+		    struct fonttext_work *w);
+
 #endif
 
 #endif

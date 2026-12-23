@@ -132,3 +132,41 @@ bool fonttext_draw(struct gfx_surface *dst, struct gfx_rect clip, const struct f
 	}
 	return true;
 }
+
+#define SAMPLE_BG  0x00ffffffu
+#define SAMPLE_INK 0x001c1c24u
+
+u32 fonttext_sample(struct gfx_surface *s, const struct fonttext_font *f, const char *name,
+		    struct fonttext_work *w)
+{
+	static const char *const lines[] = {
+	    "The quick brown fox jumps over the lazy dog.",
+	    "Wyrm OS 0123456789",
+	    "Aa Gg Qq &?!",
+	};
+	static const u32 sizes[] = {16, 28, 44};
+	static const s32 baselines[] = {58, 106, 170};
+	usize n = 0;
+	u32 inked = 0;
+
+	if (!s || !f || !name || s->width < FONTTEXT_SAMPLE_W || s->height < FONTTEXT_SAMPLE_H)
+		return 0;
+	struct gfx_rect all = gfx_surface_rect(s);
+
+	gfx_fill_rect(s, all, all, SAMPLE_BG);
+	while (name[n])
+		n++;
+	(void)fonttext_draw(s, all, f, 16 * OUTLINE_SUB, 26, 18, name, n, SAMPLE_INK, w);
+	for (u32 i = 0; i < 3; i++) {
+		usize len = 0;
+
+		while (lines[i][len])
+			len++;
+		(void)fonttext_draw(s, all, f, 16 * OUTLINE_SUB, baselines[i], sizes[i], lines[i],
+				    len, SAMPLE_INK, w);
+	}
+	for (u32 y = 0; y < s->height; y++)
+		for (u32 x = 0; x < s->width; x++)
+			inked += s->pixels[(usize)y * s->stride + x] != SAMPLE_BG;
+	return inked;
+}

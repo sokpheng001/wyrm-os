@@ -14,6 +14,7 @@
 #include "console.h"
 #include "exec.h"
 #include "fontload.h"
+#include "fonts.h"
 #include "hal.h"
 #include "keyboard.h"
 #include "lib/clock.h"
@@ -154,6 +155,7 @@ static void cmd_help(void)
 		"  ls               files on the disk\n"
 		"  cat FILE         print a file\n"
 		"  font FILE [C]    read a font file (no permissions) and check it\n"
+		"  fonts [add|show FILE]  list, add or show added fonts\n"
 		"  run PROGRAM [N]  run a program from the disk with argument N\n"
 		"  run -w PROGRAM [N]  the same, and let it open windows\n"
 		"  poweroff         switch the machine off\n"
@@ -340,6 +342,53 @@ static void cmd_font(const char *name, const char *ch)
 	fontload_free(&f);
 }
 
+/* fonts: list the added fonts; fonts add FILE: add one (read by the font reader, no
+ * permissions); fonts show FILE: show an added font's sample in a window. */
+static void cmd_fonts(char **argv, u32 argc)
+{
+	if (argc == 1) {
+		const char *n;
+		u32 i = 0;
+
+		while ((n = fonts_name(i)))
+			kprintf("  %s\n", n), i++;
+		kprintf("%u added fonts\n", i);
+	} else if (argc == 3 && equal(argv[1], "add")) {
+		int exit_code;
+
+		if (!need_fs())
+			return;
+		int rc = fonts_add(shell_fs, argv[2], &exit_code);
+
+		if (rc == 0)
+			kprintf("fonts: %s added (read and checked by %s, no permissions)\n",
+				argv[2], FONTLOAD_READER);
+		else if (rc == FONTS_ALREADY)
+			kprintf("fonts: %s is already added\n", argv[2]);
+		else if (rc == FONTS_FULL)
+			kprintf("fonts: %u fonts are added already\n", FONTS_MAX);
+		else if (rc == FONTLOAD_REFUSED && exit_code == FONTRD_BAD_FONT)
+			kprintf("fonts: %s is not a font the reader can read\n", argv[2]);
+		else if (rc == FONTLOAD_NO_FILE)
+			kprintf("fonts: cannot read %s\n", argv[2]);
+		else
+			kprintf("fonts: %s refused (%d)\n", argv[2], rc);
+	} else if (argc == 3 && equal(argv[1], "show")) {
+		long rc = fonts_show(argv[2]);
+
+		if (rc >= 0)
+			kprintf("fonts: %s sample shown, %ld pixels inked\n", argv[2], rc);
+		else if (rc == -SYS_ENODEV)
+			kprintf("fonts: only on the desktop\n");
+		else if (rc == -SYS_ENOENT)
+			kprintf("fonts: %s is not added (fonts add %s)\n", argv[2], argv[2]);
+		else
+			kprintf("fonts: cannot show %s\n", argv[2]);
+	} else {
+		kprintf("fonts: unknown command or wrong arguments (try help)\n");
+	}
+}
+
 static void run_command(char *line)
 {
 	char *argv[SHELL_MAX_ARGS];
@@ -417,6 +466,8 @@ static void run_command(char *line)
 		cmd_ls();
 	} else if (equal(argv[0], "font") && (argc == 2 || argc == 3)) {
 		cmd_font(argv[1], argc == 3 ? argv[2] : NULL);
+	} else if (equal(argv[0], "fonts")) {
+		cmd_fonts(argv, argc);
 	} else if (equal(argv[0], "cat") && argc == 2) {
 		cmd_cat(argv[1]);
 	} else if (equal(argv[0], "run") && argc >= 2) {

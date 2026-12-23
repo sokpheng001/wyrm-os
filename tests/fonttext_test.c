@@ -83,8 +83,32 @@ static int differing(const u32 *a, const u32 *b)
 
 int main(int argc, char **argv)
 {
+	if (argc == 4 && !strcmp(argv[1], "--sample")) {
+		/* For the boot runs: how many pixels the sample of the font argv[2], named
+		 * argv[3], inks (fonttext_sample), as the kernel draws it. */
+		FILE *sp = fopen(argv[2], "rb");
+		static unsigned char sfile[1 << 20];
+		static u32 spix[FONTTEXT_SAMPLE_W * FONTTEXT_SAMPLE_H];
+		size_t slen = sp ? fread(sfile, 1, sizeof(sfile), sp) : 0;
+		struct ttf_font sf;
+		struct fontout_header sh;
+		struct gfx_surface ss = {spix, FONTTEXT_SAMPLE_W, FONTTEXT_SAMPLE_H,
+					 FONTTEXT_SAMPLE_W};
+
+		if (sp)
+			fclose(sp);
+		long sn = slen && ttf_open(&sf, sfile, slen)
+			      ? fontout_write(&sf, 0x20, 0x5f, &o, answer, sizeof(answer))
+			      : -1;
+
+		if (sn <= 0 || !fontout_check(answer, (usize)sn, 0x20, 0x5f, &sh, &o) ||
+		    !fonttext_open(&font, answer, &sh, 0x20, 0x5f, &work))
+			return 1;
+		printf("%u\n", fonttext_sample(&ss, &font, argv[3], &work));
+		return 0;
+	}
 	if (argc != 2) {
-		puts("usage: fonttext_test SANS.ttf");
+		puts("usage: fonttext_test SANS.ttf | --sample FONT.ttf NAME");
 		return 2;
 	}
 	FILE *fp = fopen(argv[1], "rb");
@@ -169,6 +193,15 @@ int main(int argc, char **argv)
 	    !fonttext_draw(&surf, all, &font, 0, 100, 0, "A", 1, FG, &work) &&
 		!fonttext_draw(&surf, all, &font, 0, 100, FONTTEXT_MAX_SIZE + 1, "A", 1, FG, &work),
 	    "bad sizes refused");
+	/* The sample: inks something, refuses a picture too small. */
+	static u32 sample[FONTTEXT_SAMPLE_W * FONTTEXT_SAMPLE_H];
+	struct gfx_surface ss = {sample, FONTTEXT_SAMPLE_W, FONTTEXT_SAMPLE_H, FONTTEXT_SAMPLE_W};
+	struct gfx_surface small = {sample, FONTTEXT_SAMPLE_W - 1, FONTTEXT_SAMPLE_H,
+				    FONTTEXT_SAMPLE_W};
+	u32 inked = fonttext_sample(&ss, &font, "SANS.TTF", &work);
+
+	check(inked > 5000 && inked < FONTTEXT_SAMPLE_W * FONTTEXT_SAMPLE_H / 2, "sample inked");
+	check(fonttext_sample(&small, &font, "SANS.TTF", &work) == 0, "small sample refused");
 	if (failures) {
 		printf("fonttext_test: %d failures\n", failures);
 		return 1;
