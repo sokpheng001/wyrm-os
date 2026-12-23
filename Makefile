@@ -75,6 +75,9 @@ DISK_TAIL    := 3
 USER_SRCS  := $(sort $(wildcard user/$(ARCH)/*.S))
 USER_C_SRCS := $(sort $(wildcard user/c/*.c))
 USER_START := user/rt/start-$(ARCH).S
+# Library code C programs may use (each program keeps only the functions it calls).
+USER_LIB_SRCS := lib/string.c lib/ttf.c lib/fontout.c
+USER_LIB_OBJS  = $(patsubst lib/%.c,$(BUILD_DIR)/user/lib/%.o,$(USER_LIB_SRCS))
 user_bin    = $(BUILD_DIR)/user/$(shell echo '$(basename $(notdir $(1)))' | tr 'a-z' 'A-Z').BIN
 USER_BINS   = $(foreach s,$(USER_SRCS) $(USER_C_SRCS),$(call user_bin,$(s)))
 # C user programs: position-independent (PC-relative addresses), no stack canary (its
@@ -83,7 +86,7 @@ USER_BINS   = $(foreach s,$(USER_SRCS) $(USER_C_SRCS),$(call user_bin,$(s)))
 USER_C_FLAGS = -std=c17 -ffreestanding -fno-builtin -fPIE -fno-stack-protector \
 	       -ftrivial-auto-var-init=zero -fno-strict-overflow -fno-delete-null-pointer-checks \
 	       -Wformat=2 -Wvla -O2 -Wall -Wextra -Werror -ffile-prefix-map=$(CURDIR)=. \
-	       -Iinclude -Iuser/rt -MMD -MP $(CFLAGS_EXTRA)
+	       -ffunction-sections -fdata-sections -Iinclude -Iuser/rt -MMD -MP $(CFLAGS_EXTRA)
 DISK_FILES  = $(sort $(wildcard tests/disk/*.TXT)) $(USER_BINS)
 
 $(MKFAT32): tests/mkfat32.c
@@ -276,8 +279,14 @@ endef
 $(foreach s,$(USER_SRCS),$(eval $(call user_rule,$(s))))
 
 # C programs: compiled for the board's CPU, linked at 0 with the start code first.
+ifeq ($(ARCH),aarch64)
+$(BUILD_DIR)/user/lib/%.o: lib/%.c
+	$(call echo_cmd,CC,$<)
+	$(Q)mkdir -p $(dir $@)
+	$(Q)$(CC) $(USER_C_FLAGS) $(CPUFLAGS) -fno-tree-loop-distribute-patterns -c $< -o $@
+endif
 define user_c_rule
-$(call user_bin,$(1)): $(1) $(USER_START) user/rt/user.ld
+$(call user_bin,$(1)): $(1) $(USER_START) user/rt/user.ld $(USER_LIB_OBJS)
 	$$(call echo_cmd,CC,$(1))
 	$$(Q)mkdir -p $$(dir $$@)
 	$$(Q)$$(CC) $$(USER_C_FLAGS) $$(CPUFLAGS) -fno-tree-loop-distribute-patterns -MT $$@ \
@@ -286,14 +295,15 @@ $(call user_bin,$(1)): $(1) $(USER_START) user/rt/user.ld
 		-o $$(@:.BIN=.start.o)
 	$$(call echo_cmd,LD,$$@)
 	$$(Q)$$(CC) -nostdlib -static -no-pie -Wl,--build-id=none -Wl,--fatal-warnings \
-		-Wl,-z,noexecstack -T user/rt/user.ld -o $$(@:.BIN=.elf) $$(@:.BIN=.start.o) \
-		$$(@:.BIN=.c.o) -lgcc
+		-Wl,-z,noexecstack -Wl,--gc-sections -T user/rt/user.ld -o $$(@:.BIN=.elf) \
+		$$(@:.BIN=.start.o) $$(@:.BIN=.c.o) $$(USER_LIB_OBJS) -lgcc
 	$$(Q)$$(OBJCOPY) -O binary -j .text $$(@:.BIN=.elf) $$@
 endef
 ifeq ($(ARCH),aarch64)
 $(foreach s,$(USER_C_SRCS),$(eval $(call user_c_rule,$(s))))
 endif
 -include $(USER_BINS:.BIN=.S.d) $(USER_BINS:.BIN=.c.d) $(USER_BINS:.BIN=.start.d)
+-include $(USER_LIB_OBJS:.o=.d)
 
 $(BUILD_DIR)/qemu.dtb: $(QEMU_DTS)
 	$(call echo_cmd,DTC,$@)

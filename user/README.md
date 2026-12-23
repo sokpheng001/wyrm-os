@@ -23,7 +23,8 @@ system call instruction (numbers in `include/syscall.h`):
 Programs can also be written in C: `user/c/<name>.c` is built for both architectures with
 the start code `user/rt/start-<arch>.S` (it calls `long main(long arg)` and exits with its
 result) and linked by `user/rt/user.ld` into the same kind of flat binary, `_start` first.
-`user/rt/wyrm.h` has the system calls as inline functions. A C program is compiled
+`user/rt/wyrm.h` has the system calls as inline functions. C programs may also use `lib/string.c`, `lib/ttf.c` and
+`lib/fontout.c` (each keeps only the functions it calls). A C program is compiled
 position-independent, with the kernel's warnings and hardening flags except the stack
 canary, and may hold only code, constants and its stack: its pages are read-only, so the
 link fails if it has writable data or a table of addresses the loader would have to fix.
@@ -69,6 +70,10 @@ Programs:
   plus one.
 - `c/chello.c` (`CHELLO.BIN`, both architectures): the first C program; prints a greeting,
   its argument times six and a word chosen by a switch, and exits with its argument plus two.
+- `c/fontrd.c` (`FONTRD.BIN`, both architectures): the font reader, run with no permissions:
+  reads the TrueType or OpenType file in its input area and writes the outlines of the
+  characters its argument names (first in the low 32 bits, count in the high 32) into its
+  output area as `include/lib/fontout.h` describes, for the kernel to check.
 - `c/iotest.c` (`IOTEST.BIN`, both architectures): checks the input and output areas for
   the user-mode self-test (copies the input XOR 0xa5 into the output; with other arguments
   writes where it must not, or looks for areas it was not given).

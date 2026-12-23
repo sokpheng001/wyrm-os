@@ -213,7 +213,8 @@ Each step is checked by boot runs with screen dumps.
 - [x] Adding fonts, part 2a: composite glyphs (made of other glyphs, each moved, scaled, mirrored or turned, or placed by matching points; nested up to 8 deep, at most 1024 components a glyph, a glyph made of itself refused), host-tested against hand-worked outlines and fuzz-tested
 - [x] Adding fonts, part 2b: user programs written in C (start code, system calls, a linker script that refuses writable data), built for both architectures and run by the shell
 - [x] Adding fonts, part 2c: a program can be given a read-only input (a file's bytes) and a writable output area by the kernel, without any permission
-- [ ] Adding fonts, part 2d: the reader run as a separate user program with no other permissions, which takes a font file from the disk and hands back checked outlines
+- [x] Adding fonts, part 2d: the reader as a user program with no permissions (`FONTRD.BIN`), its answer in our own outline format (`lib/fontout.c`) with a checker that trusts nothing in it, host-tested and fuzz-tested
+- [ ] Adding fonts, part 2e: the kernel runs the reader on a font file from the disk, checks its answer and uses only checked outlines (a shell command and a boot run with a font on the test disk)
 - [ ] Adding fonts, part 3: added fonts drawn as filled outlines (anti-aliased) and offered in Appearance
 - [ ] Adding fonts (the whole step, for reference): TrueType and OpenType files (their `glyf` outlines, from the OpenType specification) added from the disk and offered in Appearance; each file is read by a separate user program with no other permissions, checked and turned into our own outline format before the desktop uses it; fuzz-tested with broken font files
 - [ ] Glass, part 1: see-through panels over a wallpaper blurred once when it is set (a box blur run three times, close to a Gaussian), with the bright edge and top highlight of docs/DESIGN.md; host-tested
