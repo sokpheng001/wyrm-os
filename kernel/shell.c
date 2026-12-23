@@ -13,6 +13,7 @@
 #include "arch.h"
 #include "console.h"
 #include "exec.h"
+#include "fontload.h"
 #include "hal.h"
 #include "keyboard.h"
 #include "lib/clock.h"
@@ -152,6 +153,7 @@ static void cmd_help(void)
 		"                   show or change the look of the desktop\n"
 		"  ls               files on the disk\n"
 		"  cat FILE         print a file\n"
+		"  font FILE [C]    read a font file (no permissions) and check it\n"
 		"  run PROGRAM [N]  run a program from the disk with argument N\n"
 		"  run -w PROGRAM [N]  the same, and let it open windows\n"
 		"  poweroff         switch the machine off\n"
@@ -287,6 +289,57 @@ static void cmd_run(const char *name, u64 arg, u32 perms)
 	user_release(p);
 }
 
+/* font FILE [CHARACTER]: read the printable ASCII characters of a font file with the font
+ * reader (no permissions) and report what the checked answer holds. */
+static void cmd_font(const char *name, const char *ch)
+{
+	static struct fontload f;
+	static struct ttf_outline o;
+	u32 missing = 0, unreadable = 0;
+	u8 status;
+
+	if (!need_fs())
+		return;
+	if (ch && (ch[0] < 0x20 || ch[0] > 0x7e || ch[1])) {
+		kprintf("font: CHARACTER is one printable character\n");
+		return;
+	}
+	int rc = fontload_read(shell_fs, name, 0x20, 0x5f, &f);
+
+	if (rc == FONTLOAD_NO_FILE || rc == FONTLOAD_NO_MEMORY) {
+		kprintf("font: cannot read %s\n", name);
+		return;
+	}
+	if (rc == FONTLOAD_NO_READER) {
+		kprintf("font: cannot start the font reader (%s)\n", FONTLOAD_READER);
+		return;
+	}
+	if (rc == FONTLOAD_REFUSED) {
+		if (f.reader_exit == FONTRD_BAD_FONT)
+			kprintf("font: %s is not a font the reader can read\n", name);
+		else
+			kprintf("font: the font reader ended with code %d\n", f.reader_exit);
+		return;
+	}
+	if (rc != 0) {
+		kprintf("font: the font reader's answer was refused\n");
+		return;
+	}
+	for (u32 c = 0x20; c <= 0x7e; c++)
+		if (fontload_glyph(&f, c, &o, &status)) {
+			missing += status == FONTOUT_MISSING;
+			unreadable += status == FONTOUT_UNREADABLE;
+		}
+	kprintf("%s: %u characters read and checked, %u missing, %u unreadable\n", name, f.count,
+		missing, unreadable);
+	kprintf("%s: %u units per em, ascent %d, descent %d\n", name, f.h.units_per_em, f.h.ascent,
+		f.h.descent);
+	if (ch && fontload_glyph(&f, (u8)ch[0], &o, &status))
+		kprintf("%c: advance %u, %u contours, %u points\n", ch[0], o.advance, o.ncontours,
+			o.npoints);
+	fontload_free(&f);
+}
+
 static void run_command(char *line)
 {
 	char *argv[SHELL_MAX_ARGS];
@@ -362,6 +415,8 @@ static void run_command(char *line)
 		kprintf("reboot: this machine cannot be restarted by the OS (yet)\n");
 	} else if (equal(argv[0], "ls")) {
 		cmd_ls();
+	} else if (equal(argv[0], "font") && (argc == 2 || argc == 3)) {
+		cmd_font(argv[1], argc == 3 ? argv[2] : NULL);
 	} else if (equal(argv[0], "cat") && argc == 2) {
 		cmd_cat(argv[1]);
 	} else if (equal(argv[0], "run") && argc >= 2) {

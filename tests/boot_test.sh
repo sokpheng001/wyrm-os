@@ -201,7 +201,21 @@ KEYS_TEXT='Hello, Wyrm OS! a+b=(c) "ok"? [x]_y'
 # The shell's prompt (include/shell.h), and the commands the shell run types ("\b" is
 # Backspace: "echo Hi theX\bre" must print "Hi there").
 SHELL_PROMPT="wyrm> "
-SHELL_INPUT='version\nls\ncat HELLO.TXT\ncat CONTROL.TXT\nrun HELLO.BIN 41\nrun CHELLO.BIN 7\necho Hi theX\bre\nbogus\nclear\necho screen  cleared\n'
+SHELL_INPUT='version\nls\ncat HELLO.TXT\ncat CONTROL.TXT\nrun HELLO.BIN 41\nrun CHELLO.BIN 7\nfont SANS.TTF A\nfont HELLO.TXT\necho Hi theX\bre\nbogus\nclear\necho screen  cleared\n'
+# What "font SANS.TTF A" must report, read from the same file by fontTools (Wyrm Sans has
+# no control points, so its point counts are the reader's too).
+sans_facts() {
+    python3 -I - "$1" <<'PY'
+import sys
+from fontTools.ttLib import TTFont
+f = TTFont(sys.argv[1])
+hh, glyf, name = f["hhea"], f["glyf"], f.getBestCmap()[0x41]
+coords, ends, _ = glyf[name].getCoordinates(glyf)
+print("SANS.TTF: %d units per em, ascent %d, descent %d" % (f["head"].unitsPerEm,
+      hh.ascent, hh.descent))
+print("A: advance %d, %d contours, %d points" % (f["hmtx"][name][0], len(ends), len(coords)))
+PY
+}
 
 # Screen mode of both boards (board/*/board.h), the console's character cell height and
 # background color (include/fbcon.h), and the banner the kernel prints first.
@@ -1300,6 +1314,9 @@ for run in $RUNS; do
         # minute the run takes).
         type_when="$SHELL_PROMPT"
         type_text="date\\n$SHELL_INPUT"
+        make build/disk-files/SANS.TTF > /dev/null
+        SANS_METRICS=$(sans_facts build/disk-files/SANS.TTF | sed -n 1p)
+        SANS_A=$(sans_facts build/disk-files/SANS.TTF | sed -n 2p)
         rtc_base=2026-12-22T21:45:00
         # (ls also lists the programs (HELLO.BIN, CHELLO.BIN, FONTRD.BIN, IOTEST.BIN,
         # WINDOW.BIN) with
@@ -1307,13 +1324,16 @@ for run in $RUNS; do
         expect=$(printf '%s\n' "$expect" "$(first_program_expect "$board")" \
             "${SHELL_PROMPT}date" "2026-12-22 21:45:" "UTC" \
             "${SHELL_PROMPT}version" "$BANNER" \
-            "$(ls_line CONTROL.TXT)" "$(ls_line HELLO.TXT)" "$(ls_line NOTES.TXT)" "8 files" \
+            "$(ls_line CONTROL.TXT)" "$(ls_line HELLO.TXT)" "$(ls_line NOTES.TXT)" "9 files" \
             "Hello from the Wyrm OS test disk!" \
             "A file with terminal control bytes: ?[2J? must reach the screen as ?[2J?." \
             "[HELLO.BIN exited with code 42]" \
             "Hello from CHELLO.BIN, written in C!" "7 x 6 = 42" \
             "The argument is three more than a multiple of four." \
-            "[CHELLO.BIN exited with code 9]" "Hi there" \
+            "[CHELLO.BIN exited with code 9]" \
+            "SANS.TTF: 95 characters read and checked, 0 missing, 0 unreadable" \
+            "$SANS_METRICS" "$SANS_A" \
+            "font: HELLO.TXT is not a font the reader can read" "Hi there" \
             "${SHELL_PROMPT}clear" "screen cleared")
         # clear: the screen then holds only what came after it, from its top row (the
         # echo joins its words with one space, so "screen cleared" is its output, not
@@ -1628,6 +1648,7 @@ f.seek(n); b = f.read(1); f.seek(n); f.write(bytes([b[0] ^ 1]))' "$refused/WYRM/
         expect=$(printf '%s\n' "$expect" \
             "$(printf '%8s  HELLO.BIN' "$(wc -c < "$build_dir/user/HELLO.BIN" | tr -d ' ')")" \
             "$(printf '%8s  CHELLO.BIN' "$(wc -c < "$build_dir/user/CHELLO.BIN" | tr -d ' ')")" \
+            "$(printf '%8s  SANS.TTF' "$(wc -c < build/disk-files/SANS.TTF | tr -d ' ')")" \
             "$(printf '%8s  FONTRD.BIN' "$(wc -c < "$build_dir/user/FONTRD.BIN" | tr -d ' ')")" \
             "$(printf '%8s  IOTEST.BIN' "$(wc -c < "$build_dir/user/IOTEST.BIN" | tr -d ' ')")" \
             "$(printf '%8s  WINDOW.BIN' "$(wc -c < "$build_dir/user/WINDOW.BIN" | tr -d ' ')")" \

@@ -87,7 +87,10 @@ USER_C_FLAGS = -std=c17 -ffreestanding -fno-builtin -fPIE -fno-stack-protector \
 	       -ftrivial-auto-var-init=zero -fno-strict-overflow -fno-delete-null-pointer-checks \
 	       -Wformat=2 -Wvla -O2 -Wall -Wextra -Werror -ffile-prefix-map=$(CURDIR)=. \
 	       -ffunction-sections -fdata-sections -Iinclude -Iuser/rt -MMD -MP $(CFLAGS_EXTRA)
-DISK_FILES  = $(sort $(wildcard tests/disk/*.TXT)) $(USER_BINS)
+# A font for the font reader (Wyrm Sans Regular, built by tools/mkfont.c), the same for
+# every board.
+DISK_FONT  := build/disk-files/SANS.TTF
+DISK_FILES  = $(sort $(wildcard tests/disk/*.TXT)) $(USER_BINS) $(DISK_FONT)
 
 $(MKFAT32): tests/mkfat32.c
 	$(call echo_cmd,HOSTCC,$@)
@@ -161,6 +164,11 @@ build/fonts/%.ttf: $(MKFONT)
 	$(call echo_cmd,GEN,$@)
 	$(Q)mkdir -p $(dir $@)
 	$(Q)$(MKFONT) $(word 1,$(subst -, ,$*)) $(word 2,$(subst -, ,$*)) $@
+
+$(DISK_FONT): build/fonts/sans-regular.ttf
+	$(call echo_cmd,CP,$@)
+	$(Q)mkdir -p $(dir $@)
+	$(Q)cp $< $@
 
 fonts: $(FONT_FILES)
 
