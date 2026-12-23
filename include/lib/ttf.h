@@ -17,8 +17,10 @@
 
 #ifndef __ASSEMBLY__
 
-#define TTF_MAX_POINTS	 2048 /* outline points, after the implied ones are added */
-#define TTF_MAX_CONTOURS 256
+#define TTF_MAX_POINTS	   2048 /* outline points, after the implied ones are added */
+#define TTF_MAX_CONTOURS   256
+#define TTF_MAX_DEPTH	   8	/* composite glyphs inside composite glyphs */
+#define TTF_MAX_COMPONENTS 1024 /* components read for one glyph, at every depth */
 
 /* A checked font: the file, and where its tables lie in it. */
 struct ttf_font {
@@ -64,8 +66,10 @@ bool ttf_open(struct ttf_font *f, const u8 *data, usize len);
 u32 ttf_glyph_index(const struct ttf_font *f, u32 c);
 
 /* Glyph g's outline and metrics into *out; false for a bad glyph number, a malformed
- * glyph, or one too large for struct ttf_outline. Composite glyphs (made of others) are
- * not read yet: false. An empty glyph (a space) gives no contours. */
+ * glyph, or one too large for struct ttf_outline. A composite glyph (made of others,
+ * each moved, scaled or turned) gives its components' contours in place; one nested
+ * deeper than TTF_MAX_DEPTH (or made of itself) or with more than TTF_MAX_COMPONENTS
+ * components in all is refused. An empty glyph (a space) gives no contours. */
 bool ttf_glyph(const struct ttf_font *f, u32 g, struct ttf_outline *out);
 
 #endif

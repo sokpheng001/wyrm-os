@@ -5,7 +5,7 @@
  *
  * TrueType font reader (include/lib/ttf.h), from the OpenType specification 1.9
  * (Microsoft): the table directory, head, maxp, hhea, hmtx, cmap format 4, loca and
- * simple glyf outlines. All values are big-endian; every read is checked against the
+ * glyf outlines, simple and composite. All values are big-endian; every read is checked against the
  * file's or the table's length first, in 64-bit sums so no offset can wrap.
  */
 
@@ -13,22 +13,33 @@
 
 #define TAG(a, b, c, d) ((u32)(a) << 24 | (u32)(b) << 16 | (u32)(c) << 8 | (u32)(d))
 
-#define HEAD_MAGIC     0x5f0f3cf5u
-#define HEAD_LEN       54
-#define MAXP_LEN       6
-#define HHEA_LEN       36
-#define UNITS_MIN      16 /* head.unitsPerEm's range */
-#define UNITS_MAX      16384
-#define MAX_TABLES     64
-#define CMAP_SEG_MAX   8192 /* format 4 segments: at most 65536 / 8 */
-#define GLYF_ON_CURVE  0x01
-#define GLYF_X_SHORT   0x02
-#define GLYF_Y_SHORT   0x04
-#define GLYF_REPEAT    0x08
-#define GLYF_X_SAME    0x10 /* or, with X_SHORT, positive */
-#define GLYF_Y_SAME    0x20
-#define GLYF_FLAG_RESV 0x80 /* a reserved bit: must be 0 */
-#define GLYF_HEADER    10
+#define HEAD_MAGIC	0x5f0f3cf5u
+#define HEAD_LEN	54
+#define MAXP_LEN	6
+#define HHEA_LEN	36
+#define UNITS_MIN	16 /* head.unitsPerEm's range */
+#define UNITS_MAX	16384
+#define MAX_TABLES	64
+#define CMAP_SEG_MAX	8192 /* format 4 segments: at most 65536 / 8 */
+#define GLYF_ON_CURVE	0x01
+#define GLYF_X_SHORT	0x02
+#define GLYF_Y_SHORT	0x04
+#define GLYF_REPEAT	0x08
+#define GLYF_X_SAME	0x10 /* or, with X_SHORT, positive */
+#define GLYF_Y_SAME	0x20
+#define GLYF_FLAG_RESV	0x80 /* a reserved bit: must be 0 */
+#define GLYF_HEADER	10
+#define COMP_WORDS	0x0001 /* composite glyph component flags */
+#define COMP_XY		0x0002 /* the arguments are an offset, not point numbers */
+#define COMP_SCALE	0x0008
+#define COMP_MORE	0x0020
+#define COMP_XY_SCALE	0x0040
+#define COMP_2X2	0x0080
+#define COMP_METRICS	0x0200 /* USE_MY_METRICS: the composite takes these metrics */
+#define COMP_SCALED_OFF 0x0800
+#define COMP_UNSCALED	0x1000
+#define COMP_RESV	0xe010 /* reserved bits: must be 0 */
+#define F2DOT14_ONE	0x4000 /* 1.0 in 2.14 fixed point */
 
 static u16 rd16(const u8 *p)
 {
@@ -261,45 +272,46 @@ static bool convert(struct ttf_outline *o, const s16 *x, const s16 *y, const u8 
 	return true;
 }
 
-bool ttf_glyph(const struct ttf_font *f, u32 g, struct ttf_outline *out)
+/* Glyph g's advance and left side bearing from hmtx (checked in ttf_open): glyphs past
+ * the last full metric share its advance and have their own bearing. */
+static void hmetrics(const struct ttf_font *f, u32 g, struct ttf_outline *o)
 {
-	s16 *xs = out ? out->raw_x : 0, *ys = out ? out->raw_y : 0;
-	u8 *fl = out ? out->raw_flags : 0;
-	u16 *ends = out ? out->raw_end : 0;
-	u32 off, len;
-
-	if (!f || !out || g >= f->num_glyphs || !locate(f, g, &off, &len))
-		return false;
 	u32 m = g < f->num_hmetrics ? g : f->num_hmetrics - 1u;
 	const u8 *hm = f->data + f->hmtx;
 
-	out->npoints = out->ncontours = 0;
-	out->advance = rd16(hm + 4 * m);
-	out->lsb = g < f->num_hmetrics
-		       ? (s16)rd16(hm + 4 * g + 2)
-		       : (s16)rd16(hm + 4 * f->num_hmetrics + 2 * (g - f->num_hmetrics));
-	if (len == 0)
-		return true; /* no outline */
-	if (len < GLYF_HEADER)
-		return false;
-	const u8 *p = f->data + off, *e = p + len;
-	s16 nc = (s16)rd16(p);
+	o->advance = rd16(hm + 4 * m);
+	o->lsb = g < f->num_hmetrics
+		     ? (s16)rd16(hm + 4 * g + 2)
+		     : (s16)rd16(hm + 4 * f->num_hmetrics + 2 * (g - f->num_hmetrics));
+}
 
-	if (nc < 0)
-		return false; /* composite: not yet */
-	if (nc > TTF_MAX_CONTOURS)
-		return false;
-	p += GLYF_HEADER;
-	if ((usize)(e - p) < 2u * (u32)nc + 2u)
-		return false;
-	u32 npts = 0;
+/* A glyph and its components read into the outline's working space: the points as stored
+ * (no implied points yet), components already moved into place. */
+struct load {
+	const struct ttf_font *f;
+	struct ttf_outline *o;
+	u32 npts, nc;	/* points and contours so far */
+	u32 components; /* components still allowed */
+};
 
-	for (s16 k = 0; k < nc; k++) {
-		ends[k] = rd16(p + 2 * k);
+/* A simple glyph's nc contours, from p (after the header) to e, added to ld. */
+static bool simple(struct load *ld, const u8 *p, const u8 *e, u32 nc)
+{
+	struct ttf_outline *o = ld->o;
+	u32 base = ld->npts, npts = 0;
+
+	if (nc > TTF_MAX_CONTOURS - ld->nc)
+		return false;
+	if ((usize)(e - p) < 2u * nc + 2u)
+		return false;
+	for (u32 k = 0; k < nc; k++) {
+		u32 end = rd16(p + 2 * k);
+
 		/* Each contour ends after the one before. */
-		if ((k > 0 && ends[k] <= ends[k - 1]) || ends[k] >= TTF_MAX_POINTS)
+		if ((k > 0 && end < npts) || base + end >= TTF_MAX_POINTS)
 			return false;
-		npts = ends[k] + 1u;
+		o->raw_end[ld->nc + k] = (u16)(base + end);
+		npts = end + 1u;
 	}
 	p += 2 * nc;
 	u32 ninstr = rd16(p);
@@ -308,6 +320,8 @@ bool ttf_glyph(const struct ttf_font *f, u32 g, struct ttf_outline *out)
 	if ((usize)(e - p) < ninstr)
 		return false;
 	p += ninstr; /* hinting instructions: not used */
+
+	u8 *fl = o->raw_flags + base;
 
 	/* Flags, with repeats. */
 	for (u32 i = 0; i < npts;) {
@@ -333,7 +347,7 @@ bool ttf_glyph(const struct ttf_font *f, u32 g, struct ttf_outline *out)
 	for (u32 axis = 0; axis < 2; axis++) {
 		u8 shrt = axis ? GLYF_Y_SHORT : GLYF_X_SHORT,
 		   same = axis ? GLYF_Y_SAME : GLYF_X_SAME;
-		s16 *v = axis ? ys : xs;
+		s16 *v = (axis ? o->raw_y : o->raw_x) + base;
 		s32 at = 0;
 
 		for (u32 i = 0; i < npts; i++) {
@@ -353,8 +367,166 @@ bool ttf_glyph(const struct ttf_font *f, u32 g, struct ttf_outline *out)
 			v[i] = (s16)at;
 		}
 	}
-	for (s16 k = 0; k < nc; k++)
-		if (!convert(out, xs, ys, fl, k ? ends[k - 1] + 1u : 0u, ends[k]))
+	ld->npts = base + npts;
+	ld->nc += nc;
+	return true;
+}
+
+/* v / 2^14 rounded to the nearest whole number (halves up), for F2Dot14 products. */
+static s64 f2dot14(s64 v)
+{
+	v += F2DOT14_ONE / 2;
+	return v >= 0 ? v / F2DOT14_ONE : -((-v + F2DOT14_ONE - 1) / F2DOT14_ONE);
+}
+
+static bool in_s16(s64 v)
+{
+	return v >= -32768 && v <= 32767;
+}
+
+static bool load_glyph(struct load *ld, u32 g, u32 depth, bool metrics);
+
+/*
+ * A composite glyph's components, from p (after the header) to e. Each names a glyph, a
+ * transform (none, one scale, an x and a y scale, or a 2x2 matrix, in F2Dot14) and where
+ * it goes: an offset, or a point of the glyph so far matched to a point of the component.
+ * Without either offset flag the offset is not scaled, as Microsoft's rasterizer does.
+ */
+static bool composite(struct load *ld, const u8 *p, const u8 *e, u32 depth, bool metrics)
+{
+	struct ttf_outline *o = ld->o;
+	u32 start = ld->npts;
+	u16 flags;
+
+	if (depth == TTF_MAX_DEPTH)
+		return false; /* too deep, or a glyph made of itself */
+	do {
+		if (ld->components == 0 || e - p < 4)
+			return false;
+		ld->components--;
+		flags = rd16(p);
+		u32 child = rd16(p + 2);
+
+		p += 4;
+		u32 nscale =
+		    !!(flags & COMP_SCALE) + !!(flags & COMP_XY_SCALE) + !!(flags & COMP_2X2);
+
+		if ((flags & COMP_RESV) || nscale > 1 ||
+		    ((flags & COMP_SCALED_OFF) && (flags & COMP_UNSCALED)))
+			return false;
+		u32 alen = flags & COMP_WORDS ? 4 : 2;
+		u32 slen = flags & COMP_SCALE ? 2 : flags & COMP_XY_SCALE ? 4 : nscale ? 8 : 0;
+
+		if ((usize)(e - p) < alen + slen)
+			return false;
+		s32 a1, a2;
+
+		if (flags & COMP_WORDS) {
+			a1 = rd16(p);
+			a2 = rd16(p + 2);
+			if (flags & COMP_XY) {
+				a1 = (s16)a1;
+				a2 = (s16)a2;
+			}
+		} else {
+			a1 = p[0];
+			a2 = p[1];
+			if (flags & COMP_XY) {
+				a1 = (s8)a1;
+				a2 = (s8)a2;
+			}
+		}
+		p += alen;
+		/* x' = xx x + yx y, y' = xy x + yy y (the file's order: xx, xy, yx, yy). */
+		s32 xx = F2DOT14_ONE, xy = 0, yx = 0, yy = F2DOT14_ONE;
+
+		if (flags & COMP_SCALE) {
+			xx = yy = (s16)rd16(p);
+		} else if (flags & COMP_XY_SCALE) {
+			xx = (s16)rd16(p);
+			yy = (s16)rd16(p + 2);
+		} else if (flags & COMP_2X2) {
+			xx = (s16)rd16(p);
+			xy = (s16)rd16(p + 2);
+			yx = (s16)rd16(p + 4);
+			yy = (s16)rd16(p + 6);
+		}
+		p += slen;
+
+		u32 base = ld->npts;
+
+		if (!load_glyph(ld, child, depth + 1, metrics && (flags & COMP_METRICS)))
+			return false;
+		for (u32 i = base; nscale && i < ld->npts; i++) {
+			s64 x = o->raw_x[i], y = o->raw_y[i];
+			s64 nx = f2dot14(xx * x + yx * y), ny = f2dot14(xy * x + yy * y);
+
+			if (!in_s16(nx) || !in_s16(ny))
+				return false;
+			o->raw_x[i] = (s16)nx;
+			o->raw_y[i] = (s16)ny;
+		}
+		s64 dx, dy;
+
+		if (flags & COMP_XY) {
+			dx = a1;
+			dy = a2;
+			if (flags & COMP_SCALED_OFF) {
+				dx = f2dot14((s64)xx * a1 + (s64)yx * a2);
+				dy = f2dot14((s64)xy * a1 + (s64)yy * a2);
+			}
+		} else {
+			/* Point a1 of the glyph so far onto point a2 of this component. */
+			if ((u32)a1 >= base - start || (u32)a2 >= ld->npts - base)
+				return false;
+			dx = (s64)o->raw_x[start + a1] - o->raw_x[base + a2];
+			dy = (s64)o->raw_y[start + a1] - o->raw_y[base + a2];
+		}
+		for (u32 i = base; (dx || dy) && i < ld->npts; i++) {
+			s64 x = o->raw_x[i] + dx, y = o->raw_y[i] + dy;
+
+			if (!in_s16(x) || !in_s16(y))
+				return false;
+			o->raw_x[i] = (s16)x;
+			o->raw_y[i] = (s16)y;
+		}
+	} while (flags & COMP_MORE);
+	/* Hinting instructions may follow (COMP_INSTR): not used. */
+	return true;
+}
+
+/* Glyph g into ld; its metrics into the outline too when metrics is set. */
+static bool load_glyph(struct load *ld, u32 g, u32 depth, bool metrics)
+{
+	u32 off, len;
+
+	if (g >= ld->f->num_glyphs || !locate(ld->f, g, &off, &len))
+		return false;
+	if (metrics)
+		hmetrics(ld->f, g, ld->o);
+	if (len == 0)
+		return true; /* no outline */
+	if (len < GLYF_HEADER)
+		return false;
+	const u8 *p = ld->f->data + off, *e = p + len;
+	s16 nc = (s16)rd16(p);
+
+	p += GLYF_HEADER;
+	return nc >= 0 ? simple(ld, p, e, (u32)nc) : composite(ld, p, e, depth, metrics);
+}
+
+bool ttf_glyph(const struct ttf_font *f, u32 g, struct ttf_outline *out)
+{
+	if (!f || !out)
+		return false;
+	struct load ld = {f, out, 0, 0, TTF_MAX_COMPONENTS};
+
+	out->npoints = out->ncontours = 0;
+	if (!load_glyph(&ld, g, 0, true))
+		return false;
+	for (u32 k = 0; k < ld.nc; k++)
+		if (!convert(out, out->raw_x, out->raw_y, out->raw_flags,
+			     k ? out->raw_end[k - 1] + 1u : 0u, out->raw_end[k]))
 			return false;
 	return true;
 }

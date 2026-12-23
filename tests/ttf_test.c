@@ -5,7 +5,8 @@
  *
  * Host tests for the TrueType reader (lib/ttf.c), run by tests/ttf_test.sh: the fixture
  * font from tests/ttf_fixture.py (curves with implied points, a contour of only control
- * points, one starting with a control point, empty and composite glyphs, short loca), the
+ * points, one starting with a control point, an empty glyph, composite glyphs moved,
+ * scaled, mirrored, turned, nested and placed by points, and broken ones; short loca), the
  * Wyrm OS fonts from tools/mkfont.c against fontTools' reading of them (long loca), and
  * fuzzing: every shortened copy of the fixture and thousands of randomly changed copies
  * of both, each read in full; under the sanitizers no read may leave the file.
@@ -79,12 +80,52 @@ static void expect(const struct ttf_font *f, u32 c, const char *want, u16 adv)
 	check(o.advance == adv, "advance");
 }
 
+/* The fixture's composite glyphs, from U+0100 on; advances 600 + 10 per glyph number. */
+static void test_composites(const struct ttf_font *f)
+{
+	expect(f, 0x100, "0,0,1 500,700,1 1000,0,1", 660);
+	/* tri moved by (100, -50); curve halved, then moved by (300, 0), not scaled. */
+	expect(f, 0x101,
+	       "100,-50,1 600,650,1 1100,-50,1 | 300,0,1 300,250,0 425,375,1 550,500,0 800,500,1",
+	       670);
+	/* Mirrored and moved back; USE_MY_METRICS takes tri's advance. */
+	expect(f, 0x102, "1000,0,1 500,700,1 0,0,1", 620);
+	/* ring 1.5 wide and half as high, its implied points worked out after scaling. */
+	expect(f, 0x103, "0,25,1 0,0,0 75,0,1 150,0,0 150,25,1 150,50,0 75,50,1 0,50,0", 690);
+	/* Nested: comp moved by (10, 20); "moved" halved with its offset (100, 100) halved
+	 * too, the implied point between (200, 175) and (325, 300) found after it all. */
+	expect(f, 0x104,
+	       "10,20,1 510,720,1 1010,20,1 | 100,25,1 350,375,1 600,25,1 | 200,50,1 200,175,0 "
+	       "262,237,1 325,300,0 450,300,1",
+	       700);
+	/* ring's point 0 put on tri's point 1, (500, 700). */
+	expect(f, 0x105,
+	       "0,0,1 500,700,1 1000,0,1 | 500,750,1 500,700,0 550,700,1 600,700,0 600,750,1 "
+	       "600,800,0 550,800,1 500,800,0",
+	       710);
+	check(!ttf_glyph(f, ttf_glyph_index(f, 0x106), &o), "glyph made of itself refused");
+	/* Turned a quarter: x' = -y, y' = x. */
+	expect(f, 0x107, "0,0,1 -700,500,1 0,1000,1", 730);
+	/* Halved, halves rounded up: -2.5 to -2, -0.5 to 0, -4.5 to -4. */
+	expect(f, 0x108, "5,5,1 10,0,1 0,0,0 | -2,-2,1 0,-4,1 -4,-4,1", 740);
+	check(!ttf_glyph(f, ttf_glyph_index(f, 0x109), &o),
+	      "point matched past the glyph so far refused");
+	/* deepK holds deep(K-1) moved by (1, 0), deep1 holds tri: 8 composites deep reads,
+	 * 9 is refused. */
+	expect(f, 0x111, "7,0,1 507,700,1 1007,0,1", 830);
+	check(!ttf_glyph(f, ttf_glyph_index(f, 0x112), &o), "composites nested too deep refused");
+	/* 31 x 32 + 31 = 1023 components read; 32 x 32 + 32 = 1056 refused. */
+	check(ttf_glyph(f, ttf_glyph_index(f, 0x114), &o) && o.npoints == 0 && o.advance == 860,
+	      "1023 components read");
+	check(!ttf_glyph(f, ttf_glyph_index(f, 0x115), &o), "1056 components refused");
+}
+
 static void test_fixture(const unsigned char *d, size_t len)
 {
 	struct ttf_font f;
 
 	check(ttf_open(&f, d, len), "fixture opens");
-	check(f.num_glyphs == 7 && f.units_per_em == 1000 && !f.long_loca, "fixture header");
+	check(f.num_glyphs == 28 && f.units_per_em == 1000 && !f.long_loca, "fixture header");
 	check(f.ascent == 800 && f.descent == -200, "fixture line metrics");
 	/* .notdef, space, tri, curve, ring, offstart, comp: advances 600 + 10 each. */
 	check(ttf_glyph_index(&f, 'A') == 2 && ttf_glyph_index(&f, 'b') == 2 &&
@@ -102,9 +143,9 @@ static void test_fixture(const unsigned char *d, size_t len)
 	expect(&f, 'D', "10,10,1 20,0,1 0,0,0 | -5,-5,1 -1,-9,1 -9,-9,1", 650);
 	check(ttf_glyph(&f, 1, &o) && o.npoints == 0 && o.ncontours == 0 && o.advance == 610,
 	      "space: no outline");
-	check(!ttf_glyph(&f, 6, &o), "composite glyph refused (not read yet)");
-	check(!ttf_glyph(&f, 7, &o) && !ttf_glyph(&f, 0xffffffffu, &o),
+	check(!ttf_glyph(&f, 28, &o) && !ttf_glyph(&f, 0xffffffffu, &o),
 	      "bad glyph numbers refused");
+	test_composites(&f);
 }
 
 /* Our own font against fontTools' points: lines "code advance npoints x,y,on ... | ...". */
@@ -226,12 +267,16 @@ static void test_alone(const unsigned char *d, size_t len)
 					  (u32)l[4 * g + 6] << 8 | l[4 * g + 7]
 				    : 2u * ((u32)l[2 * g + 2] << 8 | l[2 * g + 3]);
 		bool in_font = ttf_glyph(&f, g, &whole);
+		/* Alone, a composite glyph's components are itself or past the last glyph. */
+		bool comp = b - a >= 2 && (d[f.glyf + a] & 0x80);
 
 		for (u32 n = 0; n <= b - a; n++)
 			(void)read_alone(d + f.glyf + a, n, &o);
 		snprintf(what, sizeof(what), "glyph %u read alone differs", g);
-		check(read_alone(d + f.glyf + a, b - a, &o) == in_font &&
-			  (!in_font || !strcmp(text(&o), text(&whole))),
+		bool alone = read_alone(d + f.glyf + a, b - a, &o);
+
+		check(comp ? !alone
+			   : alone == in_font && (!in_font || !strcmp(text(&o), text(&whole))),
 		      what);
 	}
 	/* Three points, on the curve, every coordinate the same as before (no bytes): with
