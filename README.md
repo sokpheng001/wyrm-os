@@ -44,6 +44,9 @@ kwan, oda, sokpheng001 (see [AUTHORS](AUTHORS))
 
 ## Licence
 
+Wyrm OS is sponsored by Kim Enterprise. The idea was proposed by Kim Enterprise in 2024,
+and development began in 2025.
+
 Copyright © 2025 Kim Enterprise. All rights reserved. Wyrm OS is free of charge: anyone
 may download, use and share unchanged copies for free; changing or selling it needs
 Kim Enterprise's permission. See [LICENSE](LICENSE). The Wyrm OS fonts are the exception: they are
