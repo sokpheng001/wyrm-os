@@ -14,6 +14,7 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ## [Unreleased]
 
 ### Fixed
+- `tests/outline_test.c` did not build on the CI's Linux (glibc's strict C17 mode has no `M_PI`); it now defines pi itself
 - The back buffer's host test did not link after the console started using Wyrm Sans: it builds `kernel/fbcon.c` but not the stroke font. It now builds `lib/stroke.c` and `lib/stroke_font.c` too
 - `tools/mkstroke.c` did not build on the CI's Linux (glibc's strict C17 mode has no `M_PI`). It now uses no maths library at all: its own sine, logarithm and exponential series made only of the four basic operations, which every IEEE 754 host rounds the same way, built with `-ffp-contract=off`. Hosts' own `sin`, `cos` and `pow` can differ in the last bit and move a point that rounds at a half, which would make the check that `lib/stroke_font.c` is up to date fail on one host and pass on another
 - The `virt-appwin` boot run failed on the CI's slower machine: its four commands were typed at once while a program ran, the keyboard's queue overflowed and letters went missing ("run" arrived as "ru"). Each command is now typed only after the one before has had time to finish; every check stays the same

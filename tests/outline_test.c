@@ -19,8 +19,10 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define W 96
-#define H 96
+#define W	96
+#define H	96
+/* pi: glibc's strict C17 mode has no M_PI. */
+#define TEST_PI 3.14159265358979323846
 
 static int failures;
 static u8 alpha[W * H], ref[W * H];
@@ -140,10 +142,10 @@ static void test_shapes(void)
 	check(labs(total(alpha) - 800L * 255) <= 255, "triangle area");
 	/* Circle of radius 30 from 8 quadratic arcs (control points at r / cos 22.5). */
 	start();
-	double r = 30, rc = r / cos(M_PI / 8);
+	double r = 30, rc = r / cos(TEST_PI / 8);
 
 	for (int k = 0; k < 8; k++) {
-		double a = k * M_PI / 4, b = a + M_PI / 8;
+		double a = k * TEST_PI / 4, b = a + TEST_PI / 8;
 
 		pt(40 + (s32)lround(r * cos(a)), 40 + (s32)lround(r * sin(a)), 1);
 		pt(40 + (s32)lround(rc * cos(b)), 40 + (s32)lround(rc * sin(b)), 0);
@@ -174,7 +176,7 @@ static void test_shapes(void)
 	}
 	if (fabs(area - want) / want >= 0.01)
 		printf("outline_test: circle area %.1f, exact %.1f\n", area, want);
-	check(fabs(area - want) / want < 0.01 && fabs(want - M_PI * r * r) / want < 0.02,
+	check(fabs(area - want) / want < 0.01 && fabs(want - TEST_PI * r * r) / want < 0.02,
 	      "circle of curves within 1% of its exact area");
 }
 
