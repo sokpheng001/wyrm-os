@@ -40,7 +40,7 @@ echo_cmd = @printf '  %-7s %s\n' $(1) $(2);
 endif
 
 # Files checked by format / check-format (every board).
-FMT_FILES := $(shell find arch board boot kernel drivers fs lib include tests tools \
+FMT_FILES := $(shell find arch board boot kernel drivers fs lib include tests tools user \
 		-type f \( -name '*.c' -o -name '*.h' \) 2>/dev/null | sort)
 
 # Compiler hardening for the kernels of every board (docs/SECURITY.md):
@@ -70,9 +70,20 @@ DISK_TAIL    := 3
 # User programs stored on the disk (user/README.md): user/<arch>/<name>.S is assembled
 # and turned into the flat binary $(BUILD_DIR)/user/<NAME>.BIN, an upper-case 8.3 name.
 # Recursive (=): BUILD_DIR is only set once the board's rules are read.
+# user/c/<name>.c (both architectures) is compiled with the start code
+# user/rt/start-<arch>.S and linked by user/rt/user.ld into the same kind of binary.
 USER_SRCS  := $(sort $(wildcard user/$(ARCH)/*.S))
+USER_C_SRCS := $(sort $(wildcard user/c/*.c))
+USER_START := user/rt/start-$(ARCH).S
 user_bin    = $(BUILD_DIR)/user/$(shell echo '$(basename $(notdir $(1)))' | tr 'a-z' 'A-Z').BIN
-USER_BINS   = $(foreach s,$(USER_SRCS),$(call user_bin,$(s)))
+USER_BINS   = $(foreach s,$(USER_SRCS) $(USER_C_SRCS),$(call user_bin,$(s)))
+# C user programs: position-independent (PC-relative addresses), no stack canary (its
+# guard would have to be writable data, which a program does not have), and the
+# kernel's other hardening and warning flags. CPU flags come from the board's rules.
+USER_C_FLAGS = -std=c17 -ffreestanding -fno-builtin -fPIE -fno-stack-protector \
+	       -ftrivial-auto-var-init=zero -fno-strict-overflow -fno-delete-null-pointer-checks \
+	       -Wformat=2 -Wvla -O2 -Wall -Wextra -Werror -ffile-prefix-map=$(CURDIR)=. \
+	       -Iinclude -Iuser/rt -MMD -MP $(CFLAGS_EXTRA)
 DISK_FILES  = $(sort $(wildcard tests/disk/*.TXT)) $(USER_BINS)
 
 $(MKFAT32): tests/mkfat32.c
@@ -263,7 +274,26 @@ $(call user_bin,$(1)): $(1)
 	$$(Q)$$(OBJCOPY) -O binary -j .text $$(@:.BIN=.S.o) $$@
 endef
 $(foreach s,$(USER_SRCS),$(eval $(call user_rule,$(s))))
--include $(USER_BINS:.BIN=.S.d)
+
+# C programs: compiled for the board's CPU, linked at 0 with the start code first.
+define user_c_rule
+$(call user_bin,$(1)): $(1) $(USER_START) user/rt/user.ld
+	$$(call echo_cmd,CC,$(1))
+	$$(Q)mkdir -p $$(dir $$@)
+	$$(Q)$$(CC) $$(USER_C_FLAGS) $$(CPUFLAGS) -fno-tree-loop-distribute-patterns -MT $$@ \
+		-c $(1) -o $$(@:.BIN=.c.o)
+	$$(Q)$$(CC) $$(USER_C_FLAGS) $$(CPUFLAGS) -D__ASSEMBLY__ -MT $$@ -c $(USER_START) \
+		-o $$(@:.BIN=.start.o)
+	$$(call echo_cmd,LD,$$@)
+	$$(Q)$$(CC) -nostdlib -static -no-pie -Wl,--build-id=none -Wl,--fatal-warnings \
+		-Wl,-z,noexecstack -T user/rt/user.ld -o $$(@:.BIN=.elf) $$(@:.BIN=.start.o) \
+		$$(@:.BIN=.c.o) -lgcc
+	$$(Q)$$(OBJCOPY) -O binary -j .text $$(@:.BIN=.elf) $$@
+endef
+ifeq ($(ARCH),aarch64)
+$(foreach s,$(USER_C_SRCS),$(eval $(call user_c_rule,$(s))))
+endif
+-include $(USER_BINS:.BIN=.S.d) $(USER_BINS:.BIN=.c.d) $(USER_BINS:.BIN=.start.d)
 
 $(BUILD_DIR)/qemu.dtb: $(QEMU_DTS)
 	$(call echo_cmd,DTC,$@)

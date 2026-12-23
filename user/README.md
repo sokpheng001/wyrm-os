@@ -20,6 +20,14 @@ system call instruction (numbers in `include/syscall.h`):
   (arguments in `rdi`, `rsi`, `rdx`, `r10`, `r8`, `r9`; `rcx` and `r11` are lost). Linked by
   `ld.lld` straight into a flat binary.
 
+Programs can also be written in C: `user/c/<name>.c` is built for both architectures with
+the start code `user/rt/start-<arch>.S` (it calls `long main(long arg)` and exits with its
+result) and linked by `user/rt/user.ld` into the same kind of flat binary, `_start` first.
+`user/rt/wyrm.h` has the system calls as inline functions. A C program is compiled
+position-independent, with the kernel's warnings and hardening flags except the stack
+canary, and may hold only code, constants and its stack: its pages are read-only, so the
+link fails if it has writable data or a table of addresses the loader would have to fix.
+
 Programs can keep data secret with the kernel's key store (`SYS_KEY_NEW`, `SYS_KEY_SEAL`,
 `SYS_KEY_OPEN`, `SYS_KEY_DESTROY`): the key stays in the kernel and the program holds a handle.
 Sealing works in place in a buffer on the program's stack: the data starts 12 bytes in (after
@@ -51,6 +59,8 @@ Programs:
 
 - `hello.S` (`HELLO.BIN`, both architectures): prints a greeting and exits with its argument
   plus one.
+- `c/chello.c` (`CHELLO.BIN`, both architectures): the first C program; prints a greeting,
+  its argument times six and a word chosen by a switch, and exits with its argument plus two.
 - `window.S` (`WINDOW.BIN`, both architectures): opens a window, draws a bar, a line of
   text and an 8x8 picture in it, checks that a handle it was not given and pictures outside
   its memory are refused, and with an argument N waits

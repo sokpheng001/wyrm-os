@@ -147,7 +147,23 @@ $(call user_bin,$(1)): $(1)
 		-o $$@ $$(@:.BIN=.S.o)
 endef
 $(foreach s,$(USER_SRCS),$(eval $(call user_rule,$(s))))
--include $(USER_BINS:.BIN=.S.d)
+
+# C programs (user/c/): compiled by clang for x86_64, linked by ld.lld at 0 with the
+# start code first (user/rt/user.ld) straight into a flat binary.
+define user_c_rule
+$(call user_bin,$(1)): $(1) $(USER_START) user/rt/user.ld
+	$$(call echo_cmd,CC,$(1))
+	$$(Q)mkdir -p $$(dir $$@)
+	$$(Q)$$(CLANG) -target x86_64-unknown-elf $$(USER_C_FLAGS) -mgeneral-regs-only -MT $$@ \
+		-c $(1) -o $$(@:.BIN=.c.o)
+	$$(Q)$$(CLANG) -target x86_64-unknown-elf $$(USER_C_FLAGS) -D__ASSEMBLY__ -MT $$@ \
+		-c $(USER_START) -o $$(@:.BIN=.start.o)
+	$$(call echo_cmd,LD,$$@)
+	$$(Q)$$(LD_LLD) -nostdlib -static --build-id=none --fatal-warnings -T user/rt/user.ld \
+		--oformat=binary -o $$@ $$(@:.BIN=.start.o) $$(@:.BIN=.c.o)
+endef
+$(foreach s,$(USER_C_SRCS),$(eval $(call user_c_rule,$(s))))
+-include $(USER_BINS:.BIN=.S.d) $(USER_BINS:.BIN=.c.d) $(USER_BINS:.BIN=.start.d)
 
 $(DISK): $(MKFAT32) $(DISK_FILES)
 	$(call echo_cmd,MKFAT32,$@)
