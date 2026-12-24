@@ -11,6 +11,7 @@
  */
 
 #include "wm.h"
+#include "lib/glass.h"
 #include "lib/stroke.h"
 #include "pointer.h"
 
@@ -39,6 +40,7 @@ void wm_init(struct wm *wm, struct gfx_surface *surface, u32 desktop)
 	wm->drag_id = 0;
 	wm->close_id = 0;
 	wm->wallpaper = NULL;
+	wm->glass = NULL;
 	for (u32 i = 0; i < WM_MAX_WINDOWS; i++)
 		wm->slots[i].id = 0;
 }
@@ -146,6 +148,12 @@ static void button(struct gfx_surface *s, struct gfx_rect clip, s32 x, s32 y, u3
 		}
 }
 
+/* A picture usable under the whole surface: set, with pixels, and the surface's size. */
+static bool fits(const struct wm *wm, const struct gfx_surface *p)
+{
+	return p && p->pixels && p->width == wm->surface->width && p->height == wm->surface->height;
+}
+
 static void draw_window(struct wm *wm, const struct wm_window *w, struct gfx_rect clip)
 {
 	struct gfx_surface *s = wm->surface;
@@ -159,8 +167,17 @@ static void draw_window(struct wm *wm, const struct wm_window *w, struct gfx_rec
 	clip = gfx_rect_intersect(clip, f);
 	if (gfx_rect_empty(clip))
 		return;
-	fill_round(s, clip, f, radius, t->line);
-	fill_round(s, clip, inner, radius - WM_BORDER, t->surface);
+	if (fits(wm, wm->glass)) {
+		/* Glass: the blurred wallpaper under the window, tinted, with the bright edge
+		 * as the frame line and the highlight along the top (docs/DESIGN.md). */
+		struct glass_look gl;
+
+		glass_look_for(t->dark, &gl);
+		glass_panel(s, clip, f, radius, wm->glass, &gl);
+	} else {
+		fill_round(s, clip, f, radius, t->line);
+		fill_round(s, clip, inner, radius - WM_BORDER, t->surface);
+	}
 	struct gfx_rect line = {inner.x, f.y + WM_TITLE_H - 1, inner.w, 1};
 
 	gfx_fill_rect(s, clip, line, t->line);
@@ -225,8 +242,7 @@ void wm_draw(struct wm *wm, struct gfx_rect area)
 		return;
 	const struct gfx_surface *wp = wm->wallpaper;
 
-	if (wp && wp->pixels && wp->width == wm->surface->width &&
-	    wp->height == wm->surface->height)
+	if (fits(wm, wp))
 		gfx_blit(wm->surface, clip, 0, 0, wp, gfx_surface_rect(wp));
 	else
 		gfx_fill_rect(wm->surface, clip, clip, wm->desktop);
@@ -391,6 +407,18 @@ static void move_top(struct wm *wm, struct gfx_rect old, struct gfx_rect now)
 
 	for (u32 i = 0; i < 4; i++)
 		wm_draw(wm, gfx_rect_intersect(corners[i], kept));
+	if (fits(wm, wm->glass)) {
+		/* Glass shows what lies under its new place: the frame and title bar are drawn
+		 * again; only the content's pixels could move along. */
+		const struct gfx_rect chrome[4] = {
+		    {now.x, now.y, now.w, WM_TITLE_H},
+		    {now.x, now.y, WM_BORDER, now.h},
+		    {now.x + now.w - WM_BORDER, now.y, WM_BORDER, now.h},
+		    {now.x, now.y + now.h - WM_BORDER, now.w, WM_BORDER}};
+
+		for (u32 i = 0; i < 4; i++)
+			wm_draw(wm, gfx_rect_intersect(chrome[i], kept));
+	}
 	show(wm, old);
 	show(wm, now);
 }

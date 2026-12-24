@@ -241,6 +241,10 @@ fi
 wall() {
     build/host/wallpaper_test --pixel "$@"
 }
+# glass W H light|dark X Y fill|edge: a pixel of a window's glass frame or title bar.
+glass() {
+    build/host/wallpaper_test --glass "$@"
+}
 
 # The reference screens are drawn on the host by the same console code (fbcon_test).
 if ! sh tests/fbcon_test.sh > "$LOG_DIR/fbcon-build.log" 2>&1; then
@@ -1373,7 +1377,8 @@ for run in $RUNS; do
         screen_pixels="5,5=$(wall $sw $sh_ light 5 5)
             $((sw / 2)),$((sh_ - 8))=$(wall $sw $sh_ light $((sw / 2)) $((sh_ - 8)))
             $((sw - 6)),400=$(wall $sw $sh_ light $((sw - 6)) 400)
-            $((sw / 2)),40=c4c4ce 38,56=e5484d 150,50=f4f4f7
+            $((sw / 2)),40=$(glass $sw $sh_ light $((sw / 2)) 40 edge) 38,56=e5484d
+            150,50=$(glass $sw $sh_ light 150 50 fill)
             $((sw / 2)),$((sh_ - 28))=$CONSOLE_BG 21,78=d0d0d0 23,78=$CONSOLE_BG
             25,94=d0d0d0 21,94=$CONSOLE_BG"
         timeout=$((timeout + 5))
@@ -1395,8 +1400,9 @@ for run in $RUNS; do
             "appearance: unknown setting or value (try help)" "${SHELL_PROMPT}appearance" \
             "$look")
         screen_pixels="5,5=$(wall 1280 800 dark 5 5) 640,792=$(wall 1280 800 dark 640 792)
-            1274,400=$(wall 1280 800 dark 1274 400) 640,40=464a5a
-            150,50=2a2d38 23,43=2a2d38 38,56=e5484d 640,772=$CONSOLE_BG"
+            1274,400=$(wall 1280 800 dark 1274 400) 640,40=$(glass 1280 800 dark 640 40 edge)
+            150,50=$(glass 1280 800 dark 150 50 fill) 23,43=$(glass 1280 800 dark 23 43 fill)
+            38,56=e5484d 640,772=$CONSOLE_BG"
         timeout=$((timeout + 15))
         ;;
     daytime)
@@ -1414,7 +1420,8 @@ for run in $RUNS; do
             "Appearance: mode time (dark now), accent blue, corners round, font sans" \
             "Appearance: light now (by time of day)")
         screen_pixels="5,5=$(wall 1280 800 light 5 5) 640,792=$(wall 1280 800 light 640 792)
-            640,40=c4c4ce 150,50=f4f4f7 38,56=e5484d"
+            640,40=$(glass 1280 800 light 640 40 edge) 150,50=$(glass 1280 800 light 150 50 fill)
+            38,56=e5484d"
         timeout=$((timeout + 45))
         ;;
     windows)
@@ -1436,7 +1443,8 @@ for run in $RUNS; do
         expect=$(printf '%s\n' "$expect" "$(first_program_expect pc)" \
             "${SHELL_PROMPT}desktop" "Desktop: the console is in a window, 66x35 characters" \
             "${SHELL_PROMPT}about" "${SHELL_PROMPT}echo focus back" "focus back")
-        screen_pixels="1000,405=f4f4f7 1000,400=c4c4ce 1000,552=ffffff
+        screen_pixels="1000,405=$(glass 1280 800 light 1000 405 fill)
+            1000,400=$(glass 1280 800 light 1000 400 edge) 1000,552=ffffff
             1000,150=$(wall 1280 800 light 1000 150)
             816,500=$CONSOLE_BG"
         timeout=$((timeout + 15))
@@ -1466,7 +1474,7 @@ for run in $RUNS; do
             "${SHELL_PROMPT}run -w WINDOW.BIN" "WINDOW.BIN: window open" \
             "[WINDOW.BIN exited with code 0]" "${SHELL_PROMPT}run -w WINDOW.BIN 100000000" \
             "WINDOW.BIN: waiting")
-        screen_pixels="$((wx + 300)),125=f4f4f7 $((cx + 100)),$((cy + 3))=2f5fa0
+        screen_pixels="$((wx + 300)),125=$(glass $sw $sh_ light $((wx + 300)) 125 fill) $((cx + 100)),$((cy + 3))=2f5fa0
             $((cx + 300)),$((cy + 100))=ffffff $((cx + 16)),$((cy + 30))=1c1c24
             $((cx + 18)),$((cy + 30))=ffffff $((sw - 6)),400=$(wall $sw $sh_ light $((sw - 6)) 400)
             $((cx + 300)),$((cy + 30))=e5484d $((cx + 301)),$((cy + 30))=3fb06b
@@ -1505,7 +1513,7 @@ for run in $RUNS; do
             "Appearance: mode light, accent blue, corners round, font sans" \
             "Appearance: mode light, accent blue, corners round, font SANS.TTF (added)" \
             "fonts: SANS.TTF sample shown, $inked pixels inked")
-        screen_pixels="$((wx + 300)),125=f4f4f7 $((cx + 4)),$((cy + 4))=ffffff
+        screen_pixels="$((wx + 300)),125=$(glass $sw $sh_ light $((wx + 300)) 125 fill) $((cx + 4)),$((cy + 4))=ffffff
             $((cx + 630)),$((cy + 190))=ffffff
             $((sw - 6)),400=$(wall $sw $sh_ light $((sw - 6)) 400)"
         timeout=$((timeout + 20))

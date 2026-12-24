@@ -9,9 +9,11 @@
  * towards the horizon, the near hills must cover the bottom row, the sun and moon must sit
  * where they belong with smooth edges, the night must be darker and have stars; bad sizes
  * are refused. Usage: wallpaper_test [day.ppm night.ppm] (pictures to look at), or
- * wallpaper_test --pixel W H light|dark X Y (prints one pixel as rrggbb, for the boot test).
+ * wallpaper_test --pixel W H light|dark X Y (prints one pixel as rrggbb, for the boot test),
+ * or wallpaper_test --glass W H light|dark X Y fill|edge (the same for the desktop's glass).
  */
 
+#include "lib/glass.h"
 #include "lib/wallpaper.h"
 
 #include <stdio.h>
@@ -232,8 +234,38 @@ static void picture(const char *path, bool dark)
 	fclose(f);
 }
 
+/* The desktop's glass at pixel x, y of a w x h screen (kernel/console.c: the wallpaper
+ * blurred with radius 16; kernel/wm.c: the look's tint, and for "edge" the frame line). */
+#define DESKTOP_BLUR 16
+static int glass_pixel(char **argv)
+{
+	u32 w = (u32)atoi(argv[2]), h = (u32)atoi(argv[3]), x = (u32)atoi(argv[5]),
+	    y = (u32)atoi(argv[6]);
+	bool dark = strcmp(argv[4], "dark") == 0;
+
+	if (w > MAXW || h > MAXH || x >= w || y >= h)
+		return 1;
+
+	static u32 work[GLASS_BLUR_WORK(MAXW, MAXH)];
+	struct gfx_surface s = {pix, w, h, w};
+	struct glass_look l;
+
+	if (!wallpaper_draw(&s, dark) ||
+	    !glass_blur(&s, DESKTOP_BLUR, work, sizeof(work) / sizeof(work[0])))
+		return 1;
+	glass_look_for(dark, &l);
+	u32 c = glass_mix(pix[(usize)y * w + x], l.tint, l.tint_alpha);
+
+	if (strcmp(argv[7], "edge") == 0)
+		c = glass_mix(c, l.edge, l.edge_alpha);
+	printf("%06x\n", c);
+	return 0;
+}
+
 int main(int argc, char **argv)
 {
+	if (argc == 8 && strcmp(argv[1], "--glass") == 0)
+		return glass_pixel(argv);
 	if (argc == 7 && strcmp(argv[1], "--pixel") == 0) {
 		printf("%06x\n", wallpaper_pixel((u32)atoi(argv[2]), (u32)atoi(argv[3]),
 						 strcmp(argv[4], "dark") == 0, (u32)atoi(argv[5]),

@@ -19,7 +19,7 @@ if ! echo 'int main(void){return 0;}' | $HOSTCC $SAN -x c - -o "$OUT/san_probe" 
 fi
 
 $HOSTCC -std=c17 -O1 -g -Wall -Wextra -Werror -ffreestanding $SAN -Iinclude \
-    tests/wm_test.c kernel/wm.c lib/gfx.c lib/gfx_text.c lib/font.c lib/stroke.c lib/stroke_font.c lib/theme.c \
+    tests/wm_test.c kernel/wm.c lib/glass.c lib/gfx.c lib/gfx_text.c lib/font.c lib/stroke.c lib/stroke_font.c lib/theme.c \
     lib/fonttext.c lib/fontout.c lib/outline.c lib/ttf.c -o "$OUT/wm_test"
 # Wyrm Sans as a TrueType file, for titles in an added font.
 SRC="tools/mkfont.c lib/stroke.c lib/stroke_font.c lib/gfx.c"

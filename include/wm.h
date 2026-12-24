@@ -78,6 +78,9 @@ struct wm {
 	/* The wallpaper, drawn where no window is instead of the desktop colour when it is
 	 * set and the surface's size (NULL: the colour). */
 	const struct gfx_surface *wallpaper;
+	/* The wallpaper blurred (lib/glass.c): when it is set and the surface's size, window
+	 * frames and title bars are glass showing it, tinted for the look (NULL: solid). */
+	const struct gfx_surface *glass;
 };
 
 /* Start with no windows on surface, the desktop in colour desktop, windows in the

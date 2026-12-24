@@ -17,6 +17,7 @@
 #include "lib/clock.h"
 #include "lib/cursor.h"
 #include "lib/kprintf.h"
+#include "lib/glass.h"
 #include "lib/wallpaper.h"
 #include "pointer.h"
 #include "version.h"
@@ -60,6 +61,11 @@ static struct gfx_surface desk;
  * (wall_dark) and again only when light or dark changes. */
 static struct gfx_surface wall;
 static bool wall_dark;
+/* The wallpaper blurred once for glass (lib/glass.c), redrawn with it; and the blur's
+ * working space. */
+#define DESKTOP_BLUR 16 /* blur radius in pixels: close to a Gaussian of sigma 16.5 */
+static struct gfx_surface blurred;
+static u32 *blur_work;
 static struct fb win_fb; /* the console window's content */
 static u32 win_id;
 static bool desktop_on;
@@ -333,6 +339,22 @@ static void apply_look(void)
 	wm_set_theme(&wm, &t);
 }
 
+/* Draw the wallpaper for dark into wall and, when there is room for it, its blurred copy.
+ * Interrupts on: this takes a while. True if the wallpaper was drawn. */
+static bool draw_walls(bool dark)
+{
+	if (!wallpaper_draw(&wall, dark))
+		return false;
+	if (blurred.pixels) {
+		for (usize i = 0; i < (usize)wall.width * wall.height; i++)
+			blurred.pixels[i] = wall.pixels[i];
+		if (!glass_blur(&blurred, DESKTOP_BLUR, blur_work,
+				GLASS_BLUR_WORK(wall.width, wall.height)))
+			return false;
+	}
+	return true;
+}
+
 /*
  * Draw the wallpaper again if the look in effect is not the one it shows. Called with
  * interrupts on and the lock not held: drawing a large screen takes a while on a small
@@ -350,12 +372,14 @@ static void wall_follow(void)
 	unsigned long flags = arch_irq_save();
 
 	wm.wallpaper = NULL;
+	wm.glass = NULL;
 	arch_irq_restore(flags);
-	if (!wallpaper_draw(&wall, t.dark))
+	if (!draw_walls(t.dark))
 		return;
 	flags = arch_irq_save();
 	wall_dark = t.dark;
 	wm.wallpaper = &wall;
+	wm.glass = blurred.pixels ? &blurred : NULL;
 	apply_look();
 	show();
 	arch_irq_restore(flags);
@@ -524,12 +548,27 @@ bool console_desktop(void)
 
 		resolve_look(&t);
 		if (wp) {
+			/* The blurred copy: glass needs it, the wallpaper does not. */
+			u32 *bp = kmalloc((usize)sw * sh * FB_BYTES_PER_PIXEL);
+
+			blur_work = bp ? kmalloc(GLASS_BLUR_WORK(sw, sh) * sizeof(u32)) : NULL;
+			if (bp && blur_work) {
+				blurred = (struct gfx_surface){bp, sw, sh, sw};
+			} else {
+				kfree(bp);
+				kfree(blur_work);
+				blur_work = NULL;
+			}
 			wall = (struct gfx_surface){wp, sw, sh, sw};
-			if (wallpaper_draw(&wall, t.dark)) {
+			if (draw_walls(t.dark)) {
 				wall_dark = t.dark;
 			} else {
 				kfree(wp);
+				kfree(blurred.pixels);
+				kfree(blur_work);
 				wall.pixels = NULL;
+				blurred.pixels = NULL;
+				blur_work = NULL;
 			}
 		}
 	}
@@ -543,6 +582,8 @@ bool console_desktop(void)
 	wm_init(&wm, &desk, DESKTOP_COLOR);
 	if (wall.pixels)
 		wm.wallpaper = &wall;
+	if (blurred.pixels)
+		wm.glass = &blurred;
 	apply_look(); /* nobody is told yet: the whole desktop is drawn below */
 	if (!fbcon_init(&screen, &win_fb, cells, ncells) ||
 	    !(win_id = wm_open(&wm, frame, "Console", pixels))) {

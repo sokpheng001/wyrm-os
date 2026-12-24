@@ -11,6 +11,7 @@
 
 #include "pointer.h"
 #include "wm.h"
+#include "lib/glass.h"
 
 int puts(const char *s);
 int printf(const char *fmt, ...);
@@ -821,6 +822,90 @@ static void test_wallpaper(void)
 	check(guards_intact(), "wallpaper: a wrong size drawn outside the surface");
 }
 
+/* Glass frames (wm.glass): the title bar shows the blurred picture tinted for the look,
+ * the frame line is the bright edge, the content is unchanged, and dragging the top window
+ * (which moves its pixels) gives the same picture as a full redraw. */
+static void test_glass(void)
+{
+	static struct wm wm;
+	static u32 wall[SW * SH], blur[SW * SH], plain[SW * SH];
+	struct gfx_rect whole = {0, 0, SW, SH};
+	struct gfx_rect frames[2] = {{20, 15, 150, 110}, {58, 60, 190, 105}};
+	u32 ids[2];
+
+	for (u32 i = 0; i < SW * SH; i++) {
+		wall[i] = (i * 2654435761u) >> 8;
+		blur[i] = ((i % SW) * 0x010203u + (i / SW) * 0x030201u) & 0xffffffu;
+	}
+	struct gfx_surface ws = {wall, SW, SH, SW}, bs = {blur, SW, SH, SW};
+
+	for (int d = 0; d < 2; d++) {
+		struct theme_settings set = {(u8)(d ? THEME_DARK : THEME_LIGHT), THEME_BLUE,
+					     THEME_ROUND, THEME_SANS};
+		struct theme t;
+		struct glass_look l;
+
+		theme_resolve(&set, 0, &t);
+		glass_look_for(t.dark, &l);
+		reset_surface();
+		wm_init(&wm, &surf, DESK);
+		wm_set_theme(&wm, &t);
+		for (int k = 0; k < 2; k++) {
+			fill_content(k, frames[k]);
+			ids[k] = wm_open(&wm, frames[k], "Glass", content[k]);
+		}
+		wm_draw(&wm, whole);
+		for (u32 i = 0; i < SW * SH; i++)
+			plain[i] = surf.pixels[(i / SW) * surf.stride + i % SW];
+		wm.wallpaper = &ws;
+		wm.glass = &bs;
+		wm_draw(&wm, whole);
+
+		struct gfx_rect f = frames[1];
+		s32 x = f.x + f.w - 30, y = f.y + 12; /* the title bar, clear of text and buttons */
+		u32 at = (u32)(y * SW + x);
+
+		check(surf.pixels[y * (s32)surf.stride + x] ==
+			  glass_mix(blur[at], l.tint, l.tint_alpha),
+		      "glass: the title bar is not tinted glass");
+		at = (u32)(f.y * SW + x);
+		check(
+		    surf.pixels[f.y * (s32)surf.stride + x] ==
+			glass_mix(glass_mix(blur[at], l.tint, l.tint_alpha), l.edge, l.edge_alpha),
+		    "glass: the frame line is not the bright edge");
+		at = (u32)((f.y + 1) * SW + x);
+		check(surf.pixels[(f.y + 1) * (s32)surf.stride + x] ==
+			  glass_mix(glass_mix(blur[at], l.tint, l.tint_alpha), l.highlight,
+				    l.highlight_alpha),
+		      "glass: no highlight along the top");
+		struct gfx_rect c = wm_content_rect(f);
+		bool same = true;
+		for (s32 yy = c.y; yy < c.y + c.h - WM_RADIUS; yy++)
+			for (s32 xx = c.x; xx < c.x + c.w; xx++)
+				same &=
+				    surf.pixels[yy * (s32)surf.stride + xx] == plain[yy * SW + xx];
+		check(same, "glass: the content changed");
+		check(guards_intact(), "glass: drawn outside the surface");
+
+		/* Drags of the top window, with the fast path. */
+		wm.damage = on_damage;
+		wm.damage_ctx = &wm;
+		wm.shown = on_shown;
+		bool ok = true;
+		for (int n = 0; n < 120 && ok; n++) {
+			struct wm_window *w = wm_find(&wm, wm_focused(&wm));
+			s32 nx = w->frame.x + rnd(-30, 30), ny = w->frame.y + rnd(-30, 30);
+
+			forget_damage();
+			wm_move(&wm, w->id, nx, ny);
+			ok = damage_calls == 0 && same_as_full_redraw(&wm);
+			if (n % 40 == 39)
+				wm_raise(&wm, ids[n % 2]);
+		}
+		check(ok, "glass: a drag differs from a full redraw");
+	}
+}
+
 /* Titles in an added font (Wyrm Sans read as a TrueType file and passed through the font
  * reader's answer, as the kernel keeps it): cut and centred like the stroke fonts', the
  * title bar's pixels exactly the reference's, a long title cut to what fits, and the
@@ -882,6 +967,7 @@ int main(int argc, char **argv)
 	test_theme_values();
 	test_theme_windows();
 	test_wallpaper();
+	test_glass();
 	if (argc == 2)
 		test_added_titles(argv[1]);
 	else

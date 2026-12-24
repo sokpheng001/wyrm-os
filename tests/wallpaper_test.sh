@@ -19,5 +19,5 @@ fi
 
 # shellcheck disable=SC2086 # SAN holds several words on purpose
 $HOSTCC -std=c17 -O2 -g -Wall -Wextra -Werror $SAN -Iinclude tests/wallpaper_test.c \
-    lib/wallpaper.c -o "$OUT/wallpaper_test"
+    lib/wallpaper.c lib/glass.c lib/gfx.c lib/gfx_text.c lib/font.c -o "$OUT/wallpaper_test"
 "$OUT/wallpaper_test" "$OUT/wallpaper-day.ppm" "$OUT/wallpaper-night.ppm"
