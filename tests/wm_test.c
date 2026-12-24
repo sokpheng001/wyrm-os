@@ -755,6 +755,72 @@ static void test_theme_windows(void)
 			}
 }
 
+/* A wallpaper the surface's size shows where no window is, windows look the same over
+ * it, partial redraws stay inside their area, and one of another size is not used. */
+static void test_wallpaper(void)
+{
+	static struct wm wm;
+	static u32 wall[SW * SH], plain[SW * SH], small[10 * 10];
+	struct gfx_rect fa = {20, 15, 150, 110}, fb = {58, 60, 200, 105};
+
+	for (u32 i = 0; i < SW * SH; i++)
+		wall[i] = (i * 2654435761u) >> 8;
+	for (u32 i = 0; i < 100; i++)
+		small[i] = 0x654321u; /* not DESK */
+	reset_surface();
+	wm_init(&wm, &surf, DESK);
+	fill_content(0, fa);
+	fill_content(1, fb);
+	(void)wm_open(&wm, fa, "Notes", content[0]);
+	(void)wm_open(&wm, fb, "Help", content[1]);
+	wm_draw(&wm, gfx_surface_rect(&surf));
+	for (s32 y = 0; y < SH; y++)
+		for (s32 x = 0; x < SW; x++)
+			plain[y * SW + x] = surf.pixels[y * (s32)surf.stride + x];
+
+	struct gfx_surface ws = {wall, SW, SH, SW};
+	check(wm.wallpaper == NULL, "wallpaper: set by wm_init");
+	wm.wallpaper = &ws;
+	wm_draw(&wm, gfx_surface_rect(&surf));
+	bool ok = true;
+	for (s32 y = 0; y < SH; y++)
+		for (s32 x = 0; x < SW; x++) {
+			u32 p = surf.pixels[y * (s32)surf.stride + x];
+
+			ok &= wm_window_at(&wm, x, y) ? p == plain[y * SW + x]
+						      : p == wall[y * SW + x];
+		}
+	check(ok, "wallpaper: not shown where no window is, or windows changed");
+	check(guards_intact(), "wallpaper: drawn outside the surface");
+
+	/* A part drawn again: only that part changes. */
+	for (s32 y = 0; y < SH; y++)
+		for (s32 x = 0; x < SW; x++)
+			surf.pixels[y * (s32)surf.stride + x] = DESK;
+	struct gfx_rect part = {3, 4, 12, 9};
+	wm_draw(&wm, part);
+	ok = true;
+	for (s32 y = 0; y < SH; y++)
+		for (s32 x = 0; x < SW; x++) {
+			bool in = x >= part.x && y >= part.y && x < part.x + part.w &&
+				  y < part.y + part.h;
+
+			ok &=
+			    surf.pixels[y * (s32)surf.stride + x] == (in ? wall[y * SW + x] : DESK);
+		}
+	check(ok, "wallpaper: a partial draw wrong");
+
+	/* Another size: the desktop colour. */
+	struct gfx_surface wrong = {small, 10, 10, 10};
+	wm.wallpaper = &wrong;
+	wm_draw(&wm, gfx_surface_rect(&surf));
+	check(surf.pixels[2 * (s32)surf.stride + 2] == DESK &&
+		  surf.pixels[9 * (s32)surf.stride + 9] == DESK &&
+		  surf.pixels[5 * (s32)surf.stride + 100] == DESK,
+	      "wallpaper: one of another size used");
+	check(guards_intact(), "wallpaper: a wrong size drawn outside the surface");
+}
+
 /* Titles in an added font (Wyrm Sans read as a TrueType file and passed through the font
  * reader's answer, as the kernel keeps it): cut and centred like the stroke fonts', the
  * title bar's pixels exactly the reference's, a long title cut to what fits, and the
@@ -815,6 +881,7 @@ int main(int argc, char **argv)
 	test_fast_move();
 	test_theme_values();
 	test_theme_windows();
+	test_wallpaper();
 	if (argc == 2)
 		test_added_titles(argv[1]);
 	else

@@ -1,0 +1,256 @@
+/*
+ * Project: Wyrm OS
+ * Date: 2026-12-25
+ * Authors: kwan, oda, sokpheng001
+ *
+ * Host tests for the wallpaper (lib/wallpaper.c), run by tests/wallpaper_test.sh: the
+ * whole picture must equal wallpaper_pixel at many sizes (the two work it out in a
+ * different order) and stay inside the surface; the sky must run from its top colour
+ * towards the horizon, the near hills must cover the bottom row, the sun and moon must sit
+ * where they belong with smooth edges, the night must be darker and have stars; bad sizes
+ * are refused. Usage: wallpaper_test [day.ppm night.ppm] (pictures to look at), or
+ * wallpaper_test --pixel W H light|dark X Y (prints one pixel as rrggbb, for the boot test).
+ */
+
+#include "lib/wallpaper.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define GUARD 0x00abcdefu
+#define MAXW  1282
+#define MAXH  802
+
+/* The pictures' fingerprints (see test_scene). */
+#define DAY_HASH   0xa5547a44u
+#define NIGHT_HASH 0x7c97bf6fu
+
+static int failures;
+static u32 pix[(MAXW + 3) * (MAXH + 2)];
+
+static void check(bool ok, const char *what)
+{
+	if (!ok) {
+		printf("wallpaper_test: %s\n", what);
+		failures++;
+	}
+}
+
+static u32 lum(u32 c)
+{
+	return ((c >> 16) & 0xff) * 3 + ((c >> 8) & 0xff) * 6 + (c & 0xff);
+}
+
+/* Draw w x h with stride w + 3 and a guard row below; check against wallpaper_pixel. */
+static void whole(u32 w, u32 h, bool dark)
+{
+	u32 stride = w + 3;
+
+	for (usize i = 0; i < (usize)stride * (h + 1); i++)
+		pix[i] = GUARD;
+	struct gfx_surface s = {pix, w, h, stride};
+
+	check(wallpaper_draw(&s, dark), "a good size refused");
+	bool same = true, guard = true;
+	for (u32 y = 0; y <= h; y++)
+		for (u32 x = 0; x < stride; x++) {
+			u32 p = pix[(usize)y * stride + x];
+
+			if (y < h && x < w)
+				same &= p == wallpaper_pixel(w, h, dark, x, y) && (p >> 24) == 0;
+			else
+				guard &= p == GUARD;
+		}
+	if (!same || !guard)
+		printf("wallpaper_test: %ux%u %s: %s\n", w, h, dark ? "dark" : "light",
+		       !same ? "differs from wallpaper_pixel" : "wrote outside the surface");
+	failures += !same + !guard;
+}
+
+static void test_sizes(void)
+{
+	static const u32 sizes[][2] = {{1, 1},	   {2, 1},	{1, 3},	      {7, 5},	{160, 90},
+				       {641, 479}, {1280, 800}, {MAXW, MAXH}, {3, 800}, {1280, 2}};
+
+	for (usize i = 0; i < sizeof(sizes) / sizeof(sizes[0]); i++) {
+		whole(sizes[i][0], sizes[i][1], false);
+		whole(sizes[i][0], sizes[i][1], true);
+	}
+}
+
+static void test_scene(void)
+{
+	const u32 w = 1280, h = 800;
+
+	for (int d = 0; d < 2; d++) {
+		bool dark = d;
+		u32 top = wallpaper_pixel(w, h, dark, 5, 0);
+		u32 want_top = dark ? 0x070b18u : 0x3f5f9au;
+
+		/* The first row is within a step of the top colour. */
+		check(lum(top) >= lum(want_top) && lum(top) <= lum(want_top) + 40,
+		      "the sky does not start at its top colour");
+		/* The bottom row is the near hills' colour everywhere. */
+		bool ground = true;
+		for (u32 x = 0; x < w; x++)
+			ground &=
+			    wallpaper_pixel(w, h, dark, x, h - 1) == (dark ? 0x0e1426u : 0x3b4470u);
+		check(ground, "the near hills do not cover the bottom row");
+		/* The sky brightens down towards the horizon at a column clear of the light. */
+		bool brightens = true;
+		u32 x = dark ? 1100 : 100;
+		for (u32 y = 1; y < h * 40 / 100; y++)
+			brightens &= lum(wallpaper_pixel(w, h, dark, x, y)) + 3 >=
+					 lum(wallpaper_pixel(w, h, dark, x, y - 1)) ||
+				     !dark; /* stars may sit in the way at night */
+		check(brightens, "the sky does not brighten towards the horizon");
+	}
+
+	/* The sun (day) and moon (night) at their centres, round and smooth at the edge. */
+	u32 sx = w * 700 / 1000, sy = h * 560 / 1000 - h * 45 / 1000 / 2;
+	check(wallpaper_pixel(w, h, false, sx, sy) == 0xfff1d6u, "no sun at its place");
+	u32 mx = w * 230 / 1000, my = h * 200 / 1000;
+	check(wallpaper_pixel(w, h, true, mx, my) == 0xe6eaf5u, "no moon at its place");
+	check(wallpaper_pixel(w, h, true, mx - 1, my) == wallpaper_pixel(w, h, true, mx, my - 1),
+	      "the moon is not round");
+	s32 r = (s32)(h * 30 / 1000);
+	/* Round the edge, pixels between the moon and its glow (the glow stays far darker). */
+	u32 between = 0;
+	for (s32 dy = -r - 3; dy <= r + 3; dy++)
+		for (s32 dx = -r - 3; dx <= r + 3; dx++) {
+			u32 p = lum(
+			    wallpaper_pixel(w, h, true, (u32)((s32)mx + dx), (u32)((s32)my + dy)));
+
+			between += p > 600 && p < lum(0xe6eaf5u) - 50;
+		}
+	bool smooth = between > (u32)r * 3;
+	check(smooth, "the moon's edge is not blended");
+
+	/* Night: darker overall, with stars only in the upper sky. */
+	u64 lday = 0, lnight = 0;
+	u32 stars = 0, low_stars = 0;
+	for (u32 y = 0; y < h; y++)
+		for (u32 x = 0; x < w; x++) {
+			u32 n = wallpaper_pixel(w, h, true, x, y);
+
+			lday += lum(wallpaper_pixel(w, h, false, x, y));
+			lnight += lum(n);
+			if (y > 0 && x > 0 && x + 1 < w && y < h * 70 / 100) {
+				u32 around = lum(wallpaper_pixel(w, h, true, x - 1, y)) +
+					     lum(wallpaper_pixel(w, h, true, x + 1, y));
+
+				if (lum(n) * 2 > around + 400) {
+					stars++;
+					low_stars += y * 1000 >= h * 560;
+				}
+			}
+		}
+	check(lnight * 3 < lday, "the night is not darker than the day");
+	check(stars > 100 && stars < 400, "the night has too few or too many stars");
+	check(low_stars == 0, "a star below the star line");
+
+	/* The hills' edges are blended: just above the near hills' solid colour, most columns
+	 * show a pixel that is neither it nor the middle hills' colour. */
+	u32 blended = 0;
+	for (u32 x = 0; x < w; x++) {
+		u32 y = h - 1;
+
+		while (y > 0 && wallpaper_pixel(w, h, false, x, y) == 0x3b4470u)
+			y--;
+		u32 p = wallpaper_pixel(w, h, false, x, y);
+
+		blended += p != 0x6a6f9eu;
+	}
+	check(blended > w * 3 / 4, "the hill edges are not blended");
+
+	/* The exact picture (FNV-1a over a small picture of each look): a change to the
+	 * scene must be meant, and these numbers updated with it. */
+	for (int d = 0; d < 2; d++) {
+		u32 hash = 2166136261u;
+
+		for (u32 y = 0; y < 90; y++)
+			for (u32 x = 0; x < 160; x++) {
+				hash ^= wallpaper_pixel(160, 90, d, x, y);
+				hash *= 16777619u;
+			}
+		if (hash != (d ? NIGHT_HASH : DAY_HASH)) {
+			printf("wallpaper_test: the %s picture changed (hash %08x)\n",
+			       d ? "night" : "day", hash);
+			failures++;
+		}
+	}
+}
+
+static void test_refusals(void)
+{
+	struct gfx_surface s = {pix, 0, 10, 10};
+
+	pix[0] = GUARD;
+	check(!wallpaper_draw(&s, false), "width 0 taken");
+	s = (struct gfx_surface){pix, 10, 0, 10};
+	check(!wallpaper_draw(&s, false), "height 0 taken");
+	s = (struct gfx_surface){pix, 10, 10, 9};
+	check(!wallpaper_draw(&s, false), "stride below width taken");
+	s = (struct gfx_surface){pix, WALLPAPER_MAX_SIDE + 1, 1, WALLPAPER_MAX_SIDE + 1};
+	check(!wallpaper_draw(&s, false), "too wide taken");
+	s = (struct gfx_surface){NULL, 10, 10, 10};
+	check(!wallpaper_draw(&s, false), "no pixels taken");
+	check(!wallpaper_draw(NULL, false), "no surface taken");
+	check(pix[0] == GUARD, "a refused draw wrote");
+	check(wallpaper_pixel(10, 10, false, 10, 0) == 0 &&
+		  wallpaper_pixel(10, 10, false, 0, 10) == 0,
+	      "a pixel outside the picture");
+	check(wallpaper_pixel(0, 10, false, 0, 0) == 0 &&
+		  wallpaper_pixel(WALLPAPER_MAX_SIDE + 1, 10, false, 0, 0) == 0,
+	      "a pixel of a refused size");
+	/* The largest size works out without overflow (the sanitizer watches). */
+	(void)wallpaper_pixel(WALLPAPER_MAX_SIDE, WALLPAPER_MAX_SIDE, true, WALLPAPER_MAX_SIDE - 1,
+			      WALLPAPER_MAX_SIDE - 1);
+	(void)wallpaper_pixel(WALLPAPER_MAX_SIDE, WALLPAPER_MAX_SIDE, false, WALLPAPER_MAX_SIDE / 2,
+			      WALLPAPER_MAX_SIDE / 3);
+}
+
+static void picture(const char *path, bool dark)
+{
+	const u32 w = 640, h = 400;
+	FILE *f = fopen(path, "wb");
+
+	if (!f) {
+		check(false, "cannot write a picture");
+		return;
+	}
+	fprintf(f, "P6\n%u %u\n255\n", w, h);
+	for (u32 y = 0; y < h; y++)
+		for (u32 x = 0; x < w; x++) {
+			u32 p = wallpaper_pixel(w, h, dark, x, y);
+			unsigned char rgb[3] = {(unsigned char)(p >> 16), (unsigned char)(p >> 8),
+						(unsigned char)p};
+
+			fwrite(rgb, 1, 3, f);
+		}
+	fclose(f);
+}
+
+int main(int argc, char **argv)
+{
+	if (argc == 7 && strcmp(argv[1], "--pixel") == 0) {
+		printf("%06x\n", wallpaper_pixel((u32)atoi(argv[2]), (u32)atoi(argv[3]),
+						 strcmp(argv[4], "dark") == 0, (u32)atoi(argv[5]),
+						 (u32)atoi(argv[6])));
+		return 0;
+	}
+	test_sizes();
+	test_scene();
+	test_refusals();
+	if (argc == 3) {
+		picture(argv[1], false);
+		picture(argv[2], true);
+	}
+	if (failures) {
+		printf("wallpaper_test: %d failure(s)\n", failures);
+		return 1;
+	}
+	printf("wallpaper_test: all passed\n");
+	return 0;
+}

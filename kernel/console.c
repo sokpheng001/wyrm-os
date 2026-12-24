@@ -17,6 +17,7 @@
 #include "lib/clock.h"
 #include "lib/cursor.h"
 #include "lib/kprintf.h"
+#include "lib/wallpaper.h"
 #include "pointer.h"
 #include "version.h"
 #include "wm.h"
@@ -44,7 +45,7 @@ static void back_damage(void *ctx, u32 x, u32 y, u32 w, u32 h)
 
 /* The desktop (console_desktop): a window manager drawing into the back buffer, and the
  * console in one of its windows. */
-#define DESKTOP_COLOR	  0x5b7fa6u /* until wallpapers come */
+#define DESKTOP_COLOR	  0x5b7fa6u /* without memory for the wallpaper */
 #define DESKTOP_MARGIN	  20	    /* free space around the console's window */
 #define DESKTOP_TOP	  40	    /* above it: room for the top bar */
 #define DESKTOP_CONSOLE_W 800	    /* narrowest console window, if the screen allows */
@@ -55,6 +56,10 @@ static s32 zone;				    /* console_set_zone */
 static struct thread *look_thread;		    /* follow_time */
 static volatile bool look_due;
 static struct gfx_surface desk;
+/* The wallpaper (lib/wallpaper.c), the screen's size, drawn once in the look it shows
+ * (wall_dark) and again only when light or dark changes. */
+static struct gfx_surface wall;
+static bool wall_dark;
 static struct fb win_fb; /* the console window's content */
 static u32 win_id;
 static bool desktop_on;
@@ -328,6 +333,34 @@ static void apply_look(void)
 	wm_set_theme(&wm, &t);
 }
 
+/*
+ * Draw the wallpaper again if the look in effect is not the one it shows. Called with
+ * interrupts on and the lock not held: drawing a large screen takes a while on a small
+ * computer, and the keyboard, mouse and clock must not wait for it. While it is drawn the
+ * window manager shows the plain colour; then the whole desktop is drawn again.
+ */
+static void wall_follow(void)
+{
+	struct theme t;
+
+	resolve_look(&t);
+	if (!desktop_on || !wall.pixels || (wm.wallpaper && wall_dark == t.dark))
+		return;
+
+	unsigned long flags = arch_irq_save();
+
+	wm.wallpaper = NULL;
+	arch_irq_restore(flags);
+	if (!wallpaper_draw(&wall, t.dark))
+		return;
+	flags = arch_irq_save();
+	wall_dark = t.dark;
+	wm.wallpaper = &wall;
+	apply_look();
+	show();
+	arch_irq_restore(flags);
+}
+
 bool console_look_dark(void)
 {
 	struct theme t;
@@ -354,6 +387,7 @@ bool console_set_zone(s32 minutes)
 		show();
 	}
 	arch_irq_restore(flags);
+	wall_follow();
 	return true;
 }
 
@@ -391,6 +425,7 @@ static void follow_time(void *arg)
 			show();
 		}
 		arch_irq_restore(flags);
+		wall_follow();
 		if (changed)
 			kprintf("Appearance: %s now (by time of day)\n", t.dark ? "dark" : "light");
 	}
@@ -420,6 +455,7 @@ bool console_set_added_font(const char *name, const struct fonttext_font *f)
 		show();
 	}
 	arch_irq_restore(flags);
+	wall_follow();
 	return true;
 }
 
@@ -436,6 +472,7 @@ bool console_set_appearance(const struct theme_settings *s)
 		show();
 	}
 	arch_irq_restore(flags);
+	wall_follow();
 	return true;
 }
 
@@ -478,6 +515,25 @@ bool console_desktop(void)
 		return false;
 	}
 
+	/* The wallpaper, drawn before the lock is taken (see wall_follow), kept for as long
+	 * as the system runs; without the memory, the plain colour. */
+	if (!wall.pixels) {
+		u32 sw = back.back.width, sh = back.back.height;
+		u32 *wp = kmalloc((usize)sw * sh * FB_BYTES_PER_PIXEL);
+		struct theme t;
+
+		resolve_look(&t);
+		if (wp) {
+			wall = (struct gfx_surface){wp, sw, sh, sw};
+			if (wallpaper_draw(&wall, t.dark)) {
+				wall_dark = t.dark;
+			} else {
+				kfree(wp);
+				wall.pixels = NULL;
+			}
+		}
+	}
+
 	unsigned long flags = arch_irq_save();
 	struct fbcon old = screen;
 
@@ -485,6 +541,8 @@ bool console_desktop(void)
 	desk = (struct gfx_surface){(u32 *)back.back.base, back.back.width, back.back.height,
 				    back.back.stride / FB_BYTES_PER_PIXEL};
 	wm_init(&wm, &desk, DESKTOP_COLOR);
+	if (wall.pixels)
+		wm.wallpaper = &wall;
 	apply_look(); /* nobody is told yet: the whole desktop is drawn below */
 	if (!fbcon_init(&screen, &win_fb, cells, ncells) ||
 	    !(win_id = wm_open(&wm, frame, "Console", pixels))) {

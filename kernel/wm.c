@@ -38,6 +38,7 @@ void wm_init(struct wm *wm, struct gfx_surface *surface, u32 desktop)
 	wm->buttons = 0;
 	wm->drag_id = 0;
 	wm->close_id = 0;
+	wm->wallpaper = NULL;
 	for (u32 i = 0; i < WM_MAX_WINDOWS; i++)
 		wm->slots[i].id = 0;
 }
@@ -222,7 +223,13 @@ void wm_draw(struct wm *wm, struct gfx_rect area)
 
 	if (gfx_rect_empty(clip))
 		return;
-	gfx_fill_rect(wm->surface, clip, clip, wm->desktop);
+	const struct gfx_surface *wp = wm->wallpaper;
+
+	if (wp && wp->pixels && wp->width == wm->surface->width &&
+	    wp->height == wm->surface->height)
+		gfx_blit(wm->surface, clip, 0, 0, wp, gfx_surface_rect(wp));
+	else
+		gfx_fill_rect(wm->surface, clip, clip, wm->desktop);
 	for (u32 i = 0; i < wm->count; i++)
 		draw_window(wm, &wm->slots[wm->order[i]], clip);
 }

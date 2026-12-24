@@ -1,0 +1,241 @@
+/*
+ * Project: Wyrm OS
+ * Date: 2026-12-25
+ * Authors: kwan, oda, sokpheng001
+ *
+ * The Wyrm OS wallpaper of include/lib/wallpaper.h. Every position is a fraction of the
+ * picture's size (in thousandths), so the scene looks the same on any screen; edges are
+ * worked out in 1/256 pixel and blended, so the hills and the sun have smooth outlines.
+ */
+
+#include "lib/wallpaper.h"
+
+#define SUB	 256  /* 1/256 pixel */
+#define TURN	 1024 /* angles: a whole turn */
+#define HALF	 (TURN / 2)
+#define SIN_ONE	 4096 /* isin's result for a quarter turn */
+#define PERMILLE 1000
+
+/* A colour stop of the sky: its colour at the height pos (thousandths of the horizon). */
+struct stop {
+	u32 pos, color;
+};
+
+/* A hill range: its middle height and wave height (thousandths of the picture's height),
+ * and two waves (cycles across the width, phase in 1/TURN of a turn). */
+struct hill {
+	u32 base, amp;
+	u32 f1, p1, f2, p2;
+};
+
+/* A round light (the sun or the moon): centre and radius in thousandths (x of the width,
+ * y and radius of the height), the glow's radius in radii and its strength (of 256). */
+struct light {
+	u32 x, y, r;
+	u32 glow_r, glow_a;
+	u32 color, glow;
+};
+
+struct look {
+	struct stop sky[3];
+	u32 hills[3]; /* colours, far to near */
+	struct light light;
+	bool stars;
+};
+
+#define HORIZON	  620	/* the sky's last stop, in thousandths of the height */
+#define STAR_LINE 560	/* stars only above this (thousandths of the height) */
+#define STAR_ODDS 2400u /* about one pixel in this many is a star */
+#define STAR_MIN  90u	/* a star's least and greatest strength (of 256) */
+#define STAR_SPAN 150u
+
+static const struct hill hills[3] = {
+    {560, 60, 2, 100, 5, 700}, /* far */
+    {660, 70, 1, 400, 3, 50},  /* middle */
+    {790, 80, 1, 850, 4, 300}, /* near */
+};
+
+static const struct look day = {
+    {{0, 0x3f5f9au}, {550, 0x9a8fb8u}, {PERMILLE, 0xf4c89au}},
+    {0x9a92b8u, 0x6a6f9eu, 0x3b4470u},
+    {700, 560, 45, 4, 110, 0xfff1d6u, 0xffd9a8u},
+    false,
+};
+
+static const struct look night = {
+    {{0, 0x070b18u}, {550, 0x111a36u}, {PERMILLE, 0x2a3a6au}},
+    {0x232c4cu, 0x182038u, 0x0e1426u},
+    {230, 200, 30, 3, 60, 0xe6eaf5u, 0x9fb0dau},
+    true,
+};
+
+/* a with b over it at strength alpha (0..SUB), each channel rounded. */
+static u32 mix(u32 a, u32 b, u32 alpha)
+{
+	if (alpha > SUB)
+		alpha = SUB;
+
+	u32 out = 0;
+
+	for (u32 shift = 0; shift <= 16; shift += 8) {
+		u32 ca = (a >> shift) & 0xffu, cb = (b >> shift) & 0xffu;
+
+		out |= ((ca * (SUB - alpha) + cb * alpha + SUB / 2) / SUB) << shift;
+	}
+	return out;
+}
+
+/*
+ * The sine of angle (in 1/TURN of a turn) times SIN_ONE, by Bhaskara I's rational
+ * approximation (7th century), sin x ~ 16x(pi - x) / (5pi^2 - 4x(pi - x)) on 0..pi,
+ * within about 0.2 %: smooth, exact at the quarters, and integers only.
+ */
+static s64 isin(s64 angle)
+{
+	s64 u = angle % TURN;
+
+	if (u < 0)
+		u += TURN;
+
+	s64 t = u < HALF ? u : u - HALF, p = t * (HALF - t);
+	s64 v = 16 * p * SIN_ONE / (5 * (s64)HALF * HALF - 4 * p);
+
+	return u < HALF ? v : -v;
+}
+
+/* The top of hill range i in column x of a w x h picture, in 1/SUB pixel from the top. */
+static s64 hill_top(const struct hill *k, u32 w, u32 h, u32 x)
+{
+	s64 a1 = ((s64)2 * x + 1) * HALF * k->f1 / w + k->p1;
+	s64 a2 = ((s64)2 * x + 1) * HALF * k->f2 / w + k->p2;
+	s64 wave = 2 * isin(a1) + isin(a2); /* -3..3 SIN_ONE */
+
+	return (s64)h * k->base * SUB / PERMILLE -
+	       (s64)h * k->amp * SUB * wave / (PERMILLE * 3 * SIN_ONE);
+}
+
+/* The sky at row y of a picture h high. */
+static u32 sky(const struct look *l, u32 h, u32 y)
+{
+	/* Where the row's middle lies, in thousandths of the horizon's height. */
+	u64 horizon = (u64)h * HORIZON;
+	u64 pos = horizon ? ((u64)2 * y + 1) * PERMILLE * PERMILLE / (2 * horizon) : PERMILLE;
+
+	if (pos >= PERMILLE)
+		return l->sky[2].color;
+
+	u32 i = pos < l->sky[1].pos ? 0 : 1;
+	u64 span = l->sky[i + 1].pos - l->sky[i].pos;
+
+	return mix(l->sky[i].color, l->sky[i + 1].color, (u32)((pos - l->sky[i].pos) * SUB / span));
+}
+
+/* A small hash of a pixel's place (the multiply-and-xor of M. Teschner et al.,
+ * "Optimized Spatial Hashing for Collision Detection of Deformable Objects", VMV 2003),
+ * mixed further with xor-shifts so nearby pixels differ. */
+static u32 place_hash(u32 x, u32 y)
+{
+	u32 v = (x * 73856093u) ^ (y * 19349663u);
+
+	v ^= v >> 15;
+	v *= 0x2c1b3c6du;
+	v ^= v >> 12;
+	v *= 0x297a2d39u;
+	v ^= v >> 15;
+	return v;
+}
+
+/* The light (sun or moon) and its glow over c at pixel x, y. */
+static u32 light(const struct light *g, u32 w, u32 h, u32 x, u32 y, u32 c)
+{
+	s64 r = (s64)h * g->r / PERMILLE;
+
+	if (r < 1)
+		r = 1;
+
+	/* In half pixels, from the centre to the pixel's middle. */
+	s64 cx = (s64)w * g->x / PERMILLE, cy = (s64)h * g->y / PERMILLE;
+	s64 dx = 2 * (s64)x + 1 - 2 * cx, dy = 2 * (s64)y + 1 - 2 * cy;
+	s64 d2 = dx * dx + dy * dy;
+	s64 g2 = 4 * r * r * g->glow_r * g->glow_r;
+
+	if (d2 < g2) {
+		/* The glow fades with the square of the distance's share of its radius. */
+		s64 f = (g2 - d2) * SUB / g2;
+
+		c = mix(c, g->glow, (u32)(f * f * g->glow_a / (SUB * SUB)));
+	}
+
+	s64 outer = (2 * r + 1) * (2 * r + 1), inner = (2 * r - 1) * (2 * r - 1);
+
+	if (d2 <= inner)
+		return g->color;
+	if (d2 < outer)
+		c = mix(c, g->color, (u32)((outer - d2) * SUB / (outer - inner)));
+	return c;
+}
+
+/* The tops of the three hill ranges in column x. */
+static void tops(u32 w, u32 h, u32 x, s64 out[3])
+{
+	for (u32 i = 0; i < 3; i++)
+		out[i] = hill_top(&hills[i], w, h, x);
+}
+
+/* Pixel x, y, with the column's hill tops already worked out. */
+static u32 pixel(const struct look *l, u32 w, u32 h, u32 x, u32 y, const s64 top[3])
+{
+	u32 c = sky(l, h, y);
+
+	if (l->stars && (u64)y * PERMILLE < (u64)h * STAR_LINE) {
+		u32 v = place_hash(x, y);
+
+		if (v % STAR_ODDS == 0)
+			c = mix(c, 0xffffffu, STAR_MIN + (v >> 24) % STAR_SPAN);
+	}
+	c = light(&l->light, w, h, x, y, c);
+
+	/* Each range covers the part of the pixel's row below its top. */
+	for (u32 i = 0; i < 3; i++) {
+		s64 cover = ((s64)y + 1) * SUB - top[i];
+
+		if (cover > 0)
+			c = mix(c, l->hills[i], cover > SUB ? SUB : (u32)cover);
+	}
+	return c;
+}
+
+static bool size_ok(u32 w, u32 h)
+{
+	return w && h && w <= WALLPAPER_MAX_SIDE && h <= WALLPAPER_MAX_SIDE;
+}
+
+u32 wallpaper_pixel(u32 w, u32 h, bool dark, u32 x, u32 y)
+{
+	if (!size_ok(w, h) || x >= w || y >= h)
+		return 0;
+
+	s64 top[3];
+
+	tops(w, h, x, top);
+	return pixel(dark ? &night : &day, w, h, x, y, top);
+}
+
+bool wallpaper_draw(struct gfx_surface *s, bool dark)
+{
+	if (!s || !s->pixels || s->stride < s->width || !size_ok(s->width, s->height))
+		return false;
+
+	const struct look *l = dark ? &night : &day;
+
+	/* Column by column, so each column's hill tops are worked out once. */
+	for (u32 x = 0; x < s->width; x++) {
+		s64 top[3];
+
+		tops(s->width, s->height, x, top);
+		for (u32 y = 0; y < s->height; y++)
+			s->pixels[(usize)y * s->stride + x] =
+			    pixel(l, s->width, s->height, x, y, top);
+	}
+	return true;
+}

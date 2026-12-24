@@ -223,6 +223,8 @@ Each step is checked by boot runs with screen dumps.
 - [ ] Glass, part 1: see-through panels over a wallpaper blurred once when it is set (a box blur run three times, close to a Gaussian), with the bright edge and top highlight of docs/DESIGN.md; host-tested
   - [x] Part 1a: the drawing library: a box blur run three times (close to a Gaussian) and glass panels with rounded corners drawn from the blurred copy, tinted, with the bright edge and top highlight; light and dark looks; host-tested
   - [ ] Part 1b: a wallpaper of our own on the desktop, blurred once when it is set, and window bodies drawn as glass over it
+    - [x] Part 1b-1: our own wallpaper (dusk hills by day, the same hills at night with a moon and stars), drawn once for the screen's size and again only when light or dark changes; host-tested
+    - [ ] Part 1b-2: the wallpaper blurred once when it is set, and window bodies drawn as glass over it
 - [ ] Glass, part 2: the glass slider, from frosted to clear
 - [ ] Terminal window: the shell runs in a window, several at once
 - [ ] Top bar: the Wyrm OS mark, the active app's menus, the on-device AI badge, the light/dark switch, the date and the time

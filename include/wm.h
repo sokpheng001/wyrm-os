@@ -75,6 +75,9 @@ struct wm {
 	/* Working space for titles in an added font (theme.added); without it they are
 	 * drawn in the theme's own font. */
 	struct fonttext_work *font_work;
+	/* The wallpaper, drawn where no window is instead of the desktop colour when it is
+	 * set and the surface's size (NULL: the colour). */
+	const struct gfx_surface *wallpaper;
 };
 
 /* Start with no windows on surface, the desktop in colour desktop, windows in the
