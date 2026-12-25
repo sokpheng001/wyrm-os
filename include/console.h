@@ -72,6 +72,16 @@ bool console_has_focus(void);
  * waits for the next key typed into its window (-1 if it belongs to none).
  */
 long console_term_open(void);
+
+/*
+ * The kernel log: everything printed is kept here too, the last CONSOLE_LOG_SIZE bytes.
+ * On the desktop it is the only place on the screen side for messages of threads that
+ * belong to no terminal (they also go to the serial line). console_log copies the newest
+ * len bytes at most into buf and returns how many.
+ */
+#define CONSOLE_LOG_SIZE (32u * 1024u)
+usize console_log(char *buf, usize len);
+
 bool console_in_term(void);
 int console_term_getc(void);
 

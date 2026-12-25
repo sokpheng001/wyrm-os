@@ -17,6 +17,7 @@
 #include "fontload.h"
 #include "fonts.h"
 #include "hal.h"
+#include "heap.h"
 #include "keyboard.h"
 #include "lib/clock.h"
 #include "lib/kprintf.h"
@@ -158,6 +159,7 @@ static void cmd_help(void)
 		"  about            on the desktop: open the About window\n"
 		"  terminal         on the desktop: open a terminal with its own shell\n"
 		"  exit             close this terminal (not the console)\n"
+		"  log              the kernel's messages (also those of no terminal)\n"
 		"  appearance [mode light|dark|time] [accent blue|green|orange|violet|pink]\n"
 		"     [corners square|soft|round|extra] [font sans|rounded|serif|simple]\n"
 		"     [glass 0-100]  (0 frosted, 100 clearest)\n"
@@ -262,6 +264,25 @@ static void cmd_appearance(char **argv, u32 argc)
 		return;
 	}
 	print_appearance();
+}
+
+/* log: the kernel log, copied first (printing it adds to it), from its first whole line. */
+static void cmd_log(void)
+{
+	char *buf = kmalloc(CONSOLE_LOG_SIZE);
+
+	if (!buf) {
+		kprintf("log: no memory\n");
+		return;
+	}
+	usize n = console_log(buf, CONSOLE_LOG_SIZE), from = 0;
+
+	if (n == CONSOLE_LOG_SIZE)
+		while (from < n && buf[from++] != '\n')
+			;
+	for (usize k = from; k < n; k += SHELL_CAT_PIECE)
+		console_write_untrusted(buf + k, n - k < SHELL_CAT_PIECE ? n - k : SHELL_CAT_PIECE);
+	kfree(buf);
 }
 
 static void cmd_ls(void)
@@ -510,6 +531,8 @@ static void run_command(char *line)
 		kprintf("\n");
 	} else if (equal(argv[0], "clear") && argc == 1) {
 		console_clear();
+	} else if (equal(argv[0], "log") && argc == 1) {
+		cmd_log();
 	} else if (equal(argv[0], "exit") && argc == 1) {
 		console_term_exit(); /* returns only outside a terminal */
 		kprintf("exit: only in a terminal (the console's shell keeps running)\n");

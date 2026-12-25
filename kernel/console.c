@@ -119,6 +119,15 @@ struct term {
 
 static struct term terms[TERM_MAX];
 
+/* The first shell's terminal: the console's own window (struct thread's term points here
+ * for the first shell and the programs it starts). On the desktop, threads that belong to
+ * no terminal print only to the serial line and the kernel log. */
+static char console_mark;
+
+/* The kernel log: the last CONSOLE_LOG_SIZE bytes of everything printed (console_log). */
+static char klog[CONSOLE_LOG_SIZE];
+static u64 klog_len; /* bytes ever written; the newest at (klog_len - 1) % size */
+
 /* The terminal whose window has id, or NULL. */
 static struct term *term_of(u32 id)
 {
@@ -132,7 +141,7 @@ static struct term *term_of(u32 id)
 static struct term *term_here(void)
 {
 	struct thread *t = thread_current();
-	struct term *m = t ? t->term : NULL;
+	struct term *m = t && t->term != &console_mark ? t->term : NULL;
 
 	return m && m->id ? m : NULL;
 }
@@ -270,11 +279,15 @@ static void console_sink(char c, void *ctx)
 	/* Any thread or interrupt handler may print: one character at a time. */
 	unsigned long flags = arch_irq_save();
 
+	struct thread *t = thread_current();
 	struct term *m = desktop_on ? term_here() : NULL;
 
+	klog[klog_len++ % CONSOLE_LOG_SIZE] = c;
 	if (m) {
 		fbcon_putc(&m->con, c);
 		show();
+	} else if (desktop_on && (!t || t->term != &console_mark)) {
+		/* No terminal of its own: the serial line and the log have it. */
 	} else if (on_screen) {
 		fbcon_putc(&screen, c);
 		show();
@@ -525,6 +538,7 @@ static void look_second(void)
 static void follow_time(void *arg)
 {
 	(void)arg;
+	thread_current()->term = NULL; /* its notes go to the log, not into a terminal */
 	for (;;) {
 		unsigned long flags = arch_irq_save();
 
@@ -681,7 +695,7 @@ bool console_desktop(void)
 		wm.glass = &blurred;
 	apply_look(); /* nobody is told yet: the whole desktop is drawn below */
 	if (!fbcon_init(&screen, &win_fb, cells, ncells) ||
-	    !(win_id = wm_open(&wm, frame, "Console", pixels))) {
+	    !(win_id = wm_open(&wm, frame, "Terminal", pixels))) {
 		screen = old;
 		arch_irq_restore(flags);
 		kfree(pixels);
@@ -703,6 +717,9 @@ bool console_desktop(void)
 	kfree(old.cells);
 	kprintf("Desktop: the console is in a window, %ux%u characters\n", screen.cols,
 		screen.rows);
+	/* The shell that opened the desktop owns the console's window, and so do the
+	 * programs it starts; other threads' messages go to the log. */
+	thread_current()->term = &console_mark;
 	if (!look_thread && (look_thread = thread_create("look", follow_time, NULL)))
 		time_set_second(look_second);
 	return true;
@@ -1038,4 +1055,17 @@ bool console_term_closing(void)
 	struct term *m = term_here();
 
 	return m && m->closing;
+}
+
+usize console_log(char *buf, usize len)
+{
+	unsigned long flags = arch_irq_save();
+	u64 have = klog_len < CONSOLE_LOG_SIZE ? klog_len : CONSOLE_LOG_SIZE;
+	usize n = have < len ? (usize)have : len;
+	u64 start = klog_len - n;
+
+	for (usize i = 0; i < n; i++)
+		buf[i] = klog[(start + i) % CONSOLE_LOG_SIZE];
+	arch_irq_restore(flags);
+	return n;
 }

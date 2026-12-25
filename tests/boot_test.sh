@@ -167,6 +167,19 @@ set -u
 
 QEMU=${QEMU:-qemu-system-aarch64}
 BOOT_TIMEOUT=${BOOT_TIMEOUT:-10}
+# after_missing: the after_lines (one per line) that do not appear, in their order, after
+# the first line of the log holding after_mark; prints nothing when all are there.
+after_missing() {
+    rest=$(tr -d '\r' < "$log" | awk -v m="$after_mark" 'f; index($0, m) { f = 1 }')
+    printf '%s\n' "$after_lines" | while IFS= read -r line; do
+        if printf '%s\n' "$rest" | grep -qF -- "$line"; then
+            rest=$(printf '%s\n' "$rest" | awk -v m="$line" 'f; index($0, m) { f = 1 }')
+        else
+            echo "$line (after \"$after_mark\")"
+        fi
+    done
+}
+
 RUNS=${RUNS:-"virt virt-el2 rpi4 virt-fault rpi4-fault virt-abort rpi4-abort virt-irq rpi4-irq virt-timer rpi4-timer virt-pmm rpi4-pmm virt-rodata rpi4-rodata virt-nx rpi4-nx virt-null rpi4-null virt-heap rpi4-heap virt-thread rpi4-thread virt-sched rpi4-sched virt-user rpi4-user virt-disk rpi4-disk virt-keyboard virt-shell virt-desktop virt-appwin virt-fonts virt-pci virt-nvme virt-usbkbd virt-usbtablet virt-sata virt-vconsole virt-xhciacpi pc pc-basecpu pc-fullhd pc-pci pc-fault pc-stack pc-pmm pc-rodata pc-nx pc-null pc-guard pc-irq pc-timer pc-ioapic pc-keyboard pc-disk pc-user pc-shell pc-desktop pc-appearance pc-daytime pc-windows pc-appwin pc-fonts pc-appinput pc-terminal pc-poweroff pc-reboot pc-nvme pc-usb pc-usbkbd pc-usbmouse pc-usbtablet pc-usbstick pc-usbboot pc-virtio pc-virtkbd pc-image pc-vhd pc-badsig pc-nosig pc-otherkey virt-uefi virt-uefiimage virt-uefidt virt-uefibad virt-uefigic3 virt-uefipci virt-uefiboot virt-uefihvf virt-uefisata virt-gic3 virt-irqgic3 virt-smash rpi4-smash pc-smash virt-heapsmash rpi4-heapsmash pc-heapsmash virt-kstack rpi4-kstack pc-kstack"}
 LOG_DIR=build/test
 MAKE=${MAKE:-make}
@@ -453,6 +466,8 @@ for run in $RUNS; do
     pointer_steps=
     must_exit=
     forbid=
+    after_mark=
+    after_lines=
     screen_bad=
     boots=
     refused=
@@ -1555,14 +1570,15 @@ for run in $RUNS; do
         # SPIN.BIN, which spins without calling the kernel; a click on the first
         # terminal's close button (508,76) stops the program (at a timer interrupt) and
         # closes the terminal too. A click in the console's window gives the keyboard back to the first shell:
-        # "echo back" answers there, and exit is refused there. Every shell writes to the serial line too, so the
+        # "echo back" answers there, and exit is refused there; log then prints the kernel
+        # log from the boot's first lines on (checked after its prompt line). Every shell writes to the serial line too, so the
         # order is checked there; the screen dump must show the wallpaper where both
         # terminals were.
         type_when="$SHELL_PROMPT"
         pointer_steps="key:desktop%0a wait:2 key:terminal%0a wait:2 key:echo%20one%0a wait:1
             key:terminal%0a wait:2 key:echo%20two%0a wait:1 key:exit%0a wait:2
             key:run%20SPIN.BIN%0a wait:2 abs:13005,3113 click:left wait:2 abs:2562,8203
-            click:left wait:1 key:echo%20back%0a wait:1 key:exit%0a"
+            click:left wait:1 key:echo%20back%0a wait:1 key:exit%0a wait:1 key:log%0a"
         pc_extra="-device qemu-xhci,id=xhci -device usb-kbd,bus=xhci.0
               -device usb-tablet,bus=xhci.0"
         expect=$(printf '%s\n' "$expect" "$(first_program_expect pc)" \
@@ -1573,7 +1589,14 @@ for run in $RUNS; do
             "Shell:  type help for the commands" "${SHELL_PROMPT}echo two" "two" \
             "${SHELL_PROMPT}exit" "run SPIN.BIN" "SPIN.BIN: spinning" "[SPIN.BIN stopped]" \
             "${SHELL_PROMPT}echo back" "back" "${SHELL_PROMPT}exit" \
-            "exit: only in a terminal (the console's shell keeps running)")
+            "exit: only in a terminal (the console's shell keeps running)" \
+            "${SHELL_PROMPT}log")
+        # The log printed again after the log command: the boot's first lines and the
+        # desktop's, up to the refused exit.
+        after_mark="${SHELL_PROMPT}log"
+        after_lines=$(printf '%s\n' "Board:  pc (x86_64, UEFI)" \
+            "Desktop: the console is in a window, 66x35 characters" \
+            "SPIN.BIN: spinning" "exit: only in a terminal (the console's shell keeps running)")
         screen_pixels="1000,72=$(wall 1280 800 light 1000 72)
             1240,600=$(wall 1280 800 light 1240 600) 900,102=$(wall 1280 800 light 900 102)
             853,124=$(wall 1280 800 light 853 124) 100,300=$CONSOLE_BG"
@@ -1794,7 +1817,8 @@ f.seek(n); b = f.read(1); f.seek(n); f.write(bytes([b[0] ^ 1]))' "$refused/WYRM/
     waited=0
     typed=
     while [ "$waited" -lt "$timeout" ] && { ! grep -qF -- "$last" "$log" ||
-        [ "$(grep -cF -- "$BANNER" "$log")" -lt "${boots:-1}" ]; }; do
+        [ "$(grep -cF -- "$BANNER" "$log")" -lt "${boots:-1}" ] ||
+        { [ -n "$after_mark" ] && [ -n "$(after_missing)" ]; }; }; do
         # Runs that read the keyboard: type their input once the kernel is ready for it.
         if [ -n "$type_when" ] && [ -z "$typed" ] && grep -qF -- "$type_when" "$log"; then
             typed=1
@@ -1935,6 +1959,13 @@ f.seek(n); b = f.read(1); f.seek(n); f.write(bytes([b[0] ^ 1]))' "$refused/WYRM/
     if [ "$(grep -cF -- "$BANNER" "$log")" -lt "${boots:-1}" ]; then
         missing=$(printf '%s\n' "$missing" "${boots:-1} boot(s) (the banner ${boots:-1} times)")
         missing=${missing#"${missing%%[![:space:]]*}"}
+    fi
+    if [ -n "$after_mark" ]; then
+        late=$(after_missing)
+        if [ -n "$late" ]; then
+            missing=$(printf '%s\n' "$missing" "$late")
+            missing=${missing#"${missing%%[![:space:]]*}"}
+        fi
     fi
     if [ -n "$forbid" ] && grep -qF -- "$forbid" "$log"; then
         missing=$(printf '%s\n' "$missing" "no line with \"$forbid\"")

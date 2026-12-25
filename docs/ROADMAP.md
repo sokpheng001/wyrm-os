@@ -226,11 +226,11 @@ Each step is checked by boot runs with screen dumps.
     - [x] Part 1b-1: our own wallpaper (dusk hills by day, the same hills at night with a moon and stars), drawn once for the screen's size and again only when light or dark changes; host-tested
     - [x] Part 1b-2: the wallpaper blurred once when it is set, and window bodies drawn as glass over it
 - [x] Glass, part 2: the glass slider, from frosted to clear (the setting and `appearance glass 0-100`; the slider itself comes with the settings window)
-- [ ] Terminal window: the shell runs in a window, several at once
+- [x] Terminal window: the shell runs in a window, several at once
   - [x] Part 1: `terminal` opens a Terminal window with its own shell (up to 4); keys typed into it and everything its shell and programs print stay in it; the disk and the prints are safe with several shells
   - [x] Part 2a: closing a terminal (its close button or `exit`) ends its shell and frees its window and memory; with a program running it closes when the program ends
   - [x] Part 2b: closing a terminal also stops the program it runs (a program can be stopped from outside)
-  - [ ] Part 3: the console's window becomes a terminal like the others, with the kernel's messages kept in a log of their own
+  - [x] Part 3: the console's window becomes a terminal like the others, with the kernel's messages kept in a log of their own
 - [ ] Top bar: the Wyrm OS mark, the active app's menus, the on-device AI badge, the light/dark switch, the date and the time
 - [ ] Icons: our own icon set (docs/DESIGN.md), drawn at every dock size
 - [ ] Dock, part 1: the dock with the apps, marks under open apps, starting and switching apps
