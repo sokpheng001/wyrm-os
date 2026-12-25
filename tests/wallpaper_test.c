@@ -10,7 +10,8 @@
  * where they belong with smooth edges, the night must be darker and have stars; bad sizes
  * are refused. Usage: wallpaper_test [day.ppm night.ppm] (pictures to look at), or
  * wallpaper_test --pixel W H light|dark X Y (prints one pixel as rrggbb, for the boot test),
- * or wallpaper_test --glass W H light|dark X Y fill|edge (the same for the desktop's glass).
+ * or wallpaper_test --glass W H light|dark X Y fill|edge [CLEAR] (the same for the desktop's
+ * glass, at a clearness, by default the default).
  */
 
 #include "lib/glass.h"
@@ -253,7 +254,7 @@ static int glass_pixel(char **argv)
 	if (!wallpaper_draw(&s, dark) ||
 	    !glass_blur(&s, DESKTOP_BLUR, work, sizeof(work) / sizeof(work[0])))
 		return 1;
-	glass_look_for(dark, &l);
+	glass_look_for(dark, argv[8] ? (u32)atoi(argv[8]) : GLASS_CLEAR_DEFAULT, &l);
 	u32 c = glass_mix(pix[(usize)y * w + x], l.tint, l.tint_alpha);
 
 	if (strcmp(argv[7], "edge") == 0)
@@ -264,7 +265,7 @@ static int glass_pixel(char **argv)
 
 int main(int argc, char **argv)
 {
-	if (argc == 8 && strcmp(argv[1], "--glass") == 0)
+	if ((argc == 8 || argc == 9) && strcmp(argv[1], "--glass") == 0)
 		return glass_pixel(argv);
 	if (argc == 7 && strcmp(argv[1], "--pixel") == 0) {
 		printf("%06x\n", wallpaper_pixel((u32)atoi(argv[2]), (u32)atoi(argv[3]),

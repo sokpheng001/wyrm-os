@@ -28,7 +28,7 @@
 #include "version.h"
 
 /* Words a command line is split into (the command and its arguments). */
-#define SHELL_MAX_ARGS 9u /* appearance and its four settings */
+#define SHELL_MAX_ARGS 11u /* appearance and its five settings */
 
 /* Characters from a serial terminal: Enter sends CR, Backspace often sends DEL. */
 #define CH_CR  '\r'
@@ -151,6 +151,7 @@ static void cmd_help(void)
 		"  about            on the desktop: open the About window\n"
 		"  appearance [mode light|dark|time] [accent blue|green|orange|violet|pink]\n"
 		"     [corners square|soft|round|extra] [font sans|rounded|serif|simple]\n"
+		"     [glass 0-100]  (0 frosted, 100 clearest)\n"
 		"                   show or change the look of the desktop\n"
 		"  ls               files on the disk\n"
 		"  cat FILE         print a file\n"
@@ -171,6 +172,21 @@ static int choice(const char *word, const char *(*names)(u32))
 	return -1;
 }
 
+/* A glass setting: a whole number from 0 to THEME_GLASS_MAX, at most 3 digits; or -1. */
+static int glass_value(const char *word)
+{
+	u32 v = 0;
+
+	if (!word[0])
+		return -1;
+	for (const char *c = word; *c; c++) {
+		if (*c < '0' || *c > '9' || c - word >= 3)
+			return -1;
+		v = v * 10 + (u32)(*c - '0');
+	}
+	return v <= THEME_GLASS_MAX ? (int)v : -1;
+}
+
 static void print_appearance(void)
 {
 	struct theme_settings s;
@@ -178,13 +194,13 @@ static void print_appearance(void)
 	console_appearance(&s);
 	const char *added = console_added_font();
 
-	kprintf("Appearance: mode %s%s, accent %s, corners %s, font %s%s\n",
+	kprintf("Appearance: mode %s%s, accent %s, corners %s, font %s%s, glass %u\n",
 		theme_mode_name(s.mode),
 		s.mode != THEME_BY_TIME ? ""
 		: console_look_dark()	? " (dark now)"
 					: " (light now)",
 		theme_accent_name(s.accent), theme_corners_name(s.corners),
-		added ? added : theme_font_name(s.font), added ? " (added)" : "");
+		added ? added : theme_font_name(s.font), added ? " (added)" : "", (u32)s.glass);
 }
 
 /* appearance [KEY VALUE]...: every pair is checked before any is used. */
@@ -212,6 +228,9 @@ static void cmd_appearance(char **argv, u32 argc)
 		} else if (equal(argv[i], "corners")) {
 			v = choice(argv[i + 1], theme_corners_name);
 			field = &s.corners;
+		} else if (equal(argv[i], "glass")) {
+			v = glass_value(argv[i + 1]);
+			field = &s.glass;
 		} else if (equal(argv[i], "font")) {
 			v = choice(argv[i + 1], theme_font_name);
 			field = &s.font;

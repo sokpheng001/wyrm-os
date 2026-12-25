@@ -225,7 +225,7 @@ Each step is checked by boot runs with screen dumps.
   - [x] Part 1b: a wallpaper of our own on the desktop, blurred once when it is set, and window bodies drawn as glass over it
     - [x] Part 1b-1: our own wallpaper (dusk hills by day, the same hills at night with a moon and stars), drawn once for the screen's size and again only when light or dark changes; host-tested
     - [x] Part 1b-2: the wallpaper blurred once when it is set, and window bodies drawn as glass over it
-- [ ] Glass, part 2: the glass slider, from frosted to clear
+- [x] Glass, part 2: the glass slider, from frosted to clear (the setting and `appearance glass 0-100`; the slider itself comes with the settings window)
 - [ ] Terminal window: the shell runs in a window, several at once
 - [ ] Top bar: the Wyrm OS mark, the active app's menus, the on-device AI badge, the light/dark switch, the date and the time
 - [ ] Icons: our own icon set (docs/DESIGN.md), drawn at every dock size
@@ -233,6 +233,7 @@ Each step is checked by boot runs with screen dumps.
 - [ ] Dock, part 2: the ask field in the dock (Space opens it); it searches apps and files for now, and the AI later
 - [ ] Dock, part 3: customizing the dock: add, remove and reorder apps, position left, bottom or right, icon size, hide until the pointer reaches it; kept on the disk
 - [ ] Permission requests as their own window (Deny / Allow once), which a program cannot draw over or fake
+- [ ] Settings window: Appearance with the mouse (mode, accent colour, corners, font and the glass slider), the time zone and the dock settings, all kept on the disk
 - [ ] Wallpapers, part 1: photos from the disk, scaled to the screen
 - [ ] Wallpapers, part 2: living scenes drawn by Wyrm OS itself, at a low frame rate, paused on battery, when covered or when "Reduce motion" is on, and following the time of day
 - [ ] File browser: list the boot volume and open text files in a viewer window

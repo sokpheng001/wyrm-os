@@ -636,7 +636,8 @@ static void test_theme_values(void)
 		for (u32 a = 0; a < THEME_ACCENTS; a++)
 			for (u32 c = 0; c < THEME_CORNERS; c++)
 				for (u32 f = 0; f < THEME_FONTS; f++) {
-					struct theme_settings s = {(u8)m, (u8)a, (u8)c, (u8)f};
+					struct theme_settings s = {(u8)m, (u8)a, (u8)c, (u8)f,
+								   THEME_GLASS_DEFAULT};
 
 					theme_resolve(&s, 12 * 60, &t);
 					check(
@@ -683,20 +684,26 @@ static void test_theme_values(void)
 	}
 
 	/* Bad choices fall back to the defaults one by one; no settings at all, to all. */
-	struct theme_settings bad[4] = {
-	    {THEME_MODES, THEME_GREEN, THEME_SOFT, THEME_SERIF},
-	    {THEME_DARK, THEME_ACCENTS, THEME_SOFT, THEME_SERIF},
-	    {THEME_DARK, THEME_GREEN, THEME_CORNERS, THEME_SERIF},
-	    {THEME_DARK, THEME_GREEN, THEME_SOFT, 0xff},
+	struct theme_settings bad[5] = {
+	    {THEME_MODES, THEME_GREEN, THEME_SOFT, THEME_SERIF, 30},
+	    {THEME_DARK, THEME_ACCENTS, THEME_SOFT, THEME_SERIF, 30},
+	    {THEME_DARK, THEME_GREEN, THEME_CORNERS, THEME_SERIF, 30},
+	    {THEME_DARK, THEME_GREEN, THEME_SOFT, 0xff, 30},
+	    {THEME_DARK, THEME_GREEN, THEME_SOFT, THEME_SERIF, THEME_GLASS_MAX + 1},
 	};
 
-	for (int i = 0; i < 4; i++) {
+	for (int i = 0; i < 5; i++) {
 		check(!theme_settings_valid(&bad[i]), "theme: a bad choice accepted");
 		theme_resolve(&bad[i], 0, &t);
 		check(t.dark == (i != 0) && t.r_window == (i == 2 ? 22 : 12) &&
-			  t.font == (i == 3 ? &stroke_wyrm_sans : &stroke_wyrm_serif),
+			  t.font == (i == 3 ? &stroke_wyrm_sans : &stroke_wyrm_serif) &&
+			  t.glass == (i == 4 ? THEME_GLASS_DEFAULT : 30),
 		      "theme: a bad choice not replaced by its default alone");
 	}
+	struct theme_settings edge = {THEME_DARK, THEME_GREEN, THEME_SOFT, THEME_SERIF, 0};
+	check(theme_settings_valid(&edge), "theme: glass 0 refused");
+	edge.glass = THEME_GLASS_MAX;
+	check(theme_settings_valid(&edge), "theme: glass 100 refused");
 	check(!theme_settings_valid(NULL), "theme: no settings accepted");
 	theme_resolve(NULL, 0, &t);
 	check(t.dark == d.dark && t.desktop == d.desktop && t.surface == d.surface &&
@@ -734,7 +741,8 @@ static void test_theme_windows(void)
 	for (u32 m = THEME_LIGHT; m <= THEME_DARK; m++)
 		for (u32 c = 0; c < THEME_CORNERS; c++)
 			for (u32 f = 0; f < THEME_FONTS; f++) {
-				struct theme_settings s = {(u8)m, THEME_ORANGE, (u8)c, (u8)f};
+				struct theme_settings s = {(u8)m, THEME_ORANGE, (u8)c, (u8)f,
+							   THEME_GLASS_DEFAULT};
 				struct theme t;
 
 				theme_resolve(&s, 0, &t);
@@ -840,13 +848,15 @@ static void test_glass(void)
 	struct gfx_surface ws = {wall, SW, SH, SW}, bs = {blur, SW, SH, SW};
 
 	for (int d = 0; d < 2; d++) {
+		/* Dark with frostier glass than the default. */
 		struct theme_settings set = {(u8)(d ? THEME_DARK : THEME_LIGHT), THEME_BLUE,
-					     THEME_ROUND, THEME_SANS};
+					     THEME_ROUND, THEME_SANS,
+					     (u8)(d ? 30 : THEME_GLASS_DEFAULT)};
 		struct theme t;
 		struct glass_look l;
 
 		theme_resolve(&set, 0, &t);
-		glass_look_for(t.dark, &l);
+		glass_look_for(t.dark, t.glass, &l);
 		reset_surface();
 		wm_init(&wm, &surf, DESK);
 		wm_set_theme(&wm, &t);

@@ -47,7 +47,7 @@ static const char *const font_names[THEME_FONTS] = {"sans", "rounded", "serif", 
 bool theme_settings_valid(const struct theme_settings *s)
 {
 	return s && s->mode < THEME_MODES && s->accent < THEME_ACCENTS &&
-	       s->corners < THEME_CORNERS && s->font < THEME_FONTS;
+	       s->corners < THEME_CORNERS && s->font < THEME_FONTS && s->glass <= THEME_GLASS_MAX;
 }
 
 void theme_resolve(const struct theme_settings *s, u32 minute, struct theme *out)
@@ -62,6 +62,8 @@ void theme_resolve(const struct theme_settings *s, u32 minute, struct theme *out
 		v.corners = d.corners;
 	if (v.font >= THEME_FONTS)
 		v.font = d.font;
+	if (v.glass > THEME_GLASS_MAX)
+		v.glass = d.glass;
 
 	minute %= THEME_MINUTES_DAY;
 	bool is_dark =
@@ -86,6 +88,7 @@ void theme_resolve(const struct theme_settings *s, u32 minute, struct theme *out
 	out->r_bar = r[3];
 	out->r_dock = r[4];
 	out->font = fonts[v.font];
+	out->glass = v.glass;
 	out->added = NULL;
 }
 

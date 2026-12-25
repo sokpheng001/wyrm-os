@@ -51,12 +51,19 @@
 
 struct fonttext_font; /* lib/fonttext.h */
 
+/* Glass: how clear, from 0 (frosted) to THEME_GLASS_MAX; mostly clear by default. */
+#define THEME_GLASS_MAX	    100u
+#define THEME_GLASS_DEFAULT 80u
+
 struct theme_settings {
 	u8 mode, accent, corners, font;
+	u8 glass;
 };
 
-/* The defaults: light, blue, round corners, Wyrm Sans. */
-#define THEME_DEFAULTS ((struct theme_settings){THEME_LIGHT, THEME_BLUE, THEME_ROUND, THEME_SANS})
+/* The defaults: light, blue, round corners, Wyrm Sans, mostly clear glass. */
+#define THEME_DEFAULTS                                                                             \
+	((struct theme_settings){THEME_LIGHT, THEME_BLUE, THEME_ROUND, THEME_SANS,                 \
+				 THEME_GLASS_DEFAULT})
 
 struct theme {
 	bool dark; /* the mode in effect */
@@ -71,6 +78,7 @@ struct theme {
 	/* Corner radii in pixels: window, inner pane, small control, top bar, dock. */
 	s32 r_window, r_pane, r_control, r_bar, r_dock;
 	const struct stroke_family *font;
+	u8 glass; /* how clear glass is, 0..THEME_GLASS_MAX */
 	/* A font the user added, drawn instead of font where it is set (never by
 	 * theme_resolve: the kernel sets it, include/console.h). */
 	const struct fonttext_font *added;

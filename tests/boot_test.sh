@@ -1391,17 +1391,18 @@ for run in $RUNS; do
         # and title bar, the close button, and, just inside the frame's top-left corner,
         # the title bar where round corners would show the desktop (square: 6 pixels).
         type_when="$SHELL_PROMPT"
-        type_text='desktop\nappearance mode dark accent green corners square font serif\nappearance mode purple\nappearance\n'
-        look="Appearance: mode dark, accent green, corners square, font serif"
+        type_text='desktop\nappearance mode dark accent green corners square font serif glass 30\nappearance mode purple\nappearance glass 101\nappearance\n'
+        look="Appearance: mode dark, accent green, corners square, font serif, glass 30"
         expect=$(printf '%s\n' "$expect" "$(first_program_expect "$board")" \
             "${SHELL_PROMPT}desktop" "Desktop: the console is in a window, 66x35 characters" \
-            "${SHELL_PROMPT}appearance mode dark accent green corners square font serif" \
+            "${SHELL_PROMPT}appearance mode dark accent green corners square font serif glass 30" \
             "$look" "${SHELL_PROMPT}appearance mode purple" \
+            "appearance: unknown setting or value (try help)" "${SHELL_PROMPT}appearance glass 101" \
             "appearance: unknown setting or value (try help)" "${SHELL_PROMPT}appearance" \
             "$look")
         screen_pixels="5,5=$(wall 1280 800 dark 5 5) 640,792=$(wall 1280 800 dark 640 792)
-            1274,400=$(wall 1280 800 dark 1274 400) 640,40=$(glass 1280 800 dark 640 40 edge)
-            150,50=$(glass 1280 800 dark 150 50 fill) 23,43=$(glass 1280 800 dark 23 43 fill)
+            1274,400=$(wall 1280 800 dark 1274 400) 640,40=$(glass 1280 800 dark 640 40 edge 30)
+            150,50=$(glass 1280 800 dark 150 50 fill 30) 23,43=$(glass 1280 800 dark 23 43 fill 30)
             38,56=e5484d 640,772=$CONSOLE_BG"
         timeout=$((timeout + 15))
         ;;
@@ -1417,7 +1418,7 @@ for run in $RUNS; do
             "${SHELL_PROMPT}desktop" "Desktop: the console is in a window, 66x35 characters" \
             "timezone: give UTC or an offset from -12:00 to +14:00, like +09:00" \
             "Time zone: +09:00" "${SHELL_PROMPT}date" "2026-12-23 06:59:" "+09:00" \
-            "Appearance: mode time (dark now), accent blue, corners round, font sans" \
+            "Appearance: mode time (dark now), accent blue, corners round, font sans, glass 80" \
             "Appearance: light now (by time of day)")
         screen_pixels="5,5=$(wall 1280 800 light 5 5) 640,792=$(wall 1280 800 light 640 792)
             640,40=$(glass 1280 800 light 640 40 edge) 150,50=$(glass 1280 800 light 150 50 fill)
@@ -1509,9 +1510,9 @@ for run in $RUNS; do
             "fonts: only on the desktop" \
             "Desktop: the console is in a window, $chars characters" \
             "appearance: unknown setting or value (try help)" \
-            "Appearance: mode light, accent blue, corners round, font SANS.TTF (added)" \
-            "Appearance: mode light, accent blue, corners round, font sans" \
-            "Appearance: mode light, accent blue, corners round, font SANS.TTF (added)" \
+            "Appearance: mode light, accent blue, corners round, font SANS.TTF (added), glass 80" \
+            "Appearance: mode light, accent blue, corners round, font sans, glass 80" \
+            "Appearance: mode light, accent blue, corners round, font SANS.TTF (added), glass 80" \
             "fonts: SANS.TTF sample shown, $inked pixels inked")
         screen_pixels="$((wx + 300)),125=$(glass $sw $sh_ light $((wx + 300)) 125 fill) $((cx + 4)),$((cy + 4))=ffffff
             $((cx + 630)),$((cy + 190))=ffffff

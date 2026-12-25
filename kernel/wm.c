@@ -148,6 +148,8 @@ static void button(struct gfx_surface *s, struct gfx_rect clip, s32 x, s32 y, u3
 		}
 }
 
+_Static_assert(THEME_GLASS_MAX == GLASS_CLEAR_MAX, "the glass setting is the clearness");
+
 /* A picture usable under the whole surface: set, with pixels, and the surface's size. */
 static bool fits(const struct wm *wm, const struct gfx_surface *p)
 {
@@ -172,7 +174,7 @@ static void draw_window(struct wm *wm, const struct wm_window *w, struct gfx_rec
 		 * as the frame line and the highlight along the top (docs/DESIGN.md). */
 		struct glass_look gl;
 
-		glass_look_for(t->dark, &gl);
+		glass_look_for(t->dark, t->glass, &gl);
 		glass_panel(s, clip, f, radius, wm->glass, &gl);
 	} else {
 		fill_round(s, clip, f, radius, t->line);

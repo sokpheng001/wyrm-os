@@ -62,9 +62,16 @@ void glass_panel(struct gfx_surface *dst, struct gfx_rect clip, struct gfx_rect 
 /* True if pixel x, y lies inside frame with its corners rounded by radius. */
 bool glass_holds(struct gfx_rect frame, s32 radius, s32 x, s32 y);
 
-/* The looks of docs/DESIGN.md: white glass at about 26 % in light mode, navy glass at
- * about 30 % in dark mode, each with its bright edge and top highlight. */
-void glass_look_for(bool dark, struct glass_look *out);
+/* How clear glass is: 0 (frosted, the tint covers 90 % or more) to GLASS_CLEAR_MAX
+ * (clearest); the default, mostly clear, gives the looks of docs/DESIGN.md. */
+#define GLASS_CLEAR_MAX	    100u
+#define GLASS_CLEAR_DEFAULT 80u
+
+/* The looks of docs/DESIGN.md at clear (above GLASS_CLEAR_MAX counts as it): white glass in
+ * light mode (about 26 % at the default), navy glass in dark mode (about 30 %), from
+ * about 10 % and 14 % at the clearest to 90 % and 94 % frosted, each with its bright edge
+ * and top highlight. */
+void glass_look_for(bool dark, u32 clear, struct glass_look *out);
 
 /* a with b laid over it at strength alpha (0..GLASS_ALPHA_ONE), each channel rounded. */
 u32 glass_mix(u32 a, u32 b, u32 alpha);

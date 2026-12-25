@@ -8,14 +8,16 @@
 
 #include "lib/glass.h"
 
-/* The looks (docs/DESIGN.md, Glass). Strengths out of GLASS_ALPHA_ONE: 67 is about 26 %,
- * 77 about 30 %. */
+/* The looks (docs/DESIGN.md, Glass). Strengths out of GLASS_ALPHA_ONE: the tint's at the
+ * clearest (26 is about 10 %, 36 about 14 %), rising by TINT_SPAN when frosted, so the
+ * default clearness gives 67 (about 26 %) and 77 (about 30 %). */
+#define TINT_SPAN    204u
 #define LIGHT_TINT   0xffffffu
-#define LIGHT_TINT_A 67u
+#define LIGHT_TINT_A 26u
 #define LIGHT_EDGE_A 115u /* about 45 % */
 #define LIGHT_HIGH_A 153u /* about 60 % */
 #define DARK_TINT    0x1b2433u
-#define DARK_TINT_A  77u
+#define DARK_TINT_A  36u
 #define DARK_EDGE_A  51u /* about 20 % */
 #define DARK_HIGH_A  64u /* about 25 % */
 #define GLASS_BRIGHT 0xffffffu
@@ -185,12 +187,17 @@ void glass_panel(struct gfx_surface *dst, struct gfx_rect clip, struct gfx_rect 
 	}
 }
 
-void glass_look_for(bool dark, struct glass_look *out)
+void glass_look_for(bool dark, u32 clear, struct glass_look *out)
 {
 	if (!out)
 		return;
+	if (clear > GLASS_CLEAR_MAX)
+		clear = GLASS_CLEAR_MAX;
+
+	u32 frost = ((GLASS_CLEAR_MAX - clear) * TINT_SPAN + GLASS_CLEAR_MAX / 2) / GLASS_CLEAR_MAX;
+
 	out->tint = dark ? DARK_TINT : LIGHT_TINT;
-	out->tint_alpha = dark ? DARK_TINT_A : LIGHT_TINT_A;
+	out->tint_alpha = (dark ? DARK_TINT_A : LIGHT_TINT_A) + frost;
 	out->edge = GLASS_BRIGHT;
 	out->edge_alpha = dark ? DARK_EDGE_A : LIGHT_EDGE_A;
 	out->highlight = GLASS_BRIGHT;

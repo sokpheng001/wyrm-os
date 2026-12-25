@@ -234,8 +234,8 @@ static void test_panels(void)
 	    {0, 0, W, H}, {30, 20, 50, 40}, {-10, -10, 25, 300}};
 	struct glass_look looks[2];
 
-	glass_look_for(false, &looks[0]);
-	glass_look_for(true, &looks[1]);
+	glass_look_for(false, GLASS_CLEAR_DEFAULT, &looks[0]);
+	glass_look_for(true, GLASS_CLEAR_DEFAULT, &looks[1]);
 	pattern(ref, 2); /* the blurred picture (blurred or not makes no difference here) */
 	struct gfx_surface under = surf(ref);
 
@@ -313,8 +313,8 @@ static void test_mix_and_looks(void)
 	check(glass_mix(0x12345678u, 0x12345678u, 77) == 0x00345678u, "mix drops the top byte");
 
 	struct glass_look light, dark;
-	glass_look_for(false, &light);
-	glass_look_for(true, &dark);
+	glass_look_for(false, GLASS_CLEAR_DEFAULT, &light);
+	glass_look_for(true, GLASS_CLEAR_DEFAULT, &dark);
 	/* About 26 % and 30 % (docs/DESIGN.md). */
 	check(light.tint == 0xffffffu && light.tint_alpha * 100 / GLASS_ALPHA_ONE == 26,
 	      "light tint");
@@ -323,6 +323,30 @@ static void test_mix_and_looks(void)
 	      "the light edge and highlight are not brighter");
 	check(dark.edge_alpha > 0 && dark.highlight_alpha > 0,
 	      "the dark edge or highlight is missing");
+
+	/* Clearness: frosted about 90 % and 94 %, clearest about 10 % and 14 %, falling steadily
+	 * between, and past the clearest counts as it. */
+	struct glass_look l;
+	bool steady = true;
+	for (int d = 0; d < 2; d++) {
+		u32 last = GLASS_ALPHA_ONE;
+
+		for (u32 c = 0; c <= GLASS_CLEAR_MAX; c++) {
+			glass_look_for(d, c, &l);
+			steady &=
+			    (c == 0 || l.tint_alpha < last) && (c == 0 || last - l.tint_alpha <= 3);
+			last = l.tint_alpha;
+		}
+	}
+	check(steady, "the tint does not fall steadily as glass gets clearer");
+	glass_look_for(false, 0, &l);
+	check(l.tint_alpha == 230, "light frosted glass is not about 90 %");
+	glass_look_for(true, 0, &l);
+	check(l.tint_alpha == 240, "dark frosted glass is not about 94 %");
+	glass_look_for(false, GLASS_CLEAR_MAX, &l);
+	check(l.tint_alpha == 26, "the clearest light glass is not about 10 %");
+	glass_look_for(true, GLASS_CLEAR_MAX + 50, &l);
+	check(l.tint_alpha == 36, "past the clearest is not the clearest");
 }
 
 /* A picture to look at: light and dark panels over the blurred pattern. */
@@ -334,8 +358,8 @@ static void picture(const char *path)
 	pattern(pix, 0);
 	pattern(ref, 0);
 	glass_blur(&b, 8, work, sizeof(work) / sizeof(work[0]));
-	glass_look_for(false, &light);
-	glass_look_for(true, &dark);
+	glass_look_for(false, GLASS_CLEAR_DEFAULT, &light);
+	glass_look_for(true, GLASS_CLEAR_DEFAULT, &dark);
 	glass_panel(&s, gfx_surface_rect(&s), (struct gfx_rect){10, 10, 80, 60}, 14, &b, &light);
 	glass_panel(&s, gfx_surface_rect(&s), (struct gfx_rect){70, 50, 80, 60}, 14, &b, &dark);
 
