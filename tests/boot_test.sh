@@ -1549,15 +1549,17 @@ for run in $RUNS; do
         # terminal opens a Terminal window (frame at 490,60, 64x30 characters) with its
         # own shell and the focus: "echo one" is typed into it. A terminal opened from
         # that terminal (frame at 460,90) takes "echo two". A click in the console's
-        # window gives the keyboard back to the first shell: "echo back" answers there.
-        # Every shell writes to the serial line too, so the order is checked there; the
-        # screen dump must show both terminals' glass title bars and their dark text
-        # areas, the console's window on top, and the second terminal's own text in it
-        # (its first row ends "...commands"; a stroke of the "a" in full text colour).
+        # "exit" closes the second terminal, so the first has the keyboard again and takes
+        # "echo three"; a click on the first terminal's close button (508,76) closes it
+        # too. A click in the console's window gives the keyboard back to the first shell:
+        # "echo back" answers there, and exit is refused there. Every shell writes to the serial line too, so the
+        # order is checked there; the screen dump must show the wallpaper where both
+        # terminals were.
         type_when="$SHELL_PROMPT"
         pointer_steps="key:desktop%0a wait:2 key:terminal%0a wait:2 key:echo%20one%0a wait:1
-            key:terminal%0a wait:2 key:echo%20two%0a wait:1 abs:2562,8203 click:left wait:1
-            key:echo%20back%0a"
+            key:terminal%0a wait:2 key:echo%20two%0a wait:1 key:exit%0a wait:2
+            key:echo%20three%0a wait:1 abs:13005,3113 click:left wait:2 abs:2562,8203
+            click:left wait:1 key:echo%20back%0a wait:1 key:exit%0a"
         pc_extra="-device qemu-xhci,id=xhci -device usb-kbd,bus=xhci.0
               -device usb-tablet,bus=xhci.0"
         expect=$(printf '%s\n' "$expect" "$(first_program_expect pc)" \
@@ -1566,11 +1568,12 @@ for run in $RUNS; do
             "Shell:  type help for the commands" "${SHELL_PROMPT}echo one" "one" \
             "${SHELL_PROMPT}terminal" "Terminal: opened, with its own shell" \
             "Shell:  type help for the commands" "${SHELL_PROMPT}echo two" "two" \
-            "${SHELL_PROMPT}echo back" "back")
-        screen_pixels="1000,72=$(glass 1280 800 light 1000 72 fill)
-            1240,600=$CONSOLE_BG 1200,650=$CONSOLE_BG
-            900,102=$(glass 1280 800 light 900 102 fill) 100,300=$CONSOLE_BG
-            853,124=d0d0d0 853,140=$CONSOLE_BG"
+            "${SHELL_PROMPT}exit" "echo three" "three" \
+            "${SHELL_PROMPT}echo back" "back" "${SHELL_PROMPT}exit" \
+            "exit: only in a terminal (the console's shell keeps running)")
+        screen_pixels="1000,72=$(wall 1280 800 light 1000 72)
+            1240,600=$(wall 1280 800 light 1240 600) 900,102=$(wall 1280 800 light 900 102)
+            853,124=$(wall 1280 800 light 853 124) 100,300=$CONSOLE_BG"
         timeout=$((timeout + 25))
         ;;
     poweroff)

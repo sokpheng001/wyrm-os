@@ -75,6 +75,14 @@ long console_term_open(void);
 bool console_in_term(void);
 int console_term_getc(void);
 
+/* What console_term_getc gives once the terminal's close button was clicked. */
+#define CONSOLE_TERM_CLOSED (-2)
+
+/* Close the running thread's terminal (its window and memory) and end the thread: a
+ * terminal's shell calls it for exit or the close button. Returns only if the thread
+ * belongs to no terminal. */
+void console_term_exit(void);
+
 /*
  * Windows for programs (kernel/user.c checks the permission and the owner first).
  * console_win_open opens a window with a white w x h content area and title on top of

@@ -112,6 +112,9 @@ struct term {
 	char keys[TERM_KEYS];
 	u32 head, tail;	       /* free-running */
 	struct thread *reader; /* its shell, waiting for a key */
+	bool closing;	       /* its close button was clicked */
+	u32 *pixels;	       /* its content, freed when it closes */
+	char *cells;
 };
 
 static struct term terms[TERM_MAX];
@@ -225,7 +228,15 @@ static void pointer_moved(u32 x, u32 y, u32 buttons)
 		bool press = (buttons & POINTER_LEFT) && !(wm.buttons & POINTER_LEFT);
 		u32 clicked = wm_pointer(&wm, (s32)x, (s32)y, buttons);
 
-		if (clicked && clicked == about_id) {
+		struct term *closed = term_of(clicked);
+
+		if (closed) {
+			/* The shell ends itself the next time it waits for a key (at once, unless
+			 * a program it started is still running). */
+			closed->closing = true;
+			if (closed->reader)
+				thread_wake(closed->reader);
+		} else if (clicked && clicked == about_id) {
 			wm_close(&wm, about_id);
 			about_id = 0;
 		} else if (clicked) {
@@ -936,6 +947,9 @@ long console_term_open(void)
 	m->fb = fb;
 	m->head = m->tail = 0;
 	m->reader = NULL;
+	m->closing = false;
+	m->pixels = pixels;
+	m->cells = cells;
 	u32 id = 0;
 
 	if (fbcon_init(&m->con, &m->fb, cells, ncells)) {
@@ -979,15 +993,39 @@ int console_term_getc(void)
 
 	unsigned long flags = arch_irq_save();
 
-	while (m->head == m->tail) {
+	while (m->head == m->tail && !m->closing) {
 		m->reader = thread_current();
 		thread_block();
 	}
 	m->reader = NULL;
+	if (m->closing) {
+		arch_irq_restore(flags);
+		return CONSOLE_TERM_CLOSED;
+	}
 	char c = m->keys[m->tail++ % TERM_KEYS];
 
 	arch_irq_restore(flags);
 	return (u8)c;
+}
+
+void console_term_exit(void)
+{
+	struct term *m = term_here();
+
+	if (!m)
+		return;
+
+	unsigned long flags = arch_irq_save();
+
+	wm_close(&wm, m->id);
+	m->id = 0; /* from here on this thread's prints go to the console */
+	show();
+	arch_irq_restore(flags);
+	kfree(m->pixels);
+	kfree(m->cells);
+	m->pixels = NULL;
+	m->cells = NULL;
+	thread_exit();
 }
 
 bool console_in_term(void)

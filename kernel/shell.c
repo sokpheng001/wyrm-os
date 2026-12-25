@@ -49,6 +49,9 @@ static char read_char(void)
 		/* A terminal's shell reads only the keys typed into its window. */
 		int c = console_in_term() ? console_term_getc() : keyboard_getc();
 
+		if (c == CONSOLE_TERM_CLOSED)
+			console_term_exit(); /* the close button: this shell ends here */
+
 		/* The keyboard goes only to the focused window: not ours, the key is not for
 		 * us (the serial terminal is not a window and always reaches the shell). */
 		if (c >= 0 && !console_in_term() && !console_has_focus())
@@ -154,6 +157,7 @@ static void cmd_help(void)
 		"  desktop          show the desktop, with this console in a window\n"
 		"  about            on the desktop: open the About window\n"
 		"  terminal         on the desktop: open a terminal with its own shell\n"
+		"  exit             close this terminal (not the console)\n"
 		"  appearance [mode light|dark|time] [accent blue|green|orange|violet|pink]\n"
 		"     [corners square|soft|round|extra] [font sans|rounded|serif|simple]\n"
 		"     [glass 0-100]  (0 frosted, 100 clearest)\n"
@@ -499,6 +503,9 @@ static void run_command(char *line)
 		kprintf("\n");
 	} else if (equal(argv[0], "clear") && argc == 1) {
 		console_clear();
+	} else if (equal(argv[0], "exit") && argc == 1) {
+		console_term_exit(); /* returns only outside a terminal */
+		kprintf("exit: only in a terminal (the console's shell keeps running)\n");
 	} else if (equal(argv[0], "terminal") && argc == 1) {
 		long r = console_term_open();
 
