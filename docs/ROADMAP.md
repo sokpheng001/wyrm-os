@@ -229,7 +229,7 @@ Each step is checked by boot runs with screen dumps.
 - [ ] Terminal window: the shell runs in a window, several at once
   - [x] Part 1: `terminal` opens a Terminal window with its own shell (up to 4); keys typed into it and everything its shell and programs print stay in it; the disk and the prints are safe with several shells
   - [x] Part 2a: closing a terminal (its close button or `exit`) ends its shell and frees its window and memory; with a program running it closes when the program ends
-  - [ ] Part 2b: closing a terminal also stops the program it runs (a program can be stopped from outside)
+  - [x] Part 2b: closing a terminal also stops the program it runs (a program can be stopped from outside)
   - [ ] Part 3: the console's window becomes a terminal like the others, with the kernel's messages kept in a log of their own
 - [ ] Top bar: the Wyrm OS mark, the active app's menus, the on-device AI badge, the light/dark switch, the date and the time
 - [ ] Icons: our own icon set (docs/DESIGN.md), drawn at every dock size

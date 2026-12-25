@@ -571,7 +571,32 @@ static long user_win_put(struct user_proc *p, u64 *a)
 	return 0;
 }
 
+static long syscall_dispatch(u64 nr, u64 *regs);
+
 long user_syscall(u64 nr, u64 *regs)
+{
+	long r = syscall_dispatch(nr, regs);
+
+	user_stop_point(); /* every system call's end is a stop point */
+	return r;
+}
+
+void user_stop(struct user_proc *p)
+{
+	if (p)
+		p->stop = true;
+}
+
+void user_stop_point(void)
+{
+	struct thread *t = thread_current();
+	struct user_proc *p = t ? t->user : NULL;
+
+	if (p && p->stop && !p->exited)
+		user_end(USER_EXIT_STOPPED);
+}
+
+static long syscall_dispatch(u64 nr, u64 *regs)
 {
 	struct user_proc *p = thread_current()->user;
 	u64 a0 = regs[0], a1 = regs[1];

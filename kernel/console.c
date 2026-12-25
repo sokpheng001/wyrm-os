@@ -1032,3 +1032,10 @@ bool console_in_term(void)
 {
 	return term_here() != NULL;
 }
+
+bool console_term_closing(void)
+{
+	struct term *m = term_here();
+
+	return m && m->closing;
+}

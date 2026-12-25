@@ -32,14 +32,15 @@
 #else
 #define USER_BASE 0x4000000000ul /* 256 GB: above RAM and devices on every board */
 #endif
-#define USER_SIZE	 0x40000000ul /* 1 GB: one level 1 entry of the space */
-#define USER_MAX_PROCS	 64u	      /* programs alive at once (one ASID each) */
-#define USER_MAX_PAGES	 4u	      /* code pages per program */
-#define USER_EXIT_KILLED (-1)
-#define USER_IN_BASE	 (USER_BASE + 0x10000000ul) /* 256 MB in */
-#define USER_OUT_BASE	 (USER_BASE + 0x20000000ul) /* 512 MB in */
-#define USER_IN_MAX	 (4ul << 20)		    /* largest input area: 4 MB */
-#define USER_OUT_MAX	 (1ul << 20)		    /* largest output area: 1 MB */
+#define USER_SIZE	  0x40000000ul /* 1 GB: one level 1 entry of the space */
+#define USER_MAX_PROCS	  64u	       /* programs alive at once (one ASID each) */
+#define USER_MAX_PAGES	  4u	       /* code pages per program */
+#define USER_EXIT_KILLED  (-1)
+#define USER_EXIT_STOPPED (-2)			     /* stopped from outside (user_stop) */
+#define USER_IN_BASE	  (USER_BASE + 0x10000000ul) /* 256 MB in */
+#define USER_OUT_BASE	  (USER_BASE + 0x20000000ul) /* 512 MB in */
+#define USER_IN_MAX	  (4ul << 20)		     /* largest input area: 4 MB */
+#define USER_OUT_MAX	  (1ul << 20)		     /* largest output area: 1 MB */
 
 /*
  * A program's input and output areas (user_spawn_io): in_len bytes copied from in into
@@ -72,6 +73,7 @@ struct user_proc {
 	struct thread *thread;
 	int exit_code;
 	bool exited;
+	volatile bool stop; /* user_stop: end at the next stop point */
 
 	/* Message passing (kernel/ipc.c). */
 	bool ipc_receiving;	       /* blocked in recv, waiting for a sender */
@@ -116,6 +118,18 @@ struct user_proc *user_find(u64 pid);
 
 /* The running user program caused an exception: report it and end the program only. */
 void user_kill(const char *what, uptr pc, uptr addr) ATTR_NORETURN;
+
+/*
+ * Ask program p to end (as when the terminal it runs in is closed). It ends with
+ * USER_EXIT_STOPPED at its next stop point: the end of a system call, or an interrupt
+ * that arrives while it runs (the timer's comes every tick), so even a program that
+ * never calls the kernel is stopped within a tick.
+ */
+void user_stop(struct user_proc *p);
+
+/* A stop point: the architecture code calls it when going back to a user program after
+ * an interrupt. Ends the running program if it was asked to stop; else returns. */
+void user_stop_point(void);
 
 #endif /* !__ASSEMBLY__ */
 

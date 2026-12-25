@@ -140,6 +140,35 @@ static bool selftest_io_round(void)
 	return ok;
 }
 
+/* Ticks' worth of yields SPIN.BIN gets before it is asked to stop: enough to be in its
+ * loop, which never calls the kernel again. */
+#define SELFTEST_SPIN_YIELDS 20u
+
+/*
+ * Stopping from outside (user_stop): SPIN.BIN (user/c/spin.c), with no permissions (its
+ * one write is refused), spins without calling the kernel; asked to stop, it must end
+ * with USER_EXIT_STOPPED at the next timer interrupt, since no system call comes.
+ */
+static bool selftest_stop_round(void)
+{
+	struct user_proc *p = exec_file(file_get_volume(), "SPIN.BIN", 0, 0);
+	bool ok = p != NULL;
+
+	for (u32 i = 0; ok && i < SELFTEST_SPIN_YIELDS; i++)
+		thread_yield();
+	ok = ok && !p->exited; /* still spinning */
+	user_stop(p);
+	ok = ok && selftest_wait_programs() && p->exit_code == USER_EXIT_STOPPED;
+	if (ok)
+		kprintf("[user] a program that never calls the kernel is stopped from outside\n");
+	else
+		kprintf("Self-test: stop: %s, exit code %d\n", p ? "started" : "not started",
+			p ? p->exit_code : -99);
+	if (p)
+		user_release(p);
+	return ok;
+}
+
 /* Run the programs to the end; true if each ended the way it must. */
 static bool user_round(void)
 {
@@ -250,7 +279,7 @@ static bool user_round(void)
 	if (files)
 		user_release(files);
 	kfree(peek);
-	return ok && selftest_io_round();
+	return ok && selftest_io_round() && selftest_stop_round();
 }
 
 /*

@@ -13,6 +13,7 @@
 #include "arch/x86_64/cpu.h"
 #include "compiler.h"
 #include "lib/kprintf.h"
+#include "user.h"
 
 /* 64-bit interrupt gate (Intel SDM Vol. 3A, Figure 6-8). */
 struct idt_gate {
@@ -170,6 +171,9 @@ void x86_exception_handler(struct x86_frame *frame)
 	}
 	if (v >= X86_EXC_COUNT) {
 		x86_irq_entry(v);
+		/* Back to a user program (ring 3): a stop point (user_stop). */
+		if ((frame->cs & 3) == 3)
+			user_stop_point();
 		return;
 	}
 	const char *const *name = exc_names[v < X86_EXC_COUNT ? v : X86_EXC_COUNT - 1];

@@ -83,6 +83,9 @@ int console_term_getc(void);
  * belongs to no terminal. */
 void console_term_exit(void);
 
+/* True if the running thread's terminal had its close button clicked. */
+bool console_term_closing(void);
+
 /*
  * Windows for programs (kernel/user.c checks the permission and the owner first).
  * console_win_open opens a window with a white w x h content area and title on top of

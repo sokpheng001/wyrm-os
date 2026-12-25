@@ -1319,9 +1319,11 @@ for run in $RUNS; do
         fi
         # Last: the run ends as soon as the last expected line appears.
         # IOTEST.BIN (user/c/iotest.c) from the disk, with input and output areas and
-        # no permissions: written input and writes past the output kill it.
+        # no permissions: written input and writes past the output kill it. SPIN.BIN,
+        # which spins without calling the kernel, must still be stopped from outside.
         expect=$(printf '%s\n' "$expect" "(IOTEST.BIN) killed" \
-            "[user] input and output areas work; writing the input or past the output is refused")
+            "[user] input and output areas work; writing the input or past the output is refused" \
+            "[user] a program that never calls the kernel is stopped from outside")
         expect=$(printf '%s\n' "$expect" "Self-test: user mode OK")
         ;;
     shell)
@@ -1335,12 +1337,12 @@ for run in $RUNS; do
         SANS_A=$(sans_facts build/disk-files/SANS.TTF | sed -n 2p)
         rtc_base=2026-12-22T21:45:00
         # (ls also lists the programs (HELLO.BIN, CHELLO.BIN, FONTRD.BIN, IOTEST.BIN,
-        # WINDOW.BIN) with
+        # WINDOW.BIN, SPIN.BIN) with
         # their sizes: added once built, below.)
         expect=$(printf '%s\n' "$expect" "$(first_program_expect "$board")" \
             "${SHELL_PROMPT}date" "2026-12-22 21:45:" "UTC" \
             "${SHELL_PROMPT}version" "$BANNER" \
-            "$(ls_line CONTROL.TXT)" "$(ls_line HELLO.TXT)" "$(ls_line NOTES.TXT)" "9 files" \
+            "$(ls_line CONTROL.TXT)" "$(ls_line HELLO.TXT)" "$(ls_line NOTES.TXT)" "10 files" \
             "Hello from the Wyrm OS test disk!" \
             "A file with terminal control bytes: ?[2J? must reach the screen as ?[2J?." \
             "[HELLO.BIN exited with code 42]" \
@@ -1549,16 +1551,17 @@ for run in $RUNS; do
         # terminal opens a Terminal window (frame at 490,60, 64x30 characters) with its
         # own shell and the focus: "echo one" is typed into it. A terminal opened from
         # that terminal (frame at 460,90) takes "echo two". A click in the console's
-        # "exit" closes the second terminal, so the first has the keyboard again and takes
-        # "echo three"; a click on the first terminal's close button (508,76) closes it
-        # too. A click in the console's window gives the keyboard back to the first shell:
+        # "exit" closes the second terminal, so the first has the keyboard again and runs
+        # SPIN.BIN, which spins without calling the kernel; a click on the first
+        # terminal's close button (508,76) stops the program (at a timer interrupt) and
+        # closes the terminal too. A click in the console's window gives the keyboard back to the first shell:
         # "echo back" answers there, and exit is refused there. Every shell writes to the serial line too, so the
         # order is checked there; the screen dump must show the wallpaper where both
         # terminals were.
         type_when="$SHELL_PROMPT"
         pointer_steps="key:desktop%0a wait:2 key:terminal%0a wait:2 key:echo%20one%0a wait:1
             key:terminal%0a wait:2 key:echo%20two%0a wait:1 key:exit%0a wait:2
-            key:echo%20three%0a wait:1 abs:13005,3113 click:left wait:2 abs:2562,8203
+            key:run%20SPIN.BIN%0a wait:2 abs:13005,3113 click:left wait:2 abs:2562,8203
             click:left wait:1 key:echo%20back%0a wait:1 key:exit%0a"
         pc_extra="-device qemu-xhci,id=xhci -device usb-kbd,bus=xhci.0
               -device usb-tablet,bus=xhci.0"
@@ -1568,7 +1571,7 @@ for run in $RUNS; do
             "Shell:  type help for the commands" "${SHELL_PROMPT}echo one" "one" \
             "${SHELL_PROMPT}terminal" "Terminal: opened, with its own shell" \
             "Shell:  type help for the commands" "${SHELL_PROMPT}echo two" "two" \
-            "${SHELL_PROMPT}exit" "echo three" "three" \
+            "${SHELL_PROMPT}exit" "run SPIN.BIN" "SPIN.BIN: spinning" "[SPIN.BIN stopped]" \
             "${SHELL_PROMPT}echo back" "back" "${SHELL_PROMPT}exit" \
             "exit: only in a terminal (the console's shell keeps running)")
         screen_pixels="1000,72=$(wall 1280 800 light 1000 72)
@@ -1747,6 +1750,7 @@ f.seek(n); b = f.read(1); f.seek(n); f.write(bytes([b[0] ^ 1]))' "$refused/WYRM/
             "$(printf '%8s  FONTRD.BIN' "$(wc -c < "$build_dir/user/FONTRD.BIN" | tr -d ' ')")" \
             "$(printf '%8s  IOTEST.BIN' "$(wc -c < "$build_dir/user/IOTEST.BIN" | tr -d ' ')")" \
             "$(printf '%8s  WINDOW.BIN' "$(wc -c < "$build_dir/user/WINDOW.BIN" | tr -d ' ')")" \
+            "$(printf '%8s  SPIN.BIN' "$(wc -c < "$build_dir/user/SPIN.BIN" | tr -d ' ')")" \
             "bogus: unknown command or wrong arguments (try help)")
     fi
 

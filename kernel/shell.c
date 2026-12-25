@@ -328,9 +328,16 @@ static void cmd_run(const char *name, u64 arg, u32 perms)
 		kprintf("run: cannot start %s\n", name);
 		return;
 	}
-	while (!p->exited)
+	while (!p->exited) {
+		/* The terminal it runs in was closed: the program is stopped too. */
+		if (console_term_closing())
+			user_stop(p);
 		thread_yield();
-	kprintf("[%s exited with code %d]\n", name, p->exit_code);
+	}
+	if (p->exit_code == USER_EXIT_STOPPED)
+		kprintf("[%s stopped]\n", name);
+	else
+		kprintf("[%s exited with code %d]\n", name, p->exit_code);
 	user_release(p);
 }
 

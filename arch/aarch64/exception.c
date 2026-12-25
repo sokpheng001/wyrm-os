@@ -100,6 +100,9 @@ void arch_exception_handler(struct exc_frame *frame, u64 kind)
 	if (kind == EXC_GROUP_CUR_SPX * EXC_TYPES_PER_GROUP + EXC_TYPE_IRQ ||
 	    kind == EXC_GROUP_LOWER_A64 * EXC_TYPES_PER_GROUP + EXC_TYPE_IRQ) {
 		irq_dispatch();
+		/* Back to a user program: a stop point (user_stop). */
+		if (kind == EXC_GROUP_LOWER_A64 * EXC_TYPES_PER_GROUP + EXC_TYPE_IRQ)
+			user_stop_point();
 		return;
 	}
 
