@@ -44,10 +44,14 @@ struct thread {
 	const char *name;
 	void (*entry)(void *);
 	void *arg;
-	void *stack;	     /* NULL for the boot thread, which keeps the boot stack */
-	u64 runs;	     /* times this thread has been switched to */
-	void *user;	     /* struct user_proc for a user program, NULL for kernel threads */
-	uptr space;	     /* address space (arch_mmu_space_create), 0 for the kernel's */
+	void *stack; /* NULL for the boot thread, which keeps the boot stack */
+	u64 runs;    /* times this thread has been switched to */
+	void *user;  /* struct user_proc for a user program, NULL for kernel threads */
+	uptr space;  /* address space (arch_mmu_space_create), 0 for the kernel's */
+	/* The terminal window this thread prints to and reads from (kernel/console.c), NULL
+	 * for the console; a new thread starts with its creator's, so a program started from
+	 * a terminal writes into it. */
+	void *term;
 	struct thread *next; /* run queue or dead list link */
 };
 

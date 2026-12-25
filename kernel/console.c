@@ -20,6 +20,7 @@
 #include "lib/glass.h"
 #include "lib/wallpaper.h"
 #include "pointer.h"
+#include "shell.h"
 #include "version.h"
 #include "wm.h"
 #include "syscall.h"
@@ -61,6 +62,7 @@ static struct gfx_surface desk;
  * (wall_dark) and again only when light or dark changes. */
 static struct gfx_surface wall;
 static bool wall_dark;
+static bool wall_busy; /* wall_follow is drawing */
 /* The wallpaper blurred once for glass (lib/glass.c), redrawn with it; and the blur's
  * working space. */
 #define DESKTOP_BLUR 16 /* blur radius in pixels: close to a Gaussian of sigma 16.5 */
@@ -90,6 +92,55 @@ static struct {
 	u32 head, tail;		    /* free-running */
 } prog_wins[WM_MAX_WINDOWS];
 
+/*
+ * Terminal windows (console_term_open): each runs its own shell in its own thread. What
+ * that thread, and every thread it starts, prints goes to its window (and to the serial
+ * line, like everything); keys typed while its window has the focus go to it alone.
+ */
+#define TERM_MAX     4	/* terminals open at once */
+#define TERM_COLS    64 /* FBCON_MIN_COLS and FBCON_MIN_ROWS: the scale the console uses */
+#define TERM_ROWS    30
+#define TERM_SCALE   2u /* the console's text size: TERM_COLS x TERM_ROWS fit it exactly */
+#define TERM_KEYS    64 /* keys waiting for the shell; more are dropped */
+#define TERM_TOP     60 /* the first terminal's top edge */
+#define TERM_CASCADE 30 /* each further one this much lower and to the right */
+
+struct term {
+	u32 id; /* window manager id; 0: free */
+	struct fb fb;
+	struct fbcon con;
+	char keys[TERM_KEYS];
+	u32 head, tail;	       /* free-running */
+	struct thread *reader; /* its shell, waiting for a key */
+};
+
+static struct term terms[TERM_MAX];
+
+/* The terminal whose window has id, or NULL. */
+static struct term *term_of(u32 id)
+{
+	for (u32 i = 0; id && i < TERM_MAX; i++)
+		if (terms[i].id == id)
+			return &terms[i];
+	return NULL;
+}
+
+/* The terminal the running thread prints to, or NULL for the console. */
+static struct term *term_here(void)
+{
+	struct thread *t = thread_current();
+	struct term *m = t ? t->term : NULL;
+
+	return m && m->id ? m : NULL;
+}
+
+static void term_damage(void *ctx, u32 x, u32 y, u32 w, u32 h)
+{
+	struct term *m = ctx;
+
+	wm_content_changed(&wm, m->id, (struct gfx_rect){(s32)x, (s32)y, (s32)w, (s32)h});
+}
+
 /* The program window with window manager id, or -1. */
 static int prog_slot(u32 id)
 {
@@ -110,6 +161,16 @@ static void prog_event(int slot, u64 type, u64 data)
 /* A key typed on the desktop: the focused window's program takes it, if it is one. */
 static bool route_key(char c)
 {
+	struct term *m = desktop_on ? term_of(wm_focused(&wm)) : NULL;
+
+	if (m) {
+		if (m->head - m->tail < TERM_KEYS)
+			m->keys[m->head++ % TERM_KEYS] = c;
+		if (m->reader)
+			thread_wake(m->reader);
+		return true;
+	}
+
 	int slot = desktop_on ? prog_slot(wm_focused(&wm)) : -1;
 
 	if (slot < 0)
@@ -198,7 +259,12 @@ static void console_sink(char c, void *ctx)
 	/* Any thread or interrupt handler may print: one character at a time. */
 	unsigned long flags = arch_irq_save();
 
-	if (on_screen) {
+	struct term *m = desktop_on ? term_here() : NULL;
+
+	if (m) {
+		fbcon_putc(&m->con, c);
+		show();
+	} else if (on_screen) {
 		fbcon_putc(&screen, c);
 		show();
 	} else
@@ -259,12 +325,16 @@ void console_write(const char *buf, usize len)
 
 void console_write_untrusted(const char *buf, usize len)
 {
+	/* Whole, like a kprintf (callers pass at most 64 bytes at a time). */
+	unsigned long flags = arch_irq_save();
+
 	for (usize i = 0; i < len; i++) {
 		u8 c = (u8)buf[i];
 
 		console_sink((c == '\n' || c == '\t' || (c >= 0x20 && c < 0x7f)) ? (char)c : '?',
 			     NULL);
 	}
+	arch_irq_restore(flags);
 }
 
 /* ECMA-48 control sequences: erase the whole display, then cursor to row 1, column 1. */
@@ -363,26 +433,40 @@ static bool draw_walls(bool dark)
  */
 static void wall_follow(void)
 {
-	struct theme t;
+	for (;;) {
+		struct theme t;
 
-	resolve_look(&t);
-	if (!desktop_on || !wall.pixels || (wm.wallpaper && wall_dark == t.dark))
-		return;
+		resolve_look(&t);
 
-	unsigned long flags = arch_irq_save();
+		unsigned long flags = arch_irq_save();
 
-	wm.wallpaper = NULL;
-	wm.glass = NULL;
-	arch_irq_restore(flags);
-	if (!draw_walls(t.dark))
-		return;
-	flags = arch_irq_save();
-	wall_dark = t.dark;
-	wm.wallpaper = &wall;
-	wm.glass = blurred.pixels ? &blurred : NULL;
-	apply_look();
-	show();
-	arch_irq_restore(flags);
+		/* One drawing at a time (the shell and the look thread may both ask): the one
+		 * drawing checks again when it is done, so a change meanwhile is not lost. */
+		if (!desktop_on || !wall.pixels || wall_busy ||
+		    (wm.wallpaper && wall_dark == t.dark)) {
+			arch_irq_restore(flags);
+			return;
+		}
+		wall_busy = true;
+		wm.wallpaper = NULL;
+		wm.glass = NULL;
+		arch_irq_restore(flags);
+
+		bool ok = draw_walls(t.dark);
+
+		flags = arch_irq_save();
+		wall_busy = false;
+		if (ok) {
+			wall_dark = t.dark;
+			wm.wallpaper = &wall;
+			wm.glass = blurred.pixels ? &blurred : NULL;
+		}
+		apply_look();
+		show();
+		arch_irq_restore(flags);
+		if (!ok)
+			return;
+	}
 }
 
 bool console_look_dark(void)
@@ -657,9 +741,22 @@ bool console_about(void)
 	return about_id != 0;
 }
 
+static unsigned long print_begin(void)
+{
+	return arch_irq_save();
+}
+
+static void print_end(unsigned long flags)
+{
+	arch_irq_restore(flags);
+}
+
 void console_init(void)
 {
 	kprintf_set_output(console_sink, NULL);
+	/* A whole kprintf at a time: interrupts (and so other threads) wait for one call;
+	 * every call is short, and programs' output arrives in pieces of 64 bytes. */
+	kprintf_set_bracket(print_begin, print_end);
 }
 
 /* Program windows: their content pixels, by window manager id. */
@@ -789,4 +886,111 @@ u64 console_win_event(u32 id)
 		ev = prog_wins[slot].events[prog_wins[slot].tail++ % SYS_WIN_EVENTS];
 	arch_irq_restore(flags);
 	return ev;
+}
+
+static void term_main(void *arg)
+{
+	thread_current()->term = arg;
+	shell_run(NULL);
+}
+
+long console_term_open(void)
+{
+	if (!desktop_on)
+		return -SYS_ENODEV;
+
+	u32 slot = 0;
+
+	while (slot < TERM_MAX && terms[slot].id)
+		slot++;
+	if (slot == TERM_MAX)
+		return -SYS_EMFILE;
+
+	struct term *m = &terms[slot];
+	s32 cw = (s32)(TERM_COLS * FBCON_CELL_W(TERM_SCALE)),
+	    ch = (s32)(TERM_ROWS * FBCON_CELL_H(TERM_SCALE));
+	struct fb fb = {
+	    .width = (u32)cw, .height = (u32)ch, .stride = (u32)cw * FB_BYTES_PER_PIXEL};
+	u32 *pixels = kmalloc((usize)cw * ch * FB_BYTES_PER_PIXEL);
+	usize ncells;
+	char *cells;
+
+	fb.base = (uptr)pixels;
+	ncells = fbcon_cells_needed(&fb);
+	cells = ncells ? kmalloc(ncells) : NULL;
+	if (!pixels || !cells) {
+		kfree(pixels);
+		kfree(cells);
+		return -SYS_ENOMEM;
+	}
+
+	unsigned long flags = arch_irq_save();
+	s32 fw = cw + 2 * WM_BORDER, fh = ch + WM_TITLE_H + WM_BORDER;
+	s32 x = (s32)desk.width - fw - DESKTOP_MARGIN - (s32)slot * TERM_CASCADE,
+	    y = TERM_TOP + (s32)slot * TERM_CASCADE;
+
+	if (y + fh > (s32)desk.height)
+		y = (s32)desk.height - fh;
+	x = x < 0 ? 0 : x;
+	y = y < 0 ? 0 : y;
+	m->fb = fb;
+	m->head = m->tail = 0;
+	m->reader = NULL;
+	u32 id = 0;
+
+	if (fbcon_init(&m->con, &m->fb, cells, ncells)) {
+		if (glyph_cache)
+			(void)fbcon_use_strokes(&m->con, glyph_cache, glyph_cache_len);
+		fbcon_clear(&m->con);
+		id = wm_open(&wm, (struct gfx_rect){x, y, fw, fh}, "Terminal", pixels);
+	}
+	if (id) {
+		m->id = id;
+		fbcon_set_damage(&m->con, term_damage, m);
+		wm_damaged(NULL, (struct gfx_rect){x, y, fw, fh});
+		show();
+	}
+	arch_irq_restore(flags);
+	if (!id) {
+		kfree(pixels);
+		kfree(cells);
+		return -SYS_EMFILE;
+	}
+	if (!thread_create("terminal", term_main, m)) {
+		/* No shell: the window is no use. */
+		flags = arch_irq_save();
+		wm_close(&wm, id);
+		m->id = 0;
+		show();
+		arch_irq_restore(flags);
+		kfree(pixels);
+		kfree(cells);
+		return -SYS_ENOMEM;
+	}
+	return (long)id;
+}
+
+int console_term_getc(void)
+{
+	struct term *m = term_here();
+
+	if (!m)
+		return -1;
+
+	unsigned long flags = arch_irq_save();
+
+	while (m->head == m->tail) {
+		m->reader = thread_current();
+		thread_block();
+	}
+	m->reader = NULL;
+	char c = m->keys[m->tail++ % TERM_KEYS];
+
+	arch_irq_restore(flags);
+	return (u8)c;
+}
+
+bool console_in_term(void)
+{
+	return term_here() != NULL;
 }

@@ -158,6 +158,7 @@ struct thread *thread_create_user(const char *name, void (*entry)(void *), void 
 	stack_end_mark(stack);
 	t->user = user;
 	t->space = space;
+	t->term = current ? current->term : NULL;
 	t->sp = arch_context_init((uptr)stack + THREAD_STACK_SIZE, thread_start, t);
 
 	unsigned long flags = arch_irq_save();

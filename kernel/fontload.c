@@ -12,6 +12,7 @@
 
 #include "exec.h"
 #include "fontload.h"
+#include "file.h"
 #include "heap.h"
 #include "thread.h"
 #include "user.h"
@@ -22,7 +23,7 @@ int fontload_read(struct fat32 *fs, const char *name, u32 first, u32 count, stru
 
 	f->answer = NULL;
 	f->reader_exit = 0;
-	if (!fs || fat32_find(fs, name, &file) != 0 || file.directory || file.size == 0 ||
+	if (!fs || file_find(fs, name, &file) != 0 || file.directory || file.size == 0 ||
 	    file.size > USER_IN_MAX)
 		return FONTLOAD_NO_FILE;
 	usize out_len = FONTLOAD_ANSWER + sizeof(struct ttf_outline) + 8;
@@ -33,7 +34,7 @@ int fontload_read(struct fat32 *fs, const char *name, u32 first, u32 count, stru
 	if (!in || !out || !work)
 		goto done;
 	rc = FONTLOAD_NO_FILE;
-	if (fat32_read(fs, &file, 0, in, file.size) != (long)file.size)
+	if (file_read_at(fs, &file, 0, in, file.size) != (long)file.size)
 		goto done;
 	struct user_io io = {in, file.size, out, out_len};
 	struct user_proc *p = exec_file_io(fs, FONTLOAD_READER, (u64)count << 32 | first, 0, &io);

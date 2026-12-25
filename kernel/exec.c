@@ -9,6 +9,7 @@
  */
 
 #include "exec.h"
+#include "file.h"
 #include "heap.h"
 
 struct user_proc *exec_file(struct fat32 *fs, const char *name, u64 arg, u32 perms)
@@ -21,13 +22,13 @@ struct user_proc *exec_file_io(struct fat32 *fs, const char *name, u64 arg, u32 
 {
 	struct fat32_file f;
 
-	if (fat32_find(fs, name, &f) != 0 || f.directory || f.size == 0 || f.size > EXEC_MAX_SIZE)
+	if (file_find(fs, name, &f) != 0 || f.directory || f.size == 0 || f.size > EXEC_MAX_SIZE)
 		return NULL;
 
 	u8 *code = kmalloc(f.size);
 	struct user_proc *p = NULL;
 
-	if (code && fat32_read(fs, &f, 0, code, f.size) == (long)f.size)
+	if (code && file_read_at(fs, &f, 0, code, f.size) == (long)f.size)
 		p = user_spawn_io(name, code, f.size, arg, perms, io);
 	kfree(code);
 	return p;

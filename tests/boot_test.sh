@@ -167,7 +167,7 @@ set -u
 
 QEMU=${QEMU:-qemu-system-aarch64}
 BOOT_TIMEOUT=${BOOT_TIMEOUT:-10}
-RUNS=${RUNS:-"virt virt-el2 rpi4 virt-fault rpi4-fault virt-abort rpi4-abort virt-irq rpi4-irq virt-timer rpi4-timer virt-pmm rpi4-pmm virt-rodata rpi4-rodata virt-nx rpi4-nx virt-null rpi4-null virt-heap rpi4-heap virt-thread rpi4-thread virt-sched rpi4-sched virt-user rpi4-user virt-disk rpi4-disk virt-keyboard virt-shell virt-desktop virt-appwin virt-fonts virt-pci virt-nvme virt-usbkbd virt-usbtablet virt-sata virt-vconsole virt-xhciacpi pc pc-basecpu pc-fullhd pc-pci pc-fault pc-stack pc-pmm pc-rodata pc-nx pc-null pc-guard pc-irq pc-timer pc-ioapic pc-keyboard pc-disk pc-user pc-shell pc-desktop pc-appearance pc-daytime pc-windows pc-appwin pc-fonts pc-appinput pc-poweroff pc-reboot pc-nvme pc-usb pc-usbkbd pc-usbmouse pc-usbtablet pc-usbstick pc-usbboot pc-virtio pc-virtkbd pc-image pc-vhd pc-badsig pc-nosig pc-otherkey virt-uefi virt-uefiimage virt-uefidt virt-uefibad virt-uefigic3 virt-uefipci virt-uefiboot virt-uefihvf virt-uefisata virt-gic3 virt-irqgic3 virt-smash rpi4-smash pc-smash virt-heapsmash rpi4-heapsmash pc-heapsmash virt-kstack rpi4-kstack pc-kstack"}
+RUNS=${RUNS:-"virt virt-el2 rpi4 virt-fault rpi4-fault virt-abort rpi4-abort virt-irq rpi4-irq virt-timer rpi4-timer virt-pmm rpi4-pmm virt-rodata rpi4-rodata virt-nx rpi4-nx virt-null rpi4-null virt-heap rpi4-heap virt-thread rpi4-thread virt-sched rpi4-sched virt-user rpi4-user virt-disk rpi4-disk virt-keyboard virt-shell virt-desktop virt-appwin virt-fonts virt-pci virt-nvme virt-usbkbd virt-usbtablet virt-sata virt-vconsole virt-xhciacpi pc pc-basecpu pc-fullhd pc-pci pc-fault pc-stack pc-pmm pc-rodata pc-nx pc-null pc-guard pc-irq pc-timer pc-ioapic pc-keyboard pc-disk pc-user pc-shell pc-desktop pc-appearance pc-daytime pc-windows pc-appwin pc-fonts pc-appinput pc-terminal pc-poweroff pc-reboot pc-nvme pc-usb pc-usbkbd pc-usbmouse pc-usbtablet pc-usbstick pc-usbboot pc-virtio pc-virtkbd pc-image pc-vhd pc-badsig pc-nosig pc-otherkey virt-uefi virt-uefiimage virt-uefidt virt-uefibad virt-uefigic3 virt-uefipci virt-uefiboot virt-uefihvf virt-uefisata virt-gic3 virt-irqgic3 virt-smash rpi4-smash pc-smash virt-heapsmash rpi4-heapsmash pc-heapsmash virt-kstack rpi4-kstack pc-kstack"}
 LOG_DIR=build/test
 MAKE=${MAKE:-make}
 QEMU_X86=${QEMU_X86:-qemu-system-x86_64}
@@ -1542,6 +1542,35 @@ for run in $RUNS; do
             "WINDOW.BIN: close clicked" "[WINDOW.BIN exited with code 0]" \
             "${SHELL_PROMPT}echo keys  back" "keys back")
         screen_pixels="760,252=$CONSOLE_BG 600,130=$CONSOLE_BG"
+        timeout=$((timeout + 25))
+        ;;
+    terminal)
+        # pc only: the normal kernel with a USB tablet and keyboard. desktop, then
+        # terminal opens a Terminal window (frame at 490,60, 64x30 characters) with its
+        # own shell and the focus: "echo one" is typed into it. A terminal opened from
+        # that terminal (frame at 460,90) takes "echo two". A click in the console's
+        # window gives the keyboard back to the first shell: "echo back" answers there.
+        # Every shell writes to the serial line too, so the order is checked there; the
+        # screen dump must show both terminals' glass title bars and their dark text
+        # areas, the console's window on top, and the second terminal's own text in it
+        # (its first row ends "...commands"; a stroke of the "a" in full text colour).
+        type_when="$SHELL_PROMPT"
+        pointer_steps="key:desktop%0a wait:2 key:terminal%0a wait:2 key:echo%20one%0a wait:1
+            key:terminal%0a wait:2 key:echo%20two%0a wait:1 abs:2562,8203 click:left wait:1
+            key:echo%20back%0a"
+        pc_extra="-device qemu-xhci,id=xhci -device usb-kbd,bus=xhci.0
+              -device usb-tablet,bus=xhci.0"
+        expect=$(printf '%s\n' "$expect" "$(first_program_expect pc)" \
+            "${SHELL_PROMPT}desktop" "Desktop: the console is in a window, 66x35 characters" \
+            "${SHELL_PROMPT}terminal" "Terminal: opened, with its own shell" \
+            "Shell:  type help for the commands" "${SHELL_PROMPT}echo one" "one" \
+            "${SHELL_PROMPT}terminal" "Terminal: opened, with its own shell" \
+            "Shell:  type help for the commands" "${SHELL_PROMPT}echo two" "two" \
+            "${SHELL_PROMPT}echo back" "back")
+        screen_pixels="1000,72=$(glass 1280 800 light 1000 72 fill)
+            1240,600=$CONSOLE_BG 1200,650=$CONSOLE_BG
+            900,102=$(glass 1280 800 light 900 102 fill) 100,300=$CONSOLE_BG
+            853,124=d0d0d0 853,140=$CONSOLE_BG"
         timeout=$((timeout + 25))
         ;;
     poweroff)

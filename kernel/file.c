@@ -105,3 +105,40 @@ long file_list(u32 index, char name[FAT32_NAME_SIZE], bool *directory)
 	*directory = f.directory;
 	return (long)strlen(name);
 }
+
+int file_find(struct fat32 *fs, const char *name, struct fat32_file *out)
+{
+	unsigned long flags = arch_irq_save();
+	int rc = fat32_find(fs, name, out);
+
+	arch_irq_restore(flags);
+	return rc;
+}
+
+int file_readdir(struct fat32 *fs, u32 index, char name[FAT32_NAME_SIZE], struct fat32_file *out)
+{
+	unsigned long flags = arch_irq_save();
+	int rc = fat32_readdir(fs, index, name, out);
+
+	arch_irq_restore(flags);
+	return rc;
+}
+
+long file_read_at(struct fat32 *fs, const struct fat32_file *f, u32 offset, void *buf, u32 len)
+{
+	u32 done = 0;
+
+	while (done < len) {
+		u32 piece = len - done < FILE_READ_PIECE ? len - done : FILE_READ_PIECE;
+		unsigned long flags = arch_irq_save();
+		long n = fat32_read(fs, f, offset + done, (u8 *)buf + done, piece);
+
+		arch_irq_restore(flags);
+		if (n < 0)
+			return done ? (long)done : n;
+		done += (u32)n;
+		if ((u32)n < piece)
+			break; /* the end of the file */
+	}
+	return (long)done;
+}

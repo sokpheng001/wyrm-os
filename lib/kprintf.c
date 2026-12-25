@@ -16,6 +16,8 @@
 
 static kprintf_sink_fn out_sink;
 static void *out_ctx;
+static unsigned long (*out_begin)(void);
+static void (*out_end)(unsigned long);
 
 struct fmt_state {
 	kprintf_sink_fn sink;
@@ -157,8 +159,18 @@ int kprintf(const char *fmt, ...)
 
 	if (!out_sink)
 		return 0;
+	unsigned long b = out_begin && out_end ? out_begin() : 0;
+
 	va_start(ap, fmt);
 	n = kvformat(out_sink, out_ctx, fmt, ap);
 	va_end(ap);
+	if (out_begin && out_end)
+		out_end(b);
 	return n;
+}
+
+void kprintf_set_bracket(unsigned long (*begin)(void), void (*end)(unsigned long))
+{
+	out_begin = begin;
+	out_end = end;
 }

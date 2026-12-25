@@ -27,7 +27,8 @@ void console_write(const char *buf, usize len);
  * printable ASCII, newline and tab pass; every other byte is written as '?'. Terminal
  * control sequences (ESC and the other C0 and C1 controls) could otherwise move the
  * cursor, clear the screen or rewrite earlier lines, passing the text off as the
- * kernel's own, such as a permission prompt.
+ * kernel's own, such as a permission prompt. Written whole, with interrupts off: pass a
+ * few dozen bytes at a time.
  */
 void console_write_untrusted(const char *buf, usize len);
 
@@ -61,6 +62,18 @@ bool console_desktop(void);
 /* True if typed keys are for the console: always, except on the desktop when another
  * window is focused (the keyboard goes only to the focused window). */
 bool console_has_focus(void);
+
+/*
+ * Terminal windows: console_term_open opens one on the desktop (64 x 30 characters) with
+ * its own shell, and returns its window manager id, or -SYS_ENODEV (no desktop),
+ * -SYS_ENOMEM or -SYS_EMFILE (4 are open, or no window slot). A thread prints into the
+ * terminal it belongs to (struct thread's term, passed on to the threads it starts).
+ * console_in_term tells whether the running thread belongs to one; console_term_getc
+ * waits for the next key typed into its window (-1 if it belongs to none).
+ */
+long console_term_open(void);
+bool console_in_term(void);
+int console_term_getc(void);
 
 /*
  * Windows for programs (kernel/user.c checks the permission and the owner first).

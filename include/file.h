@@ -55,6 +55,18 @@ long file_list(u32 index, char name[FAT32_NAME_SIZE], bool *directory);
 /* Close descriptor fd. Returns 0 or -SYS_EBADF. */
 long file_close(struct file_slot table[FILE_MAX_OPEN], u64 fd);
 
+/*
+ * fat32_find, fat32_readdir and fat32_read on any volume, safe while several threads use
+ * the disk (several shells, and the programs they start): the volume's sector cache and
+ * the disk drivers serve one call at a time, so each call runs with interrupts off, and a
+ * read goes in pieces of at most FILE_READ_PIECE bytes so the keyboard and clock never
+ * wait long.
+ */
+#define FILE_READ_PIECE (64u * 1024u)
+int file_find(struct fat32 *fs, const char *name, struct fat32_file *out);
+int file_readdir(struct fat32 *fs, u32 index, char name[FAT32_NAME_SIZE], struct fat32_file *out);
+long file_read_at(struct fat32 *fs, const struct fat32_file *f, u32 offset, void *buf, u32 len);
+
 #endif /* !__ASSEMBLY__ */
 
 #endif /* WYRM_FILE_H */

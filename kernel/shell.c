@@ -13,6 +13,7 @@
 #include "arch.h"
 #include "console.h"
 #include "exec.h"
+#include "file.h"
 #include "fontload.h"
 #include "fonts.h"
 #include "hal.h"
@@ -21,6 +22,7 @@
 #include "lib/kprintf.h"
 #include "lib/string.h"
 #include "perm.h"
+#include "syscall.h"
 #include "pmm.h"
 #include "thread.h"
 #include "time.h"
@@ -36,6 +38,7 @@
 
 /* Bytes cat reads at a time. */
 #define SHELL_CAT_CHUNK 512u
+#define SHELL_CAT_PIECE 64 /* bytes written to the console at a time */
 
 static struct fat32 *shell_fs;
 
@@ -43,11 +46,12 @@ static struct fat32 *shell_fs;
 static char read_char(void)
 {
 	for (;;) {
-		int c = keyboard_getc();
+		/* A terminal's shell reads only the keys typed into its window. */
+		int c = console_in_term() ? console_term_getc() : keyboard_getc();
 
 		/* The keyboard goes only to the focused window: not ours, the key is not for
 		 * us (the serial terminal is not a window and always reaches the shell). */
-		if (c >= 0 && !console_has_focus())
+		if (c >= 0 && !console_in_term() && !console_has_focus())
 			continue;
 		if (c < 0)
 			c = hal_console_getc();
@@ -149,6 +153,7 @@ static void cmd_help(void)
 		"  clear            empty the screen\n"
 		"  desktop          show the desktop, with this console in a window\n"
 		"  about            on the desktop: open the About window\n"
+		"  terminal         on the desktop: open a terminal with its own shell\n"
 		"  appearance [mode light|dark|time] [accent blue|green|orange|violet|pink]\n"
 		"     [corners square|soft|round|extra] [font sans|rounded|serif|simple]\n"
 		"     [glass 0-100]  (0 frosted, 100 clearest)\n"
@@ -264,7 +269,7 @@ static void cmd_ls(void)
 
 	if (!need_fs())
 		return;
-	while ((r = fat32_readdir(shell_fs, i, name, &f)) == 0) {
+	while ((r = file_readdir(shell_fs, i, name, &f)) == 0) {
 		if (f.directory)
 			kprintf("   <dir>  %s\n", name);
 		else
@@ -279,25 +284,28 @@ static void cmd_ls(void)
 
 static void cmd_cat(const char *name)
 {
-	static char buf[SHELL_CAT_CHUNK];
+	char buf[SHELL_CAT_CHUNK]; /* one per shell */
 	struct fat32_file f;
 	char last = '\n';
 
 	if (!need_fs())
 		return;
-	if (fat32_find(shell_fs, name, &f) != 0 || f.directory) {
+	if (file_find(shell_fs, name, &f) != 0 || f.directory) {
 		kprintf("cat: no file %s\n", name);
 		return;
 	}
 	for (u32 off = 0; off < f.size; off += SHELL_CAT_CHUNK) {
-		long n = fat32_read(shell_fs, &f, off, buf, SHELL_CAT_CHUNK);
+		long n = file_read_at(shell_fs, &f, off, buf, SHELL_CAT_CHUNK);
 
 		if (n <= 0) {
 			kprintf("\ncat: cannot read %s\n", name);
 			return;
 		}
-		/* A file on a disk is not trusted: no terminal control bytes reach the console. */
-		console_write_untrusted(buf, (usize)n);
+		/* A file on a disk is not trusted: no terminal control bytes reach the console.
+		 * In small pieces, as each is written with interrupts off. */
+		for (long k = 0; k < n; k += SHELL_CAT_PIECE)
+			console_write_untrusted(
+			    buf + k, (usize)(n - k < SHELL_CAT_PIECE ? n - k : SHELL_CAT_PIECE));
 		last = buf[n - 1];
 	}
 	if (last != '\n')
@@ -320,6 +328,22 @@ static void cmd_run(const char *name, u64 arg, u32 perms)
 		thread_yield();
 	kprintf("[%s exited with code %d]\n", name, p->exit_code);
 	user_release(p);
+}
+
+/* The font commands keep large working space in one place (and the added fonts are
+ * shared): one shell at a time may use them; another is told to try again. */
+static volatile bool font_busy;
+
+static bool font_take(void)
+{
+	unsigned long flags = arch_irq_save();
+	bool free = !font_busy;
+
+	font_busy = true;
+	arch_irq_restore(flags);
+	if (!free)
+		kprintf("font: another terminal is using the fonts; try again\n");
+	return free;
 }
 
 /* font FILE [CHARACTER]: read the printable ASCII characters of a font file with the font
@@ -475,6 +499,15 @@ static void run_command(char *line)
 		kprintf("\n");
 	} else if (equal(argv[0], "clear") && argc == 1) {
 		console_clear();
+	} else if (equal(argv[0], "terminal") && argc == 1) {
+		long r = console_term_open();
+
+		if (r == -SYS_ENODEV)
+			kprintf("terminal: only on the desktop\n");
+		else if (r < 0)
+			kprintf("terminal: cannot open another (at most 4)\n");
+		else
+			kprintf("Terminal: opened, with its own shell\n");
 	} else if (equal(argv[0], "desktop") && argc == 1) {
 		if (!console_desktop())
 			kprintf("desktop: needs a screen with a back buffer\n");
@@ -496,9 +529,15 @@ static void run_command(char *line)
 	} else if (equal(argv[0], "ls")) {
 		cmd_ls();
 	} else if (equal(argv[0], "font") && (argc == 2 || argc == 3)) {
-		cmd_font(argv[1], argc == 3 ? argv[2] : NULL);
+		if (font_take()) {
+			cmd_font(argv[1], argc == 3 ? argv[2] : NULL);
+			font_busy = false;
+		}
 	} else if (equal(argv[0], "fonts")) {
-		cmd_fonts(argv, argc);
+		if (font_take()) {
+			cmd_fonts(argv, argc);
+			font_busy = false;
+		}
 	} else if (equal(argv[0], "cat") && argc == 2) {
 		cmd_cat(argv[1]);
 	} else if (equal(argv[0], "run") && argc >= 2) {
@@ -518,9 +557,10 @@ static void run_command(char *line)
 
 void shell_run(struct fat32 *fs)
 {
-	static char line[SHELL_LINE];
+	char line[SHELL_LINE]; /* one per shell: terminals run their own */
 
-	shell_fs = fs;
+	if (fs)
+		shell_fs = fs; /* a terminal's shell (NULL) uses the first shell's volume */
 	kprintf("Shell:  type help for the commands\n");
 	for (;;) {
 		kprintf(SHELL_PROMPT);

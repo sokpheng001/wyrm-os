@@ -24,6 +24,13 @@ typedef void (*kprintf_sink_fn)(char c, void *ctx);
 /* Where kprintf output goes. Until this is called, kprintf output is dropped. */
 void kprintf_set_output(kprintf_sink_fn sink, void *ctx);
 
+/*
+ * Called around each whole kprintf (both NULL: nothing): begin returns a value end is
+ * given back. The kernel keeps other threads from printing in the middle of one call
+ * this way, so lines from several shells come out whole.
+ */
+void kprintf_set_bracket(unsigned long (*begin)(void), void (*end)(unsigned long));
+
 /* Format into sink; returns the number of characters produced. */
 int kvformat(kprintf_sink_fn sink, void *ctx, const char *fmt, va_list ap);
 
