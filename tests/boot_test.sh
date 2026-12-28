@@ -1394,14 +1394,15 @@ for run in $RUNS; do
         # text typed after the switch is drawn in the window. The top bar (6 pixels in
         # from the edges, 28 tall) must be glass with its bright edge, clear of its texts
         # in the middle, with the wallpaper just below it. The dock (centred, 6 pixels
-        # above the bottom, 72 tall, six 48-pixel icons) must be glass, show the Terminal's
-        # icon (the second) and the mark under it; the console's window ends above it.
+        # above the bottom, 72 tall, the ask field then six 48-pixel icons) must be glass,
+        # show the field (its line, its panel colour), the Terminal's icon (the second) and
+        # the mark under it; the console's window ends above it.
         type_when="$SHELL_PROMPT"
         type_text='desktop\nclear\necho in a window\n'
         [ "$board" = pc ] && type_text='desktop\nclear\necho in a window\nicons\n'
         sw=$SCREEN_W sh_=$SCREEN_H chars=66x30
         [ "$board" = pc ] && sw=1280 sh_=800 chars=66x32
-        dx=$(((sw - 372) / 2)) # the dock's left edge: six icons
+        dx=$(((sw - 560) / 2)) # the dock's left edge: the field and six icons
         expect=$(printf '%s\n' "$expect" "$(first_program_expect "$board")" \
             "${SHELL_PROMPT}desktop" "Desktop: the console is in a window, $chars characters" \
             "${SHELL_PROMPT}echo in a window" "in a window")
@@ -1416,7 +1417,8 @@ for run in $RUNS; do
             816,$((sh_ - 110))=$CONSOLE_BG 21,78=d0d0d0 23,78=$CONSOLE_BG
             25,94=d0d0d0 21,94=$CONSOLE_BG
             $((dx + 6)),$((sh_ - 42))=$(glass $sw $sh_ light $((dx + 6)) $((sh_ - 42)) fill)
-            $((dx + 96)),$((sh_ - 44))=$(icon 1 48 24 24 000000) $((dx + 96)),$((sh_ - 13))=1c1c24"
+            $((dx + 100)),$((sh_ - 60))=c4c4ce $((dx + 170)),$((sh_ - 44))=f4f4f7
+            $((dx + 284)),$((sh_ - 44))=$(icon 1 48 24 24 000000) $((dx + 284)),$((sh_ - 13))=1c1c24"
         timeout=$((timeout + 5))
         # pc: icons opens the Icons window (frame at 706,300, content at 707,332; icon k at
         # 731 + 88k, 356, 64 pixels, on white): Files' folder is white in its middle, the
@@ -1476,15 +1478,15 @@ for run in $RUNS; do
         ;;
     windows)
         # pc only: the normal kernel with a USB tablet and keyboard. desktop, then about
-        # opens the About window (at 840,80, 420x180) with the focus: a line typed then
-        # must not reach the shell. The tablet drags About by its title bar 140 left and
+        # opens the About window (at 840,80, 420x180) with the focus: a word typed then
+        # must not reach the shell (no space in it: Space would open the dock's ask field). The tablet drags About by its title bar 140 left and
         # 320 down (to 700,400) and clicks the console's window, which takes the focus
         # back and comes on top: the next line reaches the shell. The screen dump must
         # show About at its new place (frame line, title bar, content) partly under the
         # console's window, and the desktop where About was. Tablet positions are
         # chosen so the kernel's scaling lands on exact pixels.
         type_when="$SHELL_PROMPT"
-        pointer_steps="key:desktop%0a wait:2 key:about%0a wait:1 key:echo%20lost%0a wait:1
+        pointer_steps="key:desktop%0a wait:2 key:about%0a wait:1 key:lost%0a wait:1
             abs:29206,3937 down:left abs:27500,10000 abs:25620,17061 up:left wait:1
             abs:2562,8203 click:left wait:1 key:echo%20focus%20back%0a"
         pc_extra="-device qemu-xhci,id=xhci -device usb-kbd,bus=xhci.0
@@ -1607,7 +1609,7 @@ for run in $RUNS; do
         # terminal is closed from its menu (the name "Terminal" in the bar at 150,20, then
         # Close at 180,91), and the console's menu opens About (180,61): the screen must
         # show the wallpaper where the terminal was and About's window (840,80). A click
-        # on the dock's Terminal (550,756) brings the console's window back to the top and
+        # on the dock's Terminal (644,756) brings the console's window back to the top and
         # gives it the keyboard again (816,300, right of its 66
         # columns, is its background whatever it shows). After
         # an empty line (for a fresh prompt), log prints the kernel log from the boot's
@@ -1621,7 +1623,7 @@ for run in $RUNS; do
             abs:27572,820 click:left wait:4 abs:27572,820 click:left wait:4
             key:terminal%0a wait:2 abs:3840,820 click:left wait:1 abs:4608,3728 click:left
             wait:2 abs:3840,820 click:left wait:1 abs:4608,2499 click:left wait:2
-            abs:14080,30965 click:left wait:1 key:%0a wait:1 key:log%0a"
+            abs:16486,30965 click:left wait:1 key:%0a wait:1 key:log%0a"
         pc_extra="-device qemu-xhci,id=xhci -device usb-kbd,bus=xhci.0
               -device usb-tablet,bus=xhci.0"
         expect=$(printf '%s\n' "$expect" "$(first_program_expect pc)" \
@@ -1649,21 +1651,34 @@ for run in $RUNS; do
         ;;
     dock)
         # pc only, with a USB tablet and keyboard: on the desktop, a click on the dock's
-        # Terminal (550,756) while the console's window has the focus opens a new terminal
+        # Terminal (644,756) while the console's window has the focus opens a new terminal
         # (the look thread says so), which gets the keyboard: "echo dock" answers in it.
-        # The screen must show the new terminal's background (frame at 490,60) and the
-        # console's beside it, the dock's glass and the mark under the Terminal.
+        # A click on the ask field (460,756) opens it and takes the keyboard; a click on
+        # the terminal (700,400) closes it and forgets the "x" typed; opened again,
+        # "files" and Enter hand it on (the log says so; "xfiles" would fail) and close
+        # it, so the terminal has the keyboard
+        # again: icons opens the Icons window, and with it focused Space opens the field:
+        # "notes" goes the same way, then "ab" stays in the open field. The screen must
+        # show the new terminal's background (frame at 490,60) and the console's beside
+        # it, the dock's glass, the open field's accent ring and the mark under the
+        # Terminal.
         type_when="$SHELL_PROMPT"
-        pointer_steps="key:desktop%0a wait:2 abs:14080,30965 click:left wait:3
-            key:echo%20dock%0a wait:2"
+        pointer_steps="key:desktop%0a wait:2 abs:16486,30965 click:left wait:3
+            key:echo%20dock%0a wait:2 abs:11776,30965 click:left wait:1 key:x wait:1
+            abs:17920,16384 click:left wait:1 abs:11776,30965 click:left wait:1 key:files%0a
+            wait:2
+            key:icons%0a wait:2 key:%20 wait:1 key:notes%0a wait:2 key:%20 wait:1 key:ab
+            wait:2"
         pc_extra="-device qemu-xhci,id=xhci -device usb-kbd,bus=xhci.0
               -device usb-tablet,bus=xhci.0"
         expect=$(printf '%s\n' "$expect" "$(first_program_expect pc)" \
             "${SHELL_PROMPT}desktop" "Desktop: the console is in a window, 66x32 characters" \
             "Terminal: opened from the dock" "Shell:  type help for the commands" \
-            "${SHELL_PROMPT}echo dock" "dock")
+            "${SHELL_PROMPT}echo dock" "dock" "Ask or search: files" \
+            "Ask or search: notes")
         screen_pixels="1000,500=$CONSOLE_BG 816,600=$CONSOLE_BG
-            460,758=$(glass 1280 800 light 460 758 fill) 550,787=1c1c24
+            366,758=$(glass 1280 800 light 366 758 fill) 460,740=2f6fde 460,741=2f6fde
+            644,787=1c1c24
             1270,600=$(wall 1280 800 light 1270 600)"
         timeout=$((timeout + 20))
         ;;

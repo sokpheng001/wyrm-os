@@ -1242,7 +1242,7 @@ static void test_dock(void)
 	wm_set_dock(&wm, apps, 3);
 
 	struct gfx_rect d = wm_dock_rect(&wm);
-	s32 dw = 3 * (WM_DOCK_ICON + WM_DOCK_GAP) + WM_DOCK_GAP;
+	s32 dw = 2 * WM_DOCK_GAP + WM_DOCK_FIELD_W + 3 * (WM_DOCK_ICON + WM_DOCK_GAP);
 
 	check(d.w == dw && d.h == WM_DOCK_H && d.x == (BW - dw) / 2 &&
 		  d.y + d.h + WM_DOCK_INSET == BH,
@@ -1323,6 +1323,119 @@ static void test_dock(void)
 	check(gfx_rect_empty(wm_dock_rect(&wm)), "dock: wider than the surface");
 }
 
+/* Pixels in r equal to colour. */
+static u32 count_colour(const u32 *px, s32 stride, struct gfx_rect r, u32 colour)
+{
+	u32 n = 0;
+
+	for (s32 y = r.y; y < r.y + r.h; y++)
+		for (s32 x = r.x; x < r.x + r.w; x++)
+			n += px[y * stride + x] == colour;
+	return n;
+}
+
+/* The dock's ask field: on the dock's left, level with the icons, which come after it;
+ * closed, a thin line around it and the hint, dimmed; open, the accent ring and a caret
+ * after the text, whose end stays in view when long, kept off the field's left end; text
+ * cut to WM_ASK_MAX; changes reported (the same again not); a click on it told as
+ * WM_BAR_ASK without touching the window under the dock. */
+static void test_ask(void)
+{
+	enum { BW = 640, BH = 240 };
+	static u32 px[BW * BH], before[BW * BH];
+	static struct gfx_surface big = {px, BW, BH, BW};
+	static struct wm wm;
+	struct gfx_rect whole = {0, 0, BW, BH}, f = {150, 100, 300, 130};
+	const u32 apps[3] = {ICON_FILES, ICON_TERMINAL, ICON_SETTINGS};
+	char long_text[41];
+
+	wm_init(&wm, &big, DESK);
+	check(gfx_rect_empty(wm_dock_field(&wm)), "ask: a field with no dock");
+	fill_content(0, f);
+	u32 id = wm_open(&wm, f, "Under", content[0]);
+
+	wm_set_dock(&wm, apps, 3);
+	wm.damage = on_damage;
+	wm.damage_ctx = &wm;
+	wm_draw(&wm, whole);
+
+	struct gfx_rect d = wm_dock_rect(&wm), a = wm_dock_field(&wm), i0 = wm_dock_item(&wm, 0);
+
+	check(a.x == d.x + WM_DOCK_GAP && a.w == WM_DOCK_FIELD_W && a.h == WM_DOCK_FIELD_H &&
+		  a.y - i0.y == i0.y + i0.h - a.y - a.h && i0.x == a.x + a.w + WM_DOCK_GAP,
+	      "ask: the field is not on the dock's left, level with the icons");
+
+	const struct theme *t = &wm.theme;
+	s32 mid = a.x + a.w / 2, left = a.x + WM_DOCK_FIELD_PAD;
+	struct gfx_rect words = {left, a.y + 2, a.w - 2 * WM_DOCK_FIELD_PAD, a.h - 4};
+
+	check(px[a.y * BW + mid] == t->line && px[(a.y + 1) * BW + mid] == t->surface,
+	      "ask: closed, no thin line around the field");
+	check(count_colour(px, BW, words, t->surface) < (u32)(words.w * words.h) &&
+		  count_colour(px, BW, words, t->text) == 0,
+	      "ask: closed and empty, the hint is not drawn dimmed");
+
+	/* Text, closed. */
+	forget_damage();
+	wm_set_ask(&wm, false, "ls");
+	check(damage_calls > 0 && covers(damage_all, a), "ask: new text not reported");
+	forget_damage();
+	wm_set_ask(&wm, false, "ls");
+	check(damage_calls == 0, "ask: the same text again reported");
+	wm_draw(&wm, whole);
+	check(count_colour(px, BW, words, t->text) > 0, "ask: the text is not drawn");
+
+	/* Open and empty: the ring and the caret at the start. */
+	wm_set_ask(&wm, true, "");
+	wm_draw(&wm, whole);
+	check(px[a.y * BW + mid] == t->accent && px[(a.y + 1) * BW + mid] == t->accent &&
+		  px[(a.y + 2) * BW + mid] == t->surface,
+	      "ask: open, no accent ring");
+	check(px[(a.y + a.h / 2) * BW + left + 1] == t->accent &&
+		  count_colour(px, BW, words, t->text) == 0,
+	      "ask: open and empty, no caret at the start (or the hint shown)");
+	forget_damage();
+	wm_set_ask(&wm, false, "");
+	check(damage_calls > 0, "ask: closing not reported");
+	wm_draw(&wm, whole);
+	check(px[(a.y + a.h / 2) * BW + left + 1] != t->accent, "ask: closed with a caret");
+
+	/* Long text: cut to WM_ASK_MAX, its end (and the caret) in view, nothing outside. */
+	for (u32 i = 0; i < 40; i++)
+		long_text[i] = 'w';
+	long_text[40] = '\0';
+	for (u32 i = 0; i < BW * BH; i++)
+		before[i] = px[i];
+	wm_set_ask(&wm, true, long_text);
+	wm_draw(&wm, whole);
+	u32 n = 0;
+
+	while (wm.ask_text[n])
+		n++;
+	check(n == WM_ASK_MAX, "ask: text not cut to WM_ASK_MAX");
+	bool outside = false;
+
+	for (s32 y = 0; y < BH; y++)
+		for (s32 x = 0; x < BW; x++)
+			if (x < a.x || y < a.y || x >= a.x + a.w || y >= a.y + a.h)
+				outside |= px[y * BW + x] != before[y * BW + x];
+	check(!outside, "ask: drawn outside the field");
+	struct gfx_rect pad = {a.x + 2, a.y + 2, WM_DOCK_FIELD_PAD - 2, a.h - 4};
+
+	check(count_colour(px, BW, pad, t->text) == 0, "ask: long text runs into the left end");
+	struct gfx_rect end = {a.x + a.w - WM_DOCK_FIELD_PAD - 4, a.y + 2, 8, a.h - 4};
+
+	check(count_colour(px, BW, end, t->accent) > 0 && count_colour(px, BW, end, t->text) > 0,
+	      "ask: the end of long text (and the caret) not in view");
+
+	/* A click on it. */
+	wm_pointer(&wm, a.x + 30, a.y + 10, POINTER_LEFT);
+	wm_pointer(&wm, a.x + 30, a.y + 10, 0);
+	check(wm_bar_clicked(&wm) == WM_BAR_ASK, "ask: a click on the field not told");
+	check(wm_focused(&wm) == id && wm_find(&wm, id)->frame.y == f.y,
+	      "ask: a click on it touched a window");
+}
+
 /* Titles in an added font (Wyrm Sans read as a TrueType file and passed through the font
  * reader's answer, as the kernel keeps it): cut and centred like the stroke fonts', the
  * title bar's pixels exactly the reference's, a long title cut to what fits, and the
@@ -1389,6 +1502,7 @@ int main(int argc, char **argv)
 	test_bar_switch();
 	test_bar_menu();
 	test_dock();
+	test_ask();
 	if (argc == 2)
 		test_added_titles(argv[1]);
 	else

@@ -46,55 +46,64 @@
  * the left and a text set by the window manager's owner (the date and the time) on the
  * right. Windows are dragged no higher than WM_BAR_INSET below it.
  */
-#define WM_BAR_INSET	  6
-#define WM_BAR_H	  28
-#define WM_BAR_MARGIN	  14 /* the texts from the bar's ends */
-#define WM_BAR_TEXT_MAX	  32u
-#define WM_BAR_MARK	  "Wyrm OS"
+#define WM_BAR_INSET	   6
+#define WM_BAR_H	   28
+#define WM_BAR_MARGIN	   14 /* the texts from the bar's ends */
+#define WM_BAR_TEXT_MAX	   32u
+#define WM_BAR_MARK	   "Wyrm OS"
 /* Left of the clock (whose room is the width of WM_BAR_CLOCK_ROOM, so nothing moves as
  * the minutes change): the light/dark switch, then the badge saying the AI runs on this
  * machine and the network is off (there is no network yet). */
-#define WM_BAR_CLOCK_ROOM "Wed 28 May 00:00"
-#define WM_BAR_GAP	  16
-#define WM_BAR_SWITCH_W	  34
-#define WM_BAR_SWITCH_H	  18
-#define WM_BAR_KNOB	  14
-#define WM_BAR_BADGE	  "Local AI, offline"
-#define WM_BAR_BADGE_H	  22
-#define WM_BAR_BADGE_PAD  10 /* the badge's text from its ends */
+#define WM_BAR_CLOCK_ROOM  "Wed 28 May 00:00"
+#define WM_BAR_GAP	   16
+#define WM_BAR_SWITCH_W	   34
+#define WM_BAR_SWITCH_H	   18
+#define WM_BAR_KNOB	   14
+#define WM_BAR_BADGE	   "Local AI, offline"
+#define WM_BAR_BADGE_H	   22
+#define WM_BAR_BADGE_PAD   10 /* the badge's text from its ends */
 /* What a click on the top bar hit (wm_bar_clicked). */
-#define WM_BAR_NONE	  0u
-#define WM_BAR_SWITCH	  1u
-#define WM_BAR_APP	  2u /* the focused window's name: opens its menu */
-#define WM_BAR_ABOUT	  3u /* the menu's items */
-#define WM_BAR_CLOSE	  4u
+#define WM_BAR_NONE	   0u
+#define WM_BAR_SWITCH	   1u
+#define WM_BAR_APP	   2u /* the focused window's name: opens its menu */
+#define WM_BAR_ABOUT	   3u /* the menu's items */
+#define WM_BAR_CLOSE	   4u
+#define WM_BAR_ASK	   5u /* the dock's ask field */
 /*
  * Right of the mark, the focused window's name; a click on it opens the app's menu below
  * it, over every window, with WM_MENU_ITEMS items. A press anywhere else closes the menu
  * (and does nothing more); so does any change of focus.
  */
 /* A click on the dock's item k is told as WM_BAR_DOCK + k (wm_bar_clicked). */
-#define WM_BAR_DOCK	  16u
+#define WM_BAR_DOCK	   16u
 /*
  * The dock (docs/DESIGN.md), when it has items: a glass panel centred WM_DOCK_INSET pixels
  * above the surface's bottom edge, over every window, with each item's icon
  * (lib/icons.c) at WM_DOCK_ICON pixels and a mark under each open one.
  */
-#define WM_DOCK_MAX	  8u
-#define WM_DOCK_ICON	  48
-#define WM_DOCK_GAP	  12 /* between icons, and from the dock's ends */
-#define WM_DOCK_TOP	  10 /* above the icons */
-#define WM_DOCK_BELOW	  14 /* below them: room for the marks */
-#define WM_DOCK_MARK	  6  /* the mark's diameter */
-#define WM_DOCK_INSET	  6
-#define WM_DOCK_H	  (WM_DOCK_TOP + WM_DOCK_ICON + WM_DOCK_BELOW)
+#define WM_DOCK_MAX	   8u
+#define WM_DOCK_ICON	   48
+#define WM_DOCK_GAP	   12 /* between icons, and from the dock's ends */
+#define WM_DOCK_TOP	   10 /* above the icons */
+#define WM_DOCK_BELOW	   14 /* below them: room for the marks */
+#define WM_DOCK_MARK	   6  /* the mark's diameter */
+#define WM_DOCK_INSET	   6
+#define WM_DOCK_H	   (WM_DOCK_TOP + WM_DOCK_ICON + WM_DOCK_BELOW)
+/* The "Ask or search" field on the dock's left, before the icons, level with them. */
+#define WM_DOCK_FIELD_W	   176
+#define WM_DOCK_FIELD_H	   32
+#define WM_DOCK_FIELD_PAD  14 /* from its left end to the words */
+#define WM_DOCK_FIELD_RING 2  /* the accent ring around it while open */
+#define WM_DOCK_FIELD_HINT "Ask or search"
+/* The most characters typed into it. */
+#define WM_ASK_MAX	   32
 /* Rows the dock takes at the bottom of the surface, its inset above and below included. */
-#define WM_DOCK_SPACE	  (WM_DOCK_H + 2 * WM_DOCK_INSET)
-#define WM_MENU_ITEMS	  2u
-#define WM_MENU_W	  160
-#define WM_MENU_ITEM_H	  30
-#define WM_MENU_PAD	  6
-#define WM_BAR_SCALE	  2
+#define WM_DOCK_SPACE	   (WM_DOCK_H + 2 * WM_DOCK_INSET)
+#define WM_MENU_ITEMS	   2u
+#define WM_MENU_W	   160
+#define WM_MENU_ITEM_H	   30
+#define WM_MENU_PAD	   6
+#define WM_BAR_SCALE	   2
 /* The texts' cell top from the bar's top: their capitals' middle on the bar's middle row. */
 #define WM_BAR_TEXT_Y                                                                              \
 	((WM_BAR_H - 1) / 2 - (120 - STROKE_TOP) * STROKE_UNIT_PX * WM_BAR_SCALE / 1000)
@@ -151,6 +160,9 @@ struct wm {
 	u32 dock_icons[WM_DOCK_MAX];
 	u32 dock_count;
 	u32 dock_open;
+	/* The ask field: open (taking the keyboard) or not, and what is typed into it. */
+	bool ask_open;
+	char ask_text[WM_ASK_MAX + 1];
 };
 
 /* Start with no windows on surface, the desktop in colour desktop, windows in the
@@ -240,6 +252,13 @@ void wm_set_dock_open(struct wm *wm, u32 open);
 /* Where the dock and its item k's icon are on the surface (empty if there is none). */
 struct gfx_rect wm_dock_rect(const struct wm *wm);
 struct gfx_rect wm_dock_item(const struct wm *wm, u32 k);
+
+/* The dock's ask field (empty with no dock), and from now on whether it is open (an
+ * accent ring and a caret after the text) and its text (at most WM_ASK_MAX characters;
+ * empty or NULL: the hint when closed). Reported as damage when it changes. The caller
+ * owns the keyboard; a click on the field is told as WM_BAR_ASK. */
+struct gfx_rect wm_dock_field(const struct wm *wm);
+void wm_set_ask(struct wm *wm, bool open, const char *text);
 
 /* The highest a window's top may be dragged: below the top bar when it is on, else 0. */
 s32 wm_top(const struct wm *wm);

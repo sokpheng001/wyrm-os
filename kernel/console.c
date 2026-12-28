@@ -61,6 +61,13 @@ static volatile bool look_due;
 static volatile bool switch_due; /* the top bar's light/dark switch was clicked */
 static volatile bool about_due;	 /* About was chosen in the app's menu */
 static volatile bool term_due;	 /* the dock's Terminal asked for a new terminal */
+/* The dock's ask field: open (it takes the keyboard), what is typed, and the text handed
+ * to the look thread with Enter (ask_due). */
+static bool ask_open;
+static char ask_text[WM_ASK_MAX + 1];
+static usize ask_len;
+static volatile bool ask_due;
+static char ask_done[WM_ASK_MAX + 1];
 
 /* The dock's apps, left to right; only the Terminal can be started yet. */
 static const u32 dock_apps[] = {ICON_FILES, ICON_TERMINAL, ICON_TEXT,
@@ -185,9 +192,62 @@ static void prog_event(int slot, u64 type, u64 data)
 	prog_wins[slot].events[prog_wins[slot].head++ % SYS_WIN_EVENTS] = type << 32 | data;
 }
 
-/* A key typed on the desktop: the focused window's program takes it, if it is one. */
+static void show(void);
+
+/* Open or close the ask field (closing forgets its text) and show it. */
+static void ask_set(bool open)
+{
+	if (!open) {
+		ask_len = 0;
+		ask_text[0] = '\0';
+	}
+	ask_open = open;
+	wm_set_ask(&wm, open, ask_text);
+	show();
+}
+
+/*
+ * A key for the open ask field: letters go into it, Backspace takes the last one back,
+ * Escape closes it, and Enter hands the text to the look thread (which will search with
+ * it) and closes it.
+ */
+static void ask_key(char c)
+{
+	if (c == '\r' || c == '\n') {
+		for (usize i = 0; i <= ask_len; i++)
+			ask_done[i] = ask_text[i];
+		ask_set(false);
+		if (look_thread && ask_done[0]) {
+			ask_due = true;
+			look_due = true;
+			thread_wake(look_thread);
+		}
+		return;
+	}
+	if (c == 0x1b) {
+		ask_set(false);
+		return;
+	}
+	if (c == '\b' || c == 0x7f) {
+		if (ask_len)
+			ask_text[--ask_len] = '\0';
+	} else if (c >= ' ' && c <= '~' && ask_len < WM_ASK_MAX) {
+		ask_text[ask_len++] = c;
+		ask_text[ask_len] = '\0';
+	}
+	wm_set_ask(&wm, true, ask_text);
+	show();
+}
+
+/* A key typed on the desktop: the open ask field takes it; else the focused window's
+ * program, if it is one; else Space opens the ask field when no shell would read it. */
 static bool route_key(char c)
 {
+	if (desktop_on && ask_open) {
+		ask_key(c);
+		return true;
+	}
+
 	struct term *m = desktop_on ? term_of(wm_focused(&wm)) : NULL;
 
 	if (m) {
@@ -200,8 +260,12 @@ static bool route_key(char c)
 
 	int slot = desktop_on ? prog_slot(wm_focused(&wm)) : -1;
 
-	if (slot < 0)
-		return false;
+	if (slot < 0) {
+		if (!desktop_on || c != ' ' || wm_focused(&wm) == win_id)
+			return false;
+		ask_set(true);
+		return true;
+	}
 	prog_event(slot, SYS_EV_KEY, (u8)c);
 	return true;
 }
@@ -302,6 +366,16 @@ static void pointer_moved(u32 x, u32 y, u32 buttons)
 		u32 bar = wm_bar_clicked(&wm);
 
 		close_clicked(clicked);
+		/* The ask field: a click opens it, a press anywhere else closes it. */
+		if (bar == WM_BAR_ASK && !ask_open)
+			ask_set(true);
+		if (press && ask_open) {
+			struct gfx_rect f = wm_dock_field(&wm);
+
+			if ((s32)x < f.x || (s32)y < f.y || (s32)x >= f.x + f.w ||
+			    (s32)y >= f.y + f.h)
+				ask_set(false);
+		}
 		if (bar == WM_BAR_CLOSE)
 			close_clicked(wm_focused(&wm));
 		if (bar == WM_BAR_DOCK + DOCK_TERMINAL)
@@ -621,12 +695,18 @@ static void follow_time(void *arg)
 		while (!look_due)
 			thread_block();
 		look_due = false;
-		bool flip = switch_due, about = about_due, term = term_due;
+		bool flip = switch_due, about = about_due, term = term_due, ask = ask_due;
+		char asked[WM_ASK_MAX + 1];
 
+		for (usize i = 0; i <= WM_ASK_MAX; i++)
+			asked[i] = ask_done[i];
 		switch_due = false;
 		about_due = false;
 		term_due = false;
+		ask_due = false;
 		arch_irq_restore(flags);
+		if (ask)
+			kprintf("Ask or search: %s\n", asked); /* searching comes next */
 		if (about)
 			(void)console_about();
 		if (term && console_term_open() >= 0)

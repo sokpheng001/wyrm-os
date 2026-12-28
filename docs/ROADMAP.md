@@ -241,6 +241,8 @@ Each step is checked by boot runs with screen dumps.
   - [x] Part 3: a window that shows every icon (the `icons` command), checked on the screen
 - [x] Dock, part 1: the dock with the apps, marks under open apps, starting and switching apps (the Terminal for now; each other app joins when it is written)
 - [ ] Dock, part 2: the ask field in the dock (Space opens it); it searches apps and files for now, and the AI later
+  - [x] Part 1: the "Ask or search" field on the dock's left: a click, or Space when no shell reads the keyboard, opens it; typing, Backspace and Escape; Enter hands the text on; a press anywhere else closes it
+  - [ ] Part 2: searching: the apps and the boot volume's files whose names match, listed above the dock while typing; Enter or a click opens the one chosen
 - [ ] Dock, part 3: customizing the dock: add, remove and reorder apps, position left, bottom or right, icon size, hide until the pointer reaches it; kept on the disk
 - [ ] Permission requests as their own window (Deny / Allow once), which a program cannot draw over or fake
 - [ ] Settings window: Appearance with the mouse (mode, accent colour, corners, font and the glass slider), the time zone and the dock settings, all kept on the disk

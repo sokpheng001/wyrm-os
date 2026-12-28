@@ -49,6 +49,8 @@ void wm_init(struct wm *wm, struct gfx_surface *surface, u32 desktop)
 	wm->menu_open = false;
 	wm->dock_count = 0;
 	wm->dock_open = 0;
+	wm->ask_open = false;
+	wm->ask_text[0] = '\0';
 	for (u32 i = 0; i < WM_MAX_WINDOWS; i++)
 		wm->slots[i].id = 0;
 }
@@ -388,7 +390,8 @@ static void focus_changed(struct wm *wm)
 
 struct gfx_rect wm_dock_rect(const struct wm *wm)
 {
-	s32 w = (s32)wm->dock_count * (WM_DOCK_ICON + WM_DOCK_GAP) + WM_DOCK_GAP;
+	s32 w = WM_DOCK_GAP + WM_DOCK_FIELD_W + WM_DOCK_GAP +
+		(s32)wm->dock_count * (WM_DOCK_ICON + WM_DOCK_GAP);
 	s32 sw = (s32)wm->surface->width, sh = (s32)wm->surface->height;
 
 	if (!wm->dock_count || w > sw || sh < WM_DOCK_SPACE + wm_top(wm))
@@ -402,8 +405,40 @@ struct gfx_rect wm_dock_item(const struct wm *wm, u32 k)
 
 	if (gfx_rect_empty(d) || k >= wm->dock_count)
 		return (struct gfx_rect){0, 0, 0, 0};
-	return (struct gfx_rect){d.x + WM_DOCK_GAP + (s32)k * (WM_DOCK_ICON + WM_DOCK_GAP),
+	return (struct gfx_rect){d.x + 2 * WM_DOCK_GAP + WM_DOCK_FIELD_W +
+				     (s32)k * (WM_DOCK_ICON + WM_DOCK_GAP),
 				 d.y + WM_DOCK_TOP, WM_DOCK_ICON, WM_DOCK_ICON};
+}
+
+struct gfx_rect wm_dock_field(const struct wm *wm)
+{
+	struct gfx_rect d = wm_dock_rect(wm);
+
+	if (gfx_rect_empty(d))
+		return d;
+	return (struct gfx_rect){d.x + WM_DOCK_GAP,
+				 d.y + WM_DOCK_TOP + (WM_DOCK_ICON - WM_DOCK_FIELD_H) / 2,
+				 WM_DOCK_FIELD_W, WM_DOCK_FIELD_H};
+}
+
+void wm_set_ask(struct wm *wm, bool open, const char *text)
+{
+	char now[WM_ASK_MAX + 1];
+	usize n = 0;
+	bool same = open == wm->ask_open;
+
+	while (text && text[n] && n < WM_ASK_MAX) {
+		now[n] = text[n];
+		n++;
+	}
+	now[n] = '\0';
+	for (usize i = 0; i <= n; i++) {
+		same &= wm->ask_text[i] == now[i];
+		wm->ask_text[i] = now[i];
+	}
+	wm->ask_open = open;
+	if (!same)
+		tell(wm, wm_dock_field(wm));
 }
 
 void wm_set_dock(struct wm *wm, const u32 *icons, u32 n)
@@ -438,6 +473,8 @@ static u32 bar_part(const struct wm *wm, s32 x, s32 y)
 	for (u32 k = 0; k < wm->dock_count; k++)
 		if (in_rect(wm_dock_item(wm, k), x, y))
 			return WM_BAR_DOCK + k;
+	if (in_rect(wm_dock_field(wm), x, y))
+		return WM_BAR_ASK;
 	struct gfx_rect m = wm_menu_rect(wm);
 
 	if (!gfx_rect_empty(m)) {
@@ -550,7 +587,63 @@ static void draw_bar(struct wm *wm, struct gfx_rect clip)
 			       len, WM_BAR_SCALE, STROKE_REGULAR, t->text, wm->text_scratch);
 }
 
-/* The dock, when it has items: glass (or solid), the icons, a mark under each open one. */
+/* a and b mixed, a's share being part/256, channel by channel. */
+static u32 mix(u32 a, u32 b, u32 part)
+{
+	u32 out = 0;
+
+	for (u32 sh = 0; sh < 24; sh += 8)
+		out |= ((((a >> sh) & 0xffu) * part + ((b >> sh) & 0xffu) * (256u - part)) / 256u)
+		       << sh;
+	return out;
+}
+
+/* The ask field, in the dock: a pill in the panel colour with a line around it (the
+ * accent, thicker, while open); the hint, dimmed, when closed and empty, else the text
+ * (its end in view) and, while open, a caret after it. */
+static void draw_ask(struct wm *wm, struct gfx_rect clip)
+{
+	struct gfx_surface *s = wm->surface;
+	const struct theme *t = &wm->theme;
+	struct gfx_rect f = wm_dock_field(wm);
+	s32 ring = wm->ask_open ? WM_DOCK_FIELD_RING : 1;
+	struct gfx_rect inner = {f.x + ring, f.y + ring, f.w - 2 * ring, f.h - 2 * ring};
+
+	clip = gfx_rect_intersect(clip, f);
+	if (gfx_rect_empty(clip))
+		return;
+	fill_round(s, clip, f, f.h / 2, wm->ask_open ? t->accent : t->line);
+	fill_round(s, clip, inner, inner.h / 2, t->surface);
+
+	const char *words = wm->ask_text;
+	usize len = 0;
+	u32 colour = t->text;
+
+	while (words[len])
+		len++;
+	if (!len && !wm->ask_open) {
+		words = WM_DOCK_FIELD_HINT;
+		len = sizeof(WM_DOCK_FIELD_HINT) - 1;
+		colour = mix(t->text, t->surface, 150);
+	}
+	s32 left = f.x + WM_DOCK_FIELD_PAD, right = f.x + f.w - WM_DOCK_FIELD_PAD;
+	s32 tw = (s32)stroke_prop_width(t->font, words, len, WM_BAR_SCALE, STROKE_REGULAR);
+	s32 tx = left + tw > right ? right - tw : left;
+	s32 ty = f.y + (WM_DOCK_FIELD_H - WM_BAR_H) / 2 + WM_BAR_TEXT_Y;
+	struct gfx_rect words_clip = gfx_rect_intersect(
+	    clip, (struct gfx_rect){left, f.y, right - left + WM_DOCK_FIELD_RING + 1, f.h});
+
+	(void)stroke_prop_text(s, words_clip, tx, ty, t->font, words, len, WM_BAR_SCALE,
+			       STROKE_REGULAR, colour, wm->text_scratch);
+	if (wm->ask_open) {
+		struct gfx_rect caret = {tx + tw + 1, f.y + 8, WM_DOCK_FIELD_RING, f.h - 16};
+
+		gfx_fill_rect(s, words_clip, caret, t->accent);
+	}
+}
+
+/* The dock, when it has items: glass (or solid), the field, the icons, a mark under each
+ * open one. */
 static void draw_dock(struct wm *wm, struct gfx_rect clip)
 {
 	struct gfx_surface *s = wm->surface;
@@ -586,6 +679,7 @@ static void draw_dock(struct wm *wm, struct gfx_rect clip)
 			fill_round(s, clip, mark, WM_DOCK_MARK / 2, t->text);
 		}
 	}
+	draw_ask(wm, clip);
 }
 
 /* The app's menu, when open: a glass (or solid) panel with its items' words. */
