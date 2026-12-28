@@ -20,16 +20,22 @@
 #define EDGE_MIX 96  /* the top edge: white over the body, of 256 */
 #define WHITE	 0xffffffu
 
-/* A filled shape of a symbol, in canvas units. */
-enum { RECT, STROKE };
+/*
+ * A filled shape of a symbol, in canvas units. The symbol is every shape but the holes,
+ * less the holes.
+ */
+enum { RECT, STROKE, TRI, DISC, HOLE };
 
 struct shape {
 	u8 kind;
-	s16 x0, y0, x1, y1; /* RECT: the corners (x1, y1 not included); STROKE: the ends */
-	s16 r;		    /* RECT: the corner radius; STROKE: half its width */
+	/* RECT: the corners (x1, y1 not included); STROKE: the ends; TRI: two corners (the
+	 * third is x2, y2); DISC, HOLE: the centre (x0, y0). */
+	s16 x0, y0, x1, y1;
+	s16 r; /* RECT: the corner radius; STROKE: half its width; DISC, HOLE: the radius */
+	s16 x2, y2;
 };
 
-#define MAX_SHAPES 6u
+#define MAX_SHAPES 10u
 
 struct icon {
 	u32 top, bottom; /* the body's colours at the top and the bottom */
@@ -42,22 +48,57 @@ static const struct icon icons[ICON_COUNT] = {
     [ICON_FILES] = {0x6cc4ffu,
 		    0x2378e8u,
 		    2,
-		    {{RECT, 200, 290, 500, 420, 40}, {RECT, 200, 360, 824, 750, 56}}},
+		    {{RECT, 200, 290, 500, 420, 40, 0, 0}, {RECT, 200, 360, 824, 750, 56, 0, 0}}},
     /* Terminal: a prompt, a chevron and the cursor's bar. */
     [ICON_TERMINAL] = {0x5b6478u,
 		       0x1e2330u,
 		       3,
-		       {{STROKE, 300, 380, 460, 512, 54},
-			{STROKE, 460, 512, 300, 644, 54},
-			{RECT, 540, 596, 740, 686, 36}}},
+		       {{STROKE, 300, 380, 460, 512, 54, 0, 0},
+			{STROKE, 460, 512, 300, 644, 54, 0, 0},
+			{RECT, 540, 596, 740, 686, 36, 0, 0}}},
     /* Text editor: four lines of text, the last one shorter. */
     [ICON_TEXT] = {0x62d9c4u,
 		   0x1f9e8au,
 		   4,
-		   {{RECT, 250, 300, 774, 364, 32},
-		    {RECT, 250, 420, 774, 484, 32},
-		    {RECT, 250, 540, 774, 604, 32},
-		    {RECT, 250, 660, 620, 724, 32}}},
+		   {{RECT, 250, 300, 774, 364, 32, 0, 0},
+		    {RECT, 250, 420, 774, 484, 32, 0, 0},
+		    {RECT, 250, 540, 774, 604, 32, 0, 0},
+		    {RECT, 250, 660, 620, 724, 32, 0, 0}}},
+    /* Notes: a pencil from its tip at the bottom left, a small gap behind the tip. */
+    [ICON_NOTES] = {0xffd166u,
+		    0xf29e2eu,
+		    3,
+		    {{TRI, 280, 744, 430, 694, 0, 330, 594},
+		     {TRI, 348, 576, 448, 676, 0, 770, 354},
+		     {TRI, 348, 576, 770, 354, 0, 670, 254}}},
+    /* Ask the AI: a sparkle, a large four-pointed star and a small one (two diamonds
+     * each, made of two triangles). */
+    [ICON_ASK] = {0xb388ffu,
+		  0x6a3de8u,
+		  8,
+		  {{TRI, 480, 284, 562, 544, 0, 398, 544},
+		   {TRI, 480, 804, 398, 544, 0, 562, 544},
+		   {TRI, 220, 544, 480, 462, 0, 480, 626},
+		   {TRI, 740, 544, 480, 626, 0, 480, 462},
+		   {TRI, 730, 190, 764, 290, 0, 696, 290},
+		   {TRI, 730, 390, 696, 290, 0, 764, 290},
+		   {TRI, 630, 290, 730, 256, 0, 730, 324},
+		   {TRI, 830, 290, 730, 324, 0, 730, 256}}},
+    /* Settings: a gear, a disc with eight teeth (at every 45 degrees, 200 to 300 units out)
+     * and a hole in the middle. */
+    [ICON_SETTINGS] = {0xa0aab8u,
+		       0x5c6675u,
+		       10,
+		       {{DISC, 512, 512, 0, 0, 230, 0, 0},
+			{STROKE, 712, 512, 812, 512, 58, 0, 0},
+			{STROKE, 653, 653, 724, 724, 58, 0, 0},
+			{STROKE, 512, 712, 512, 812, 58, 0, 0},
+			{STROKE, 371, 653, 300, 724, 58, 0, 0},
+			{STROKE, 312, 512, 212, 512, 58, 0, 0},
+			{STROKE, 371, 371, 300, 300, 58, 0, 0},
+			{STROKE, 512, 312, 512, 212, 58, 0, 0},
+			{STROKE, 653, 371, 724, 300, 58, 0, 0},
+			{HOLE, 512, 512, 0, 0, 95, 0, 0}}},
 };
 
 /* True if u, v lies in the rectangle x0..x1, y0..y1 with its corners rounded by r. */
@@ -91,16 +132,58 @@ static bool in_stroke(s32 u, s32 v, const struct shape *s)
 	return cross * cross <= r2 * len2;
 }
 
+/* (b - a) x (p - a): which side of the line a to b the point p lies on. */
+static s64 side(s32 ax, s32 ay, s32 bx, s32 by, s32 px, s32 py)
+{
+	return (s64)(bx - ax) * (py - ay) - (s64)(by - ay) * (px - ax);
+}
+
+/* True if u, v lies in the triangle (on the same side of all three edges, or on one). */
+static bool in_tri(s32 u, s32 v, const struct shape *s)
+{
+	s64 a = side(s->x0, s->y0, s->x1, s->y1, u, v);
+	s64 b = side(s->x1, s->y1, s->x2, s->y2, u, v);
+	s64 c = side(s->x2, s->y2, s->x0, s->y0, u, v);
+
+	return (a >= 0 && b >= 0 && c >= 0) || (a <= 0 && b <= 0 && c <= 0);
+}
+
+static bool in_disc(s32 u, s32 v, const struct shape *s)
+{
+	s64 dx = u - s->x0, dy = v - s->y0;
+
+	return dx * dx + dy * dy <= (s64)s->r * s->r;
+}
+
+static bool in_shape(s32 u, s32 v, const struct shape *s)
+{
+	switch (s->kind) {
+	case RECT:
+		return in_round(u, v, s->x0, s->y0, s->x1, s->y1, s->r);
+	case STROKE:
+		return in_stroke(u, v, s);
+	case TRI:
+		return in_tri(u, v, s);
+	default: /* DISC, HOLE */
+		return in_disc(u, v, s);
+	}
+}
+
 static bool on_symbol(const struct icon *ic, s32 u, s32 v)
 {
+	bool on = false;
+
 	for (u32 i = 0; i < ic->shapes; i++) {
 		const struct shape *s = &ic->shape[i];
 
-		if (s->kind == RECT ? in_round(u, v, s->x0, s->y0, s->x1, s->y1, s->r)
-				    : in_stroke(u, v, s))
-			return true;
+		if (s->kind == HOLE) {
+			if (in_shape(u, v, s))
+				return false;
+		} else if (!on) {
+			on = in_shape(u, v, s);
+		}
 	}
-	return false;
+	return on;
 }
 
 /* Channel by channel, a + (b - a) * k / n, rounded down. */

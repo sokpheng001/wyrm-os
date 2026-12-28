@@ -237,7 +237,8 @@ Each step is checked by boot runs with screen dumps.
   - [x] Part 3: the active app's menus: the focused window's name, with a menu that opens on a click (About, Close)
 - [ ] Icons: our own icon set (docs/DESIGN.md), drawn at every dock size
   - [x] Part 1: the icon shape (a rounded square with a colour fade and a light top edge, smooth edges, integers only, 16 to 256 pixels) and the first symbols: Files, Terminal, Text editor
-  - [ ] Part 2: the other symbols (Notes, Ask the AI, Settings) and a window that shows every icon
+  - [x] Part 2: the other symbols: Notes, Ask the AI, Settings
+  - [ ] Part 3: a window that shows every icon (the `icons` command), checked on the screen
 - [ ] Dock, part 1: the dock with the apps, marks under open apps, starting and switching apps
 - [ ] Dock, part 2: the ask field in the dock (Space opens it); it searches apps and files for now, and the AI later
 - [ ] Dock, part 3: customizing the dock: add, remove and reorder apps, position left, bottom or right, icon size, hide until the pointer reaches it; kept on the disk

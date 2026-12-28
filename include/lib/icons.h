@@ -20,7 +20,10 @@
 #define ICON_FILES    0u /* a folder */
 #define ICON_TERMINAL 1u /* a prompt */
 #define ICON_TEXT     2u /* lines of text (the text editor) */
-#define ICON_COUNT    3u
+#define ICON_NOTES    3u /* a pencil */
+#define ICON_ASK      4u /* a sparkle (ask the AI) */
+#define ICON_SETTINGS 5u /* a gear */
+#define ICON_COUNT    6u
 
 /* Each side of an icon, in pixels. */
 #define ICON_SIZE_MIN 16u

@@ -22,7 +22,8 @@
 #define MAXS  (ICON_SIZE_MAX + 2 * PAD)
 
 /* Each icon's fingerprint at 64 pixels over BG (FNV-1a over the pixels). */
-static const u32 hashes[ICON_COUNT] = {0x259f2583u, 0xc6e5e470u, 0x0344cc38u};
+static const u32 hashes[ICON_COUNT] = {0x259f2583u, 0xc6e5e470u, 0x0344cc38u,
+				       0x81568ca8u, 0xd6f0b51fu, 0x4ce99468u};
 
 static int failures;
 static u32 pix[MAXS * MAXS];
@@ -81,8 +82,9 @@ static void test_every_size(void)
 
 			check(up != BG && down != BG && lum(up) > lum(down),
 			      "the body does not fade from light to dark", icon, size);
-			/* The light top edge: the first row's middle lighter than a row below. */
-			check(lum(at(&s, size / 2, 0)) > lum(at(&s, size / 2, 3)),
+			/* The light top edge: the first row lighter than the third, 30 % across
+			 * (past the corner, clear of every symbol). */
+			check(lum(at(&s, size * 3 / 10, 0)) > lum(at(&s, size * 3 / 10, 2)),
 			      "no light top edge", icon, size);
 			for (u32 y = 0; y < size; y++)
 				for (u32 x = 0; x < size; x++) {
@@ -125,6 +127,11 @@ static void test_fingerprints(void)
 			printf("icons_test: icon %u's fingerprint is 0x%08x\n", icon, h);
 		check(h == hashes[icon], "the picture changed", icon, 64);
 	}
+	/* The gear has a hole: its middle is the body, not white; its teeth are white. */
+	struct gfx_surface g = draw(ICON_SETTINGS, 64);
+
+	check(lum(at(&g, 32, 32)) < lum(0xffffffu) * 3 / 4 && at(&g, 32, 14) == 0xffffffu,
+	      "the gear has no hole or no teeth", ICON_SETTINGS, 64);
 	/* Two different icons are two different pictures. */
 	struct gfx_surface s = draw(ICON_FILES, 64);
 	u32 a = fnv(&s, 64);
