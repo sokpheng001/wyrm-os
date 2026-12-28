@@ -766,6 +766,31 @@ bool console_set_zone(s32 minutes)
 	return true;
 }
 
+void console_dock(u32 *pos, s32 *icon)
+{
+	unsigned long flags = arch_irq_save();
+
+	*pos = wm.dock_pos;
+	*icon = wm.dock_icon;
+	arch_irq_restore(flags);
+}
+
+bool console_desktop_on(void)
+{
+	return desktop_on;
+}
+
+bool console_set_dock(u32 pos, s32 icon)
+{
+	unsigned long flags = arch_irq_save();
+	bool ok = desktop_on && wm_set_dock_look(&wm, pos, icon);
+
+	if (ok)
+		show();
+	arch_irq_restore(flags);
+	return ok;
+}
+
 /*
  * "By time of day": once a second the tick wakes this thread, which switches the
  * desktop between light and dark when the local time crosses THEME_DAY_START or

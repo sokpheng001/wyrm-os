@@ -1554,6 +1554,131 @@ static void test_ask_results(void)
 	      "results: closing the field does not hide them");
 }
 
+/* The dock's place and icon size: what is not offered is refused (nothing changes, nothing
+ * reported); the same again is not reported; at the left and right, centred in the
+ * height, in from the edge, the icons one under the other, the marks between them and
+ * the edge, no ask field, a window under it moved beside it; the icons drawn at the size
+ * chosen; changes reported for the
+ * old place and the new; clicks on an item at the left; a window moved under it equals a
+ * full redraw; a dock too long for the height is not shown. */
+static void test_dock_look(void)
+{
+	enum { BW = 640, BH = 240 };
+	static u32 px[BW * BH], again[BW * BH], one[WM_DOCK_ICON_MAX * WM_DOCK_ICON_MAX];
+	static struct gfx_surface big = {px, BW, BH, BW};
+	static struct wm wm;
+	struct gfx_rect whole = {0, 0, BW, BH}, f = {40, 20, 200, 150};
+	const u32 apps[3] = {ICON_FILES, ICON_TERMINAL, ICON_SETTINGS};
+
+	wm_init(&wm, &big, DESK);
+	fill_content(0, f);
+	u32 id = wm_open(&wm, f, "Under", content[0]);
+
+	wm_set_dock(&wm, apps, 3);
+	wm_set_dock_open(&wm, 1u << 1);
+	wm.damage = on_damage;
+	wm.damage_ctx = &wm;
+
+	struct gfx_rect bottom = wm_dock_rect(&wm);
+
+	forget_damage();
+	check(!wm_set_dock_look(&wm, 3, WM_DOCK_ICON) &&
+		  !wm_set_dock_look(&wm, WM_DOCK_LEFT, WM_DOCK_ICON_MIN - WM_DOCK_ICON_STEP) &&
+		  !wm_set_dock_look(&wm, WM_DOCK_LEFT, WM_DOCK_ICON_MAX + WM_DOCK_ICON_STEP) &&
+		  !wm_set_dock_look(&wm, WM_DOCK_LEFT, WM_DOCK_ICON + 1) &&
+		  wm.dock_pos == WM_DOCK_BOTTOM && wm.dock_icon == WM_DOCK_ICON &&
+		  damage_calls == 0,
+	      "dock look: one not offered was taken");
+	check(wm_set_dock_look(&wm, WM_DOCK_BOTTOM, WM_DOCK_ICON) && damage_calls == 0,
+	      "dock look: the same again reported");
+
+	/* At the left. */
+	check(wm_set_dock_look(&wm, WM_DOCK_LEFT, WM_DOCK_ICON) && covers(damage_all, bottom),
+	      "dock look: the old place not reported");
+	struct gfx_rect d = wm_dock_rect(&wm);
+	s32 len = WM_DOCK_GAP + 3 * (WM_DOCK_ICON + WM_DOCK_GAP);
+
+	check(covers(damage_all, d), "dock look: the new place not reported");
+	check(wm_find(&wm, id)->frame.x == d.x + d.w + WM_DOCK_INSET &&
+		  wm_find(&wm, id)->frame.y == f.y,
+	      "dock look: the window under it did not move beside it");
+	check(d.x == WM_DOCK_INSET && d.w == WM_DOCK_H && d.h == len && d.y == (BH - len) / 2 &&
+		  gfx_rect_empty(wm_dock_field(&wm)),
+	      "dock look: not at the left, centred in the height, without the field");
+	struct gfx_rect i0 = wm_dock_item(&wm, 0), i1 = wm_dock_item(&wm, 1);
+
+	check(i0.x == d.x + WM_DOCK_BELOW && i0.y == d.y + WM_DOCK_GAP && i1.x == i0.x &&
+		  i1.y == i0.y + WM_DOCK_ICON + WM_DOCK_GAP,
+	      "dock look: the icons not one under the other");
+	wm_draw(&wm, whole);
+	s32 mx = i1.x - WM_DOCK_BELOW / 2, my = i1.y + WM_DOCK_ICON / 2;
+
+	check(px[my * BW + mx] == wm.theme.text &&
+		  px[(i1.y + WM_DOCK_ICON + WM_DOCK_BELOW / 2) * BW + i1.x + WM_DOCK_ICON / 2] !=
+		      wm.theme.text &&
+		  px[(i0.y + WM_DOCK_ICON / 2) * BW + mx] != wm.theme.text,
+	      "dock look: at the left, the mark is not between the open icon and the edge");
+
+	/* Clicks there, and a window moved under it. */
+	wm_pointer(&wm, i1.x + 10, i1.y + 10, POINTER_LEFT);
+	wm_pointer(&wm, i1.x + 10, i1.y + 10, 0);
+	check(wm_bar_clicked(&wm) == WM_BAR_DOCK + 1 &&
+		  wm_window_at(&wm, d.x + 4, d.y + d.h / 2) == 0,
+	      "dock look: at the left, a click not told or the window answers under it");
+	wm.damage = draw_now;
+	wm.shown = on_shown;
+	wm_move(&wm, id, 10, 30);
+	for (u32 i = 0; i < BW * BH; i++)
+		again[i] = px[i];
+	wm_draw(&wm, whole);
+	bool same = true;
+
+	for (u32 i = 0; i < BW * BH; i++)
+		same &= again[i] == px[i];
+	check(same, "dock look: moving a window under it at the left differs from a full redraw");
+
+	/* At the right, with the largest icons. */
+	wm.damage = on_damage;
+	check(wm_set_dock_look(&wm, WM_DOCK_RIGHT, WM_DOCK_ICON_MAX) &&
+		  wm_find(&wm, id)->frame.x == 10,
+	      "dock look: right refused, or a window not under it moved");
+	d = wm_dock_rect(&wm);
+	i1 = wm_dock_item(&wm, 1);
+	check(d.x + d.w + WM_DOCK_INSET == BW &&
+		  d.w == WM_DOCK_TOP + WM_DOCK_ICON_MAX + WM_DOCK_BELOW &&
+		  i1.x == d.x + WM_DOCK_TOP && i1.w == WM_DOCK_ICON_MAX,
+	      "dock look: not at the right with the largest icons");
+	wm_draw(&wm, whole);
+	struct gfx_surface os = {one, WM_DOCK_ICON_MAX, WM_DOCK_ICON_MAX, WM_DOCK_ICON_MAX};
+	bool icon_ok = true;
+
+	icon_draw(&os, gfx_surface_rect(&os), 0, 0, WM_DOCK_ICON_MAX, apps[1]);
+	for (s32 y = 16; y < WM_DOCK_ICON_MAX - 16; y++)
+		for (s32 x = 16; x < WM_DOCK_ICON_MAX - 16; x++)
+			icon_ok &= px[(i1.y + y) * BW + i1.x + x] == one[y * WM_DOCK_ICON_MAX + x];
+	check(icon_ok, "dock look: the icon not drawn at the size chosen");
+	check(
+	    px[(i1.y + WM_DOCK_ICON_MAX / 2) * BW + i1.x + WM_DOCK_ICON_MAX + WM_DOCK_BELOW / 2] ==
+		wm.theme.text,
+	    "dock look: at the right, the mark is not between the open icon and the edge");
+
+	/* At the bottom with the smallest: thinner, the field still there. */
+	check(wm_set_dock_look(&wm, WM_DOCK_BOTTOM, WM_DOCK_ICON_MIN), "dock look: bottom refused");
+	d = wm_dock_rect(&wm);
+	check(wm_find(&wm, id)->frame.y + wm_find(&wm, id)->frame.h + WM_DOCK_INSET == d.y,
+	      "dock look: the window under it did not move above it");
+	check(d.h == WM_DOCK_TOP + WM_DOCK_ICON_MIN + WM_DOCK_BELOW &&
+		  d.y + d.h + WM_DOCK_INSET == BH && !gfx_rect_empty(wm_dock_field(&wm)),
+	      "dock look: the smallest at the bottom is wrong");
+
+	/* Too long for the height: none. */
+	const u32 many[WM_DOCK_MAX] = {0};
+
+	wm_set_dock(&wm, many, WM_DOCK_MAX);
+	wm_set_dock_look(&wm, WM_DOCK_LEFT, WM_DOCK_ICON);
+	check(gfx_rect_empty(wm_dock_rect(&wm)), "dock look: longer than the height");
+}
+
 /* Titles in an added font (Wyrm Sans read as a TrueType file and passed through the font
  * reader's answer, as the kernel keeps it): cut and centred like the stroke fonts', the
  * title bar's pixels exactly the reference's, a long title cut to what fits, and the
@@ -1622,6 +1747,7 @@ int main(int argc, char **argv)
 	test_dock();
 	test_ask();
 	test_ask_results();
+	test_dock_look();
 	if (argc == 2)
 		test_added_titles(argv[1]);
 	else

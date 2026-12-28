@@ -180,7 +180,7 @@ after_missing() {
     done
 }
 
-RUNS=${RUNS:-"virt virt-el2 rpi4 virt-fault rpi4-fault virt-abort rpi4-abort virt-irq rpi4-irq virt-timer rpi4-timer virt-pmm rpi4-pmm virt-rodata rpi4-rodata virt-nx rpi4-nx virt-null rpi4-null virt-heap rpi4-heap virt-thread rpi4-thread virt-sched rpi4-sched virt-user rpi4-user virt-disk rpi4-disk virt-keyboard virt-keyburst virt-shell virt-desktop virt-appwin virt-fonts virt-pci virt-nvme virt-usbkbd virt-usbtablet virt-sata virt-vconsole virt-xhciacpi pc pc-basecpu pc-fullhd pc-pci pc-fault pc-stack pc-pmm pc-rodata pc-nx pc-null pc-guard pc-irq pc-timer pc-ioapic pc-keyboard pc-disk pc-user pc-shell pc-desktop pc-appearance pc-daytime pc-windows pc-appwin pc-fonts pc-appinput pc-terminal pc-dock pc-poweroff pc-reboot pc-nvme pc-usb pc-usbkbd pc-usbmouse pc-usbtablet pc-usbstick pc-usbboot pc-virtio pc-virtkbd pc-image pc-vhd pc-badsig pc-nosig pc-otherkey virt-uefi virt-uefiimage virt-uefidt virt-uefibad virt-uefigic3 virt-uefipci virt-uefiboot virt-uefihvf virt-uefisata virt-gic3 virt-irqgic3 virt-smash rpi4-smash pc-smash virt-heapsmash rpi4-heapsmash pc-heapsmash virt-kstack rpi4-kstack pc-kstack"}
+RUNS=${RUNS:-"virt virt-el2 rpi4 virt-fault rpi4-fault virt-abort rpi4-abort virt-irq rpi4-irq virt-timer rpi4-timer virt-pmm rpi4-pmm virt-rodata rpi4-rodata virt-nx rpi4-nx virt-null rpi4-null virt-heap rpi4-heap virt-thread rpi4-thread virt-sched rpi4-sched virt-user rpi4-user virt-disk rpi4-disk virt-keyboard virt-keyburst virt-shell virt-desktop virt-appwin virt-fonts virt-pci virt-nvme virt-usbkbd virt-usbtablet virt-sata virt-vconsole virt-xhciacpi pc pc-basecpu pc-fullhd pc-pci pc-fault pc-stack pc-pmm pc-rodata pc-nx pc-null pc-guard pc-irq pc-timer pc-ioapic pc-keyboard pc-disk pc-user pc-shell pc-desktop pc-appearance pc-daytime pc-windows pc-appwin pc-fonts pc-appinput pc-terminal pc-dock pc-dockset pc-poweroff pc-reboot pc-nvme pc-usb pc-usbkbd pc-usbmouse pc-usbtablet pc-usbstick pc-usbboot pc-virtio pc-virtkbd pc-image pc-vhd pc-badsig pc-nosig pc-otherkey virt-uefi virt-uefiimage virt-uefidt virt-uefibad virt-uefigic3 virt-uefipci virt-uefiboot virt-uefihvf virt-uefisata virt-gic3 virt-irqgic3 virt-smash rpi4-smash pc-smash virt-heapsmash rpi4-heapsmash pc-heapsmash virt-kstack rpi4-kstack pc-kstack"}
 LOG_DIR=build/test
 MAKE=${MAKE:-make}
 QEMU_X86=${QEMU_X86:-qemu-system-x86_64}
@@ -1687,6 +1687,34 @@ for run in $RUNS; do
             644,787=1c1c24 630,657=2f6fde 630,691=$(glass 1280 800 light 630 691 fill)
             1270,600=$(wall 1280 800 light 1270 600)"
         timeout=$((timeout + 30))
+        ;;
+    dockset)
+        # pc only: dock before the desktop is refused; on it, dock shows the place and
+        # size, a place or size not offered is refused, and "position left size 64"
+        # moves the dock to the left with 64-pixel icons: 88 wide, 468 tall, centred
+        # below the top bar (at 6,186). The screen must show its glass (50,268, between
+        # the first two icons), the Terminal's icon (20,274) and its mark between it and
+        # the edge (13,306), the wallpaper where the dock was at the bottom, and the
+        # console's window moved right of the dock (from 20 to 100): 896,600, right of
+        # its 66 columns, is its background, and 98,400, between it and the dock, the
+        # wallpaper.
+        type_when="$SHELL_PROMPT"
+        type_text='dock\ndesktop\ndock\ndock position up\ndock size 50\ndock position left size 64\n'
+        expect=$(printf '%s\n' "$expect" "$(first_program_expect pc)" \
+            "${SHELL_PROMPT}dock" "dock: only on the desktop (type desktop)" \
+            "${SHELL_PROMPT}desktop" "Desktop: the console is in a window, 66x32 characters" \
+            "Dock: bottom, icons 48 pixels" "${SHELL_PROMPT}dock position up" \
+            "dock: unknown setting or value (try help)" "${SHELL_PROMPT}dock size 50" \
+            "${SHELL_PROMPT}dock position left size 64" "Dock: left, icons 64 pixels")
+        # The size not offered is refused on its own (in order after its line).
+        after_mark="${SHELL_PROMPT}dock size 50"
+        after_lines=$(printf '%s\n' "dock: unknown setting or value (try help)" \
+            "${SHELL_PROMPT}dock position left size 64" "Dock: left, icons 64 pixels")
+        screen_pixels="50,268=$(glass 1280 800 light 50 268 fill)
+            52,306=$(icon 1 64 32 32 000000) 13,306=1c1c24
+            640,780=$(wall 1280 800 light 640 780) 896,600=$CONSOLE_BG
+            98,400=$(wall 1280 800 light 98 400)"
+        timeout=$((timeout + 10))
         ;;
     poweroff)
         # pc only: poweroff at the shell must switch the machine off through ACPI (the

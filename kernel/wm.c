@@ -49,6 +49,8 @@ void wm_init(struct wm *wm, struct gfx_surface *surface, u32 desktop)
 	wm->menu_open = false;
 	wm->dock_count = 0;
 	wm->dock_open = 0;
+	wm->dock_pos = WM_DOCK_BOTTOM;
+	wm->dock_icon = WM_DOCK_ICON;
 	wm->ask_open = false;
 	wm->ask_text[0] = '\0';
 	wm->ask_count = 0;
@@ -389,37 +391,101 @@ static void focus_changed(struct wm *wm)
 	tell(wm, wm_bar_rect(wm));
 }
 
+/* The dock's thickness (across the edge it is on) for its icon size. */
+static s32 dock_thick(const struct wm *wm)
+{
+	return WM_DOCK_TOP + wm->dock_icon + WM_DOCK_BELOW;
+}
+
+/* Where the icons start along the dock: after the ask field at the bottom. */
+static s32 dock_lead(const struct wm *wm)
+{
+	return wm->dock_pos == WM_DOCK_BOTTOM ? 2 * WM_DOCK_GAP + WM_DOCK_FIELD_W : WM_DOCK_GAP;
+}
+
 struct gfx_rect wm_dock_rect(const struct wm *wm)
 {
-	s32 w = WM_DOCK_GAP + WM_DOCK_FIELD_W + WM_DOCK_GAP +
-		(s32)wm->dock_count * (WM_DOCK_ICON + WM_DOCK_GAP);
+	s32 len = dock_lead(wm) + (s32)wm->dock_count * (wm->dock_icon + WM_DOCK_GAP);
+	s32 thick = dock_thick(wm), top = wm_top(wm);
 	s32 sw = (s32)wm->surface->width, sh = (s32)wm->surface->height;
 
-	if (!wm->dock_count || w > sw || sh < WM_DOCK_SPACE + wm_top(wm))
+	if (!wm->dock_count)
 		return (struct gfx_rect){0, 0, 0, 0};
-	return (struct gfx_rect){(sw - w) / 2, sh - WM_DOCK_INSET - WM_DOCK_H, w, WM_DOCK_H};
+	if (wm->dock_pos == WM_DOCK_BOTTOM) {
+		if (len > sw || sh < thick + 2 * WM_DOCK_INSET + top)
+			return (struct gfx_rect){0, 0, 0, 0};
+		return (struct gfx_rect){(sw - len) / 2, sh - WM_DOCK_INSET - thick, len, thick};
+	}
+	if (len > sh - top || sw < thick + 2 * WM_DOCK_INSET)
+		return (struct gfx_rect){0, 0, 0, 0};
+	return (struct gfx_rect){wm->dock_pos == WM_DOCK_LEFT ? WM_DOCK_INSET
+							      : sw - WM_DOCK_INSET - thick,
+				 top + (sh - top - len) / 2, thick, len};
 }
 
 struct gfx_rect wm_dock_item(const struct wm *wm, u32 k)
 {
 	struct gfx_rect d = wm_dock_rect(wm);
+	s32 along = dock_lead(wm) + (s32)k * (wm->dock_icon + WM_DOCK_GAP), icon = wm->dock_icon;
 
 	if (gfx_rect_empty(d) || k >= wm->dock_count)
 		return (struct gfx_rect){0, 0, 0, 0};
-	return (struct gfx_rect){d.x + 2 * WM_DOCK_GAP + WM_DOCK_FIELD_W +
-				     (s32)k * (WM_DOCK_ICON + WM_DOCK_GAP),
-				 d.y + WM_DOCK_TOP, WM_DOCK_ICON, WM_DOCK_ICON};
+	if (wm->dock_pos == WM_DOCK_BOTTOM)
+		return (struct gfx_rect){d.x + along, d.y + WM_DOCK_TOP, icon, icon};
+	/* At the left or right: the room for the marks on the edge's side. */
+	return (struct gfx_rect){d.x + (wm->dock_pos == WM_DOCK_LEFT ? WM_DOCK_BELOW : WM_DOCK_TOP),
+				 d.y + along, icon, icon};
 }
 
 struct gfx_rect wm_dock_field(const struct wm *wm)
 {
 	struct gfx_rect d = wm_dock_rect(wm);
 
-	if (gfx_rect_empty(d))
-		return d;
+	if (gfx_rect_empty(d) || wm->dock_pos != WM_DOCK_BOTTOM)
+		return (struct gfx_rect){0, 0, 0, 0};
 	return (struct gfx_rect){d.x + WM_DOCK_GAP,
-				 d.y + WM_DOCK_TOP + (WM_DOCK_ICON - WM_DOCK_FIELD_H) / 2,
+				 d.y + WM_DOCK_TOP + (wm->dock_icon - WM_DOCK_FIELD_H) / 2,
 				 WM_DOCK_FIELD_W, WM_DOCK_FIELD_H};
+}
+
+bool wm_set_dock_look(struct wm *wm, u32 pos, s32 icon)
+{
+	if (pos > WM_DOCK_RIGHT || icon < WM_DOCK_ICON_MIN || icon > WM_DOCK_ICON_MAX ||
+	    (icon - WM_DOCK_ICON_MIN) % WM_DOCK_ICON_STEP)
+		return false;
+	if (pos == wm->dock_pos && icon == wm->dock_icon)
+		return true;
+
+	struct gfx_rect was = wm_dock_rect(wm), results = wm_ask_results(wm);
+
+	wm->dock_pos = pos;
+	wm->dock_icon = icon;
+	tell(wm, was);
+	tell(wm, results);
+
+	/* Windows under the new place move beside it, where they fit. */
+	struct gfx_rect d = wm_dock_rect(wm);
+	s32 sw = (s32)wm->surface->width;
+
+	for (u32 i = 0; i < wm->count && !gfx_rect_empty(d); i++) {
+		struct wm_window *w = &wm->slots[wm->order[i]];
+		struct gfx_rect fr = w->frame;
+		s32 nx = fr.x, ny = fr.y;
+
+		if (gfx_rect_empty(gfx_rect_intersect(fr, d)))
+			continue;
+		if (pos == WM_DOCK_LEFT)
+			nx = d.x + d.w + WM_DOCK_INSET;
+		else if (pos == WM_DOCK_RIGHT)
+			nx = d.x - WM_DOCK_INSET - fr.w;
+		else
+			ny = d.y - WM_DOCK_INSET - fr.h;
+		if (nx >= 0 && nx + fr.w <= sw && ny >= wm_top(wm))
+			wm_move(wm, w->id, nx, ny);
+	}
+	tell(wm, d);
+	tell(wm, wm_ask_results(wm));
+	return true;
 }
 
 struct gfx_rect wm_ask_results(const struct wm *wm)
@@ -519,7 +585,9 @@ static s32 dock_radius(const struct wm *wm)
 {
 	s32 r = wm->theme.r_dock;
 
-	return r < 0 ? 0 : r > WM_DOCK_H / 2 ? WM_DOCK_H / 2 : r;
+	s32 half = dock_thick(wm) / 2;
+
+	return r < 0 ? 0 : r > half ? half : r;
 }
 
 /* The part of the top bar, of the open menu, or of the dock at x, y. */
@@ -727,13 +795,21 @@ static void draw_dock(struct wm *wm, struct gfx_rect clip)
 	for (u32 k = 0; k < wm->dock_count; k++) {
 		struct gfx_rect it = wm_dock_item(wm, k);
 
-		(void)icon_draw(s, clip, it.x, it.y, WM_DOCK_ICON, wm->dock_icons[k]);
-		if (wm->dock_open & (1u << k)) {
-			struct gfx_rect mark = {it.x + (WM_DOCK_ICON - WM_DOCK_MARK) / 2,
-						it.y + WM_DOCK_ICON +
-						    (WM_DOCK_BELOW - WM_DOCK_MARK) / 2,
-						WM_DOCK_MARK, WM_DOCK_MARK};
+		s32 icon = wm->dock_icon, mid = (icon - WM_DOCK_MARK) / 2;
+		s32 side = (WM_DOCK_BELOW - WM_DOCK_MARK) / 2;
 
+		(void)icon_draw(s, clip, it.x, it.y, icon, wm->dock_icons[k]);
+		if (wm->dock_open & (1u << k)) {
+			/* Between the icon and the edge the dock is on. */
+			struct gfx_rect mark = {it.x + mid, it.y + icon + side, WM_DOCK_MARK,
+						WM_DOCK_MARK};
+
+			if (wm->dock_pos == WM_DOCK_LEFT)
+				mark = (struct gfx_rect){it.x - WM_DOCK_BELOW + side, it.y + mid,
+							 WM_DOCK_MARK, WM_DOCK_MARK};
+			else if (wm->dock_pos == WM_DOCK_RIGHT)
+				mark = (struct gfx_rect){it.x + icon + side, it.y + mid,
+							 WM_DOCK_MARK, WM_DOCK_MARK};
 			fill_round(s, clip, mark, WM_DOCK_MARK / 2, t->text);
 		}
 	}

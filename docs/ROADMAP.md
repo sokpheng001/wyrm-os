@@ -244,6 +244,9 @@ Each step is checked by boot runs with screen dumps.
   - [x] Part 1: the "Ask or search" field on the dock's left: a click, or Space when no shell reads the keyboard, opens it; typing, Backspace and Escape; Enter hands the text on; a press anywhere else closes it
   - [x] Part 2: searching: the apps and the boot volume's files whose names match, listed above the dock while typing; Enter or a click opens the one chosen (files open in a terminal until the file viewer comes)
 - [ ] Dock, part 3: customizing the dock: add, remove and reorder apps, position left, bottom or right, icon size, hide until the pointer reaches it; kept on the disk
+  - [x] Part 1: the place (left, bottom or right) and the icon size (32 to 64 pixels), with the `dock` command; windows under the dock's new place move beside it
+  - [ ] Part 2: add, remove and reorder the dock's apps, and hide it until the pointer reaches its edge
+  - [ ] Part 3: kept on the disk: one settings file for the appearance, the time zone and the dock, read back at boot and checked strictly (a broken file gives the defaults)
 - [ ] Permission requests as their own window (Deny / Allow once), which a program cannot draw over or fake
 - [ ] Settings window: Appearance with the mouse (mode, accent colour, corners, font and the glass slider), the time zone and the dock settings, all kept on the disk
 - [ ] Wallpapers, part 1: photos from the disk, scaled to the screen

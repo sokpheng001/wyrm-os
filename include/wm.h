@@ -79,19 +79,28 @@
 /* A click on the dock's item k is told as WM_BAR_DOCK + k (wm_bar_clicked). */
 #define WM_BAR_DOCK	   16u
 /*
- * The dock (docs/DESIGN.md), when it has items: a glass panel centred WM_DOCK_INSET pixels
- * above the surface's bottom edge, over every window, with each item's icon
- * (lib/icons.c) at WM_DOCK_ICON pixels and a mark under each open one.
+ * The dock (docs/DESIGN.md), when it has items: a glass panel over every window,
+ * WM_DOCK_INSET pixels in from the surface's bottom edge (centred), or from its left or
+ * right edge (centred in the height below the top bar), with each item's icon
+ * (lib/icons.c) at the dock's icon size and a mark beside each open one (under it, or
+ * between it and the edge at the left or right).
  */
+#define WM_DOCK_BOTTOM	   0u
+#define WM_DOCK_LEFT	   1u
+#define WM_DOCK_RIGHT	   2u
+#define WM_DOCK_ICON_MIN   32
+#define WM_DOCK_ICON_MAX   64
+#define WM_DOCK_ICON_STEP  8 /* the sizes offered: 32, 40, 48, 56, 64 */
 #define WM_DOCK_MAX	   8u
-#define WM_DOCK_ICON	   48
+#define WM_DOCK_ICON	   48 /* the icon size at first */
 #define WM_DOCK_GAP	   12 /* between icons, and from the dock's ends */
-#define WM_DOCK_TOP	   10 /* above the icons */
-#define WM_DOCK_BELOW	   14 /* below them: room for the marks */
+#define WM_DOCK_TOP	   10 /* above the icons (on the far side from the edge) */
+#define WM_DOCK_BELOW	   14 /* below them (on the edge's side): room for the marks */
 #define WM_DOCK_MARK	   6  /* the mark's diameter */
 #define WM_DOCK_INSET	   6
-#define WM_DOCK_H	   (WM_DOCK_TOP + WM_DOCK_ICON + WM_DOCK_BELOW)
-/* The "Ask or search" field on the dock's left, before the icons, level with them. */
+#define WM_DOCK_H	   (WM_DOCK_TOP + WM_DOCK_ICON + WM_DOCK_BELOW) /* at first */
+/* The "Ask or search" field on the dock's left, before the icons, level with them (on a
+ * dock at the bottom only: it does not fit across one at the left or right). */
 #define WM_DOCK_FIELD_W	   176
 #define WM_DOCK_FIELD_H	   32
 #define WM_DOCK_FIELD_PAD  14 /* from its left end to the words */
@@ -171,6 +180,8 @@ struct wm {
 	u32 dock_icons[WM_DOCK_MAX];
 	u32 dock_count;
 	u32 dock_open;
+	u32 dock_pos;  /* WM_DOCK_BOTTOM, _LEFT or _RIGHT */
+	s32 dock_icon; /* the icons' size */
 	/* The ask field: open (taking the keyboard) or not, and what is typed into it. */
 	bool ask_open;
 	char ask_text[WM_ASK_MAX + 1];
@@ -267,6 +278,12 @@ void wm_set_dock_open(struct wm *wm, u32 open);
 /* Where the dock and its item k's icon are on the surface (empty if there is none). */
 struct gfx_rect wm_dock_rect(const struct wm *wm);
 struct gfx_rect wm_dock_item(const struct wm *wm, u32 k);
+
+/* The dock's place (WM_DOCK_BOTTOM, _LEFT or _RIGHT) and icon size (a WM_DOCK_ICON_STEP
+ * from WM_DOCK_ICON_MIN to WM_DOCK_ICON_MAX) from now on, reported as damage (the old
+ * place and the new); windows under the new place move beside it (right of it, left of
+ * it, or above it) where they fit. False, changing nothing, if either is not offered. */
+bool wm_set_dock_look(struct wm *wm, u32 pos, s32 icon);
 
 /* The dock's ask field (empty with no dock), and from now on whether it is open (an
  * accent ring and a caret after the text) and its text (at most WM_ASK_MAX characters;

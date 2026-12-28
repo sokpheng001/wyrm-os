@@ -148,6 +148,13 @@ bool console_look_dark(void);
 s32 console_zone(void);
 bool console_set_zone(s32 minutes);
 
+/* The dock's place (WM_DOCK_BOTTOM, _LEFT or _RIGHT, include/wm.h) and icon size in
+ * pixels: setting them (false, changing nothing, if not offered or with no desktop)
+ * moves the dock at once. console_desktop_on: whether the desktop is shown. */
+void console_dock(u32 *pos, s32 *icon);
+bool console_desktop_on(void);
+bool console_set_dock(u32 pos, s32 icon);
+
 /* Bytes of output kept until a screen is attached. */
 #define CONSOLE_EARLY_LOG 4096u
 

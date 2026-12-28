@@ -29,6 +29,7 @@
 #include "time.h"
 #include "user.h"
 #include "version.h"
+#include "wm.h"
 
 /* Words a command line is split into (the command and its arguments). */
 #define SHELL_MAX_ARGS 11u /* appearance and its five settings */
@@ -165,6 +166,8 @@ static void cmd_help(void)
 		"     [corners square|soft|round|extra] [font sans|rounded|serif|simple]\n"
 		"     [glass 0-100]  (0 frosted, 100 clearest)\n"
 		"                   show or change the look of the desktop\n"
+		"  dock [position bottom|left|right] [size 32|40|48|56|64]\n"
+		"                   on the desktop: show or change the dock\n"
 		"  ls               files on the disk\n"
 		"  cat FILE         print a file\n"
 		"  font FILE [C]    read a font file (no permissions) and check it\n"
@@ -265,6 +268,49 @@ static void cmd_appearance(char **argv, u32 argc)
 		return;
 	}
 	print_appearance();
+}
+
+static const char *dock_position_name(u32 i)
+{
+	static const char *const names[] = {"bottom", "left", "right"};
+
+	return i < 3 ? names[i] : NULL;
+}
+
+/* dock [position P] [size S]: every pair is checked before any is used. */
+static void cmd_dock(char **argv, u32 argc)
+{
+	u32 pos;
+	s32 icon;
+
+	console_dock(&pos, &icon);
+	if (!console_desktop_on()) {
+		kprintf("dock: only on the desktop (type desktop)\n");
+		return;
+	}
+	if (argc % 2 == 0) {
+		kprintf("dock: unknown setting or value (try help)\n");
+		return;
+	}
+	for (u32 i = 1; i < argc; i += 2) {
+		u64 v;
+
+		if (equal(argv[i], "position") && choice(argv[i + 1], dock_position_name) >= 0) {
+			pos = (u32)choice(argv[i + 1], dock_position_name);
+		} else if (equal(argv[i], "size") && parse_u64(argv[i + 1], &v) &&
+			   v >= WM_DOCK_ICON_MIN && v <= WM_DOCK_ICON_MAX &&
+			   (v - WM_DOCK_ICON_MIN) % WM_DOCK_ICON_STEP == 0) {
+			icon = (s32)v;
+		} else {
+			kprintf("dock: unknown setting or value (try help)\n");
+			return;
+		}
+	}
+	if (argc > 1 && !console_set_dock(pos, icon)) {
+		kprintf("dock: not changed\n");
+		return;
+	}
+	kprintf("Dock: %s, icons %d pixels\n", dock_position_name(pos), icon);
 }
 
 /* log: the kernel log, copied first (printing it adds to it), from its first whole line. */
@@ -557,6 +603,8 @@ static void run_command(char *line)
 			kprintf("icons: only on the desktop\n");
 	} else if (equal(argv[0], "appearance")) {
 		cmd_appearance(argv, argc);
+	} else if (equal(argv[0], "dock")) {
+		cmd_dock(argv, argc);
 	} else if (equal(argv[0], "poweroff") && argc == 1) {
 		kprintf("Switching off\n");
 		hal_poweroff();
