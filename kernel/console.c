@@ -18,6 +18,7 @@
 #include "lib/cursor.h"
 #include "lib/kprintf.h"
 #include "lib/glass.h"
+#include "lib/icons.h"
 #include "lib/wallpaper.h"
 #include "pointer.h"
 #include "shell.h"
@@ -83,6 +84,12 @@ static bool desktop_on;
 #define ABOUT_BG     0xffffffu
 #define ABOUT_FG     0x1c1c24u
 static u32 *about_pixels;
+/* The Icons window (console_icons), drawn the same way. */
+static u32 icons_id;
+static u32 *icons_pixels;
+#define ICONS_W	   ((s32)ICON_COUNT * (CONSOLE_ICON_SIZE + CONSOLE_ICON_GAP) + CONSOLE_ICON_GAP)
+#define ICONS_H	   (CONSOLE_ICON_GAP + CONSOLE_ICON_SIZE + 10 + 8 + 20)
+#define ICONS_EDGE 20
 static u32 about_id;
 
 /* Program windows: their content pixels and the input waiting for the program, by
@@ -246,6 +253,9 @@ static void close_clicked(u32 clicked)
 	} else if (clicked && clicked == about_id) {
 		wm_close(&wm, about_id);
 		about_id = 0;
+	} else if (clicked && clicked == icons_id) {
+		wm_close(&wm, icons_id);
+		icons_id = 0;
 	} else if (clicked && clicked != win_id) {
 		prog_event(prog_slot(clicked), SYS_EV_CLOSE, 0);
 	}
@@ -795,6 +805,50 @@ bool console_has_focus(void)
 
 	arch_irq_restore(flags);
 	return focus;
+}
+
+bool console_icons(void)
+{
+	if (!desktop_on)
+		return false;
+	s32 fw = ICONS_W + 2 * WM_BORDER, fh = ICONS_H + WM_TITLE_H + WM_BORDER;
+
+	if (!icons_pixels) {
+		u32 *p = kmalloc((usize)ICONS_W * ICONS_H * FB_BYTES_PER_PIXEL);
+
+		if (!p)
+			return false;
+		struct gfx_surface s = {p, ICONS_W, ICONS_H, ICONS_W};
+		struct gfx_rect all = {0, 0, ICONS_W, ICONS_H};
+		static const char *const names[ICON_COUNT] = {"Files", "Terminal", "Text editor",
+							      "Notes", "Ask AI",   "Settings"};
+
+		gfx_fill_rect(&s, all, all, ABOUT_BG);
+		for (u32 k = 0; k < ICON_COUNT; k++) {
+			s32 x = CONSOLE_ICON_GAP + (s32)k * (CONSOLE_ICON_SIZE + CONSOLE_ICON_GAP);
+			usize n = 0;
+
+			while (names[k][n])
+				n++;
+			(void)icon_draw(&s, all, x, CONSOLE_ICON_GAP, CONSOLE_ICON_SIZE, k);
+			/* The name centred under the icon, 8 pixels a character. */
+			gfx_text(&s, all, x + (CONSOLE_ICON_SIZE - (s32)n * 8) / 2,
+				 CONSOLE_ICON_GAP + CONSOLE_ICON_SIZE + 10, names[k], n, 1,
+				 ABOUT_FG);
+		}
+		icons_pixels = p;
+	}
+
+	unsigned long flags = arch_irq_save();
+	struct gfx_rect frame = {(s32)desk.width - ICONS_EDGE - fw, CONSOLE_ICONS_TOP, fw, fh};
+
+	if (icons_id && wm_find(&wm, icons_id))
+		wm_raise(&wm, icons_id);
+	else
+		icons_id = wm_open(&wm, frame, "Icons", icons_pixels);
+	show();
+	arch_irq_restore(flags);
+	return icons_id != 0;
 }
 
 bool console_about(void)

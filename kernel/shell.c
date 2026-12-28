@@ -157,6 +157,7 @@ static void cmd_help(void)
 		"  clear            empty the screen\n"
 		"  desktop          show the desktop, with this console in a window\n"
 		"  about            on the desktop: open the About window\n"
+		"  icons            on the desktop: show every icon\n"
 		"  terminal         on the desktop: open a terminal with its own shell\n"
 		"  exit             close this terminal (not the console)\n"
 		"  log              the kernel's messages (also those of no terminal)\n"
@@ -551,6 +552,9 @@ static void run_command(char *line)
 	} else if (equal(argv[0], "about") && argc == 1) {
 		if (!console_about())
 			kprintf("about: only on the desktop\n");
+	} else if (equal(argv[0], "icons") && argc == 1) {
+		if (!console_icons())
+			kprintf("icons: only on the desktop\n");
 	} else if (equal(argv[0], "appearance")) {
 		cmd_appearance(argv, argc);
 	} else if (equal(argv[0], "poweroff") && argc == 1) {

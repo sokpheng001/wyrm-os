@@ -258,6 +258,14 @@ wall() {
 glass() {
     build/host/wallpaper_test --glass "$@"
 }
+# icon ICON SIZE X Y BG: a pixel of an icon over colour BG (tests/icons_test.c).
+if ! sh tests/icons_test.sh > "$LOG_DIR/icons-build.log" 2>&1; then
+    echo "  FAIL    boot: cannot build the icons reference (see $LOG_DIR/icons-build.log)"
+    exit 1
+fi
+icon() {
+    build/host/icons_test --pixel "$@"
+}
 
 # The reference screens are drawn on the host by the same console code (fbcon_test).
 if ! sh tests/fbcon_test.sh > "$LOG_DIR/fbcon-build.log" 2>&1; then
@@ -1388,6 +1396,7 @@ for run in $RUNS; do
         # in the middle, with the wallpaper just below it.
         type_when="$SHELL_PROMPT"
         type_text='desktop\nclear\necho in a window\n'
+        [ "$board" = pc ] && type_text='desktop\nclear\necho in a window\nicons\n'
         sw=$SCREEN_W sh_=$SCREEN_H chars=66x33
         [ "$board" = pc ] && sw=1280 sh_=800 chars=66x35
         expect=$(printf '%s\n' "$expect" "$(first_program_expect "$board")" \
@@ -1404,6 +1413,16 @@ for run in $RUNS; do
             $((sw / 2)),$((sh_ - 28))=$CONSOLE_BG 21,78=d0d0d0 23,78=$CONSOLE_BG
             25,94=d0d0d0 21,94=$CONSOLE_BG"
         timeout=$((timeout + 5))
+        # pc: icons opens the Icons window (frame at 706,300, content at 707,332; icon k at
+        # 731 + 88k, 356, 64 pixels, on white): Files' folder is white in its middle, the
+        # gear's middle shows the hole, an icon's corner shows the white under it, and the
+        # Text editor's side is its fade.
+        if [ "$board" = pc ]; then
+            expect=$(printf '%s\n' "$expect" "${SHELL_PROMPT}icons")
+            screen_pixels="$screen_pixels 763,388=$(icon 0 64 32 32 ffffff)
+                1203,388=$(icon 5 64 32 32 ffffff) 907,356=ffffff
+                910,396=$(icon 2 64 3 40 ffffff)"
+        fi
         ;;
     appearance)
         # pc: on the desktop, one appearance command changes all four settings; the

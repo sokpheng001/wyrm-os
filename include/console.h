@@ -118,6 +118,14 @@ void console_win_put(u32 id, s32 x, s32 y, s32 w, s32 h, const u32 *pixels);
  * desktop is not shown or out of memory. */
 bool console_about(void);
 
+/* The same for the Icons window, which shows every icon of the set (lib/icons.c) at
+ * CONSOLE_ICON_SIZE pixels with its name, CONSOLE_ICONS_TOP pixels from the top and
+ * 20 from the right edge. */
+#define CONSOLE_ICON_SIZE 64
+#define CONSOLE_ICON_GAP  24
+#define CONSOLE_ICONS_TOP 300
+bool console_icons(void);
+
 /* The appearance settings (include/lib/theme.h), THEME_DEFAULTS at boot. Setting them
  * (false, changing nothing, if a choice is not valid) redraws the desktop in the new look
  * if it is shown, else the desktop takes it when it starts. */

@@ -9,12 +9,14 @@
  * edge, the symbol is white, the edges are smoothed, and nothing is drawn outside the
  * icon's square, the clip or the surface. Bad icons and sizes are refused, drawing
  * nothing. Each icon's picture at 64 pixels has a fingerprint, so a change shows.
- * Usage: icons_test [icons.ppm] (all icons at 96 pixels, to look at).
+ * Usage: icons_test [icons.ppm] (all icons at 96 pixels, to look at), or icons_test --pixel
+ * ICON SIZE X Y BG (one pixel over colour BG, rrggbb, for the boot test).
  */
 
 #include "lib/icons.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 
 #define BG    0x204060u
 #define GUARD 0x00abcdefu
@@ -210,6 +212,22 @@ static void write_ppm(const char *path)
 
 int main(int argc, char **argv)
 {
+	/* --pixel ICON SIZE X Y BG: one pixel of the icon drawn over colour BG, as rrggbb. */
+	if (argc == 7 && argv[1][0] == '-') {
+		u32 icon = (u32)strtoul(argv[2], NULL, 10), size = (u32)strtoul(argv[3], NULL, 10);
+		u32 x = (u32)strtoul(argv[4], NULL, 10), y = (u32)strtoul(argv[5], NULL, 10);
+		u32 bg = (u32)strtoul(argv[6], NULL, 16);
+		struct gfx_surface s = {pix, size, size, size};
+
+		if (size > ICON_SIZE_MAX || x >= size || y >= size)
+			return 1;
+		for (u32 i = 0; i < size * size; i++)
+			pix[i] = bg;
+		if (!icon_draw(&s, gfx_surface_rect(&s), 0, 0, size, icon))
+			return 1;
+		printf("%06x\n", pix[y * size + x]);
+		return 0;
+	}
 	test_every_size();
 	test_fingerprints();
 	test_limits();
