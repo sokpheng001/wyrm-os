@@ -897,7 +897,10 @@ static void test_glass(void)
 		check(same, "glass: the content changed");
 		check(guards_intact(), "glass: drawn outside the surface");
 
-		/* Drags of the top window, with the fast path. */
+		/* Drags of the top window, with the fast path, the top bar on: moves under the
+		 * bar must leave it drawn over the window. */
+		wm_set_bar(&wm, true);
+		wm_draw(&wm, whole);
 		wm.damage = on_damage;
 		wm.damage_ctx = &wm;
 		wm.shown = on_shown;
@@ -914,6 +917,96 @@ static void test_glass(void)
 		}
 		check(ok, "glass: a drag differs from a full redraw");
 	}
+}
+
+/* Pixels of colour c inside r of the surface. */
+static u32 count_color(struct gfx_rect r, u32 c)
+{
+	u32 n = 0;
+
+	for (s32 y = r.y; y < r.y + r.h; y++)
+		for (s32 x = r.x; x < r.x + r.w; x++)
+			n += surf.pixels[y * (s32)surf.stride + x] == c;
+	return n;
+}
+
+/* The top bar: off until asked, then in its place over every window, covering them from
+ * the mouse, with the mark on the left and the text on the right (reported only when it
+ * changes, cut to its limit), and windows dragged no higher than below it. */
+static void test_bar(void)
+{
+	static struct wm wm;
+	struct gfx_rect whole = {0, 0, SW, SH};
+	struct gfx_rect under = {30, -10, 150, 100}, below = {60, 80, 150, 80};
+
+	reset_surface();
+	wm_init(&wm, &surf, DESK);
+	check(gfx_rect_empty(wm_bar_rect(&wm)) && wm_top(&wm) == 0, "bar: on before it is asked");
+	fill_content(0, under);
+	fill_content(1, below);
+	u32 id = wm_open(&wm, under, "Under", content[0]);
+	u32 low = wm_open(&wm, below, "Below", content[1]);
+
+	wm_raise(&wm, id);
+	wm.damage = on_damage;
+	wm.damage_ctx = &wm;
+	forget_damage();
+	wm_set_bar(&wm, true);
+
+	struct gfx_rect b = wm_bar_rect(&wm);
+
+	check(b.x == WM_BAR_INSET && b.y == WM_BAR_INSET && b.w == SW - 2 * WM_BAR_INSET &&
+		  b.h == WM_BAR_H,
+	      "bar: not floating in from the top edge");
+	check(wm_top(&wm) == 2 * WM_BAR_INSET + WM_BAR_H, "bar: windows may go under it");
+	check(damage_calls > 0 && covers(damage_all, b), "bar: showing it is not reported");
+	wm_draw(&wm, whole);
+
+	/* The middle of the bar, clear of its texts, lies over the top window's content. */
+	s32 mx = b.x + b.w / 2, my = b.y + b.h - 6;
+	u32 p = surf.pixels[my * (s32)surf.stride + mx];
+
+	check(is_content(surf.pixels[(my + 12) * (s32)surf.stride + mx]),
+	      "bar: the test's window is not under the bar");
+	check(p == wm.theme.surface, "bar: not drawn over the window");
+	check(wm_window_at(&wm, mx, my) == 0, "bar: a click on it reaches the window under it");
+	check(wm_window_at(&wm, mx, b.y + b.h + 4) == id, "bar: covers more than itself");
+
+	struct gfx_rect left = {b.x, b.y, b.w / 2, b.h}, right = {b.x + b.w / 2, b.y, b.w / 2, b.h};
+	u32 ink = wm.theme.text;
+
+	check(count_color(left, ink) > 40, "bar: no mark on the left");
+	check(count_color(right, ink) == 0, "bar: text on the right before any is set");
+	forget_damage();
+	check(wm_set_bar_text(&wm, "Mon 28 Dec 09:07"), "bar: a new text is not a change");
+	check(damage_calls > 0 && covers(damage_all, b), "bar: a new text is not reported");
+	wm_draw(&wm, whole);
+	check(count_color(right, ink) > 40, "bar: the text is not drawn on the right");
+	forget_damage();
+	check(!wm_set_bar_text(&wm, "Mon 28 Dec 09:07") && damage_calls == 0,
+	      "bar: the same text again is reported");
+	check(wm_set_bar_text(&wm, "Mon 28 Dec 09:08"), "bar: a new minute is not a change");
+	(void)wm_set_bar_text(&wm, "0123456789012345678901234567890123456789");
+	usize n = 0;
+
+	while (wm.bar_text[n])
+		n++;
+	check(n == WM_BAR_TEXT_MAX, "bar: a long text is not cut");
+	check(wm_set_bar_text(&wm, NULL) && wm.bar_text[0] == '\0', "bar: no text is not empty");
+
+	/* Dragged up from its title bar, the lower window stops below the bar. */
+	struct wm_window *w = wm_find(&wm, low);
+
+	wm_pointer(&wm, below.x + below.w - 20, below.y + 10, POINTER_LEFT);
+	wm_pointer(&wm, below.x + below.w - 20, -100, POINTER_LEFT);
+	wm_pointer(&wm, below.x + below.w - 20, -100, 0);
+	check(w->frame.y == wm_top(&wm), "bar: a window was dragged under it");
+	check(guards_intact(), "bar: drawn outside the surface");
+
+	forget_damage();
+	wm_set_bar(&wm, false);
+	check(gfx_rect_empty(wm_bar_rect(&wm)) && wm_top(&wm) == 0, "bar: still there when off");
+	check(damage_calls > 0 && covers(damage_all, b), "bar: hiding it is not reported");
 }
 
 /* Titles in an added font (Wyrm Sans read as a TrueType file and passed through the font
@@ -978,6 +1071,7 @@ int main(int argc, char **argv)
 	test_theme_windows();
 	test_wallpaper();
 	test_glass();
+	test_bar();
 	if (argc == 2)
 		test_added_titles(argv[1]);
 	else

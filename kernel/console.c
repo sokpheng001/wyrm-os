@@ -425,6 +425,16 @@ static void resolve_look(struct theme *t)
 	t->added = added_font;
 }
 
+/* The top bar's clock in the local time, or nothing on a machine without a clock. */
+static void bar_clock(char out[WM_BAR_TEXT_MAX + 1])
+{
+	u64 now;
+
+	_Static_assert(CLOCK_SHORT_TEXT <= WM_BAR_TEXT_MAX + 1, "the clock fits the bar");
+	if (!hal_wall_time(&now) || !clock_short_text(now, zone, out))
+		out[0] = '\0';
+}
+
 static void apply_look(void)
 {
 	struct theme t;
@@ -548,9 +558,13 @@ static void follow_time(void *arg)
 		arch_irq_restore(flags);
 
 		struct theme t;
+		char text[WM_BAR_TEXT_MAX + 1];
 
 		resolve_look(&t);
+		bar_clock(text);
 		flags = arch_irq_save();
+		if (desktop_on && wm_set_bar_text(&wm, text)) /* a new minute */
+			show();
 		bool changed = look.mode == THEME_BY_TIME && t.dark != wm.theme.dark;
 
 		if (changed) {
@@ -694,6 +708,11 @@ bool console_desktop(void)
 	if (blurred.pixels)
 		wm.glass = &blurred;
 	apply_look(); /* nobody is told yet: the whole desktop is drawn below */
+	char text[WM_BAR_TEXT_MAX + 1];
+
+	bar_clock(text);
+	wm_set_bar(&wm, true);
+	(void)wm_set_bar_text(&wm, text);
 	if (!fbcon_init(&screen, &win_fb, cells, ncells) ||
 	    !(win_id = wm_open(&wm, frame, "Terminal", pixels))) {
 		screen = old;

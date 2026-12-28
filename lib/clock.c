@@ -134,6 +134,44 @@ u32 clock_local_minute(u64 utc_seconds, s32 zone)
 	return (u32)((m + (u64)(s64)zone) % (24 * 60));
 }
 
+bool clock_short_text(u64 utc_seconds, s32 zone, char out[CLOCK_SHORT_TEXT])
+{
+	/* 1970-01-01 was a Thursday. */
+	static const char days[] = "SunMonTueWedThuFriSat";
+	static const char months[] = "JanFebMarAprMayJunJulAugSepOctNovDec";
+	struct clock_time t;
+	s64 shift = (s64)zone * 60;
+	usize n = 0;
+
+	out[0] = '\0';
+	if (utc_seconds > (u64)1 << 62 || (shift < 0 && utc_seconds < (u64)-shift))
+		return false;
+	u64 local = (u64)((s64)utc_seconds + shift);
+
+	if (!clock_from_seconds(local, &t))
+		return false;
+	const char *d = &days[(local / 86400u + 4u) % 7u * 3u];
+	const char *m = &months[(t.month - 1u) * 3u];
+
+	for (u32 i = 0; i < 3; i++)
+		out[n++] = d[i];
+	out[n++] = ' ';
+	if (t.day >= 10)
+		out[n++] = (char)('0' + t.day / 10);
+	out[n++] = (char)('0' + t.day % 10);
+	out[n++] = ' ';
+	for (u32 i = 0; i < 3; i++)
+		out[n++] = m[i];
+	out[n++] = ' ';
+	out[n++] = (char)('0' + t.hour / 10);
+	out[n++] = (char)('0' + t.hour % 10);
+	out[n++] = ':';
+	out[n++] = (char)('0' + t.minute / 10);
+	out[n++] = (char)('0' + t.minute % 10);
+	out[n] = '\0';
+	return true;
+}
+
 /* A register's value as a number: binary as it is, BCD digit by digit; false for a
  * BCD byte with a digit above 9. */
 static bool cmos_value(u8 v, bool binary, u32 *out)

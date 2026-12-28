@@ -1383,7 +1383,9 @@ for run in $RUNS; do
         # clear the window's first rows are known: "wyrm> echo in a window", then "in a
         # window": a set and an unset pixel of the first glyph of each (content at 21,72,
         # cells 12x20, glyph pixels 2x2 from the cell's third row) must be there, so
-        # text typed after the switch is drawn in the window.
+        # text typed after the switch is drawn in the window. The top bar (6 pixels in
+        # from the edges, 28 tall) must be glass with its bright edge, clear of its texts
+        # in the middle, with the wallpaper just below it.
         type_when="$SHELL_PROMPT"
         type_text='desktop\nclear\necho in a window\n'
         sw=$SCREEN_W sh_=$SCREEN_H chars=66x33
@@ -1396,6 +1398,9 @@ for run in $RUNS; do
             $((sw - 6)),400=$(wall $sw $sh_ light $((sw - 6)) 400)
             $((sw / 2)),40=$(glass $sw $sh_ light $((sw / 2)) 40 edge) 38,56=e5484d
             150,50=$(glass $sw $sh_ light 150 50 fill)
+            $((sw / 2)),26=$(glass $sw $sh_ light $((sw / 2)) 26 fill)
+            $((sw / 2)),6=$(glass $sw $sh_ light $((sw / 2)) 6 edge)
+            $((sw / 2)),37=$(wall $sw $sh_ light $((sw / 2)) 37)
             $((sw / 2)),$((sh_ - 28))=$CONSOLE_BG 21,78=d0d0d0 23,78=$CONSOLE_BG
             25,94=d0d0d0 21,94=$CONSOLE_BG"
         timeout=$((timeout + 5))
@@ -1407,6 +1412,8 @@ for run in $RUNS; do
         # night wallpaper above and below the console's window, its dark frame line
         # and title bar, the close button, and, just inside the frame's top-left corner,
         # the title bar where round corners would show the desktop (square: 6 pixels).
+        # The top bar is dark, frostier glass too, square-cornered (9,9 would be the
+        # wallpaper with round corners).
         type_when="$SHELL_PROMPT"
         type_text='desktop\nappearance mode dark accent green corners square font serif glass 30\nappearance mode purple\nappearance glass 101\nappearance\n'
         look="Appearance: mode dark, accent green, corners square, font serif, glass 30"
@@ -1420,6 +1427,7 @@ for run in $RUNS; do
         screen_pixels="5,5=$(wall 1280 800 dark 5 5) 640,792=$(wall 1280 800 dark 640 792)
             1274,400=$(wall 1280 800 dark 1274 400) 640,40=$(glass 1280 800 dark 640 40 edge 30)
             150,50=$(glass 1280 800 dark 150 50 fill 30) 23,43=$(glass 1280 800 dark 23 43 fill 30)
+            640,26=$(glass 1280 800 dark 640 26 fill 30) 9,9=$(glass 1280 800 dark 9 9 fill 30)
             38,56=e5484d 640,772=$CONSOLE_BG"
         timeout=$((timeout + 15))
         ;;

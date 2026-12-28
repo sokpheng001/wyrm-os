@@ -52,6 +52,15 @@ void clock_zone_text(s32 minutes, char out[CLOCK_ZONE_TEXT]);
 u32 clock_local_minute(u64 utc_seconds, s32 zone);
 
 /*
+ * The short local date and time the top bar shows, "Wed 23 Dec 07:00" (the day without
+ * a leading zero), at utc_seconds in zone, in CLOCK_SHORT_TEXT bytes with the final NUL.
+ * False, leaving out empty, if the local time is before 1970 or past CLOCK_YEAR_MAX.
+ */
+#define CLOCK_SHORT_TEXT 17u
+
+bool clock_short_text(u64 utc_seconds, s32 zone, char out[CLOCK_SHORT_TEXT]);
+
+/*
  * The PC's CMOS clock (Motorola MC146818A data sheet, as in every PC): its time
  * registers, read while no update was in progress. status_b says how they are written:
  * bit 2 set for binary (else BCD), bit 1 set for 24-hour (else 12-hour, the hour's bit 7

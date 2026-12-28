@@ -237,6 +237,36 @@ static void test_zones(void)
 		  clock_local_minute(0, -720) == 12 * 60 && clock_local_minute(59, 0) == 0 &&
 		  clock_local_minute(60, 0) == 1,
 	      "zone: local minute wrong");
+
+	/* The top bar's text: the same moment in a few zones, across a day, a month and a
+	 * year, with one-digit days; the weekday from 1970 on; nothing before 1970. */
+	char bar[CLOCK_SHORT_TEXT];
+
+	check(clock_short_text(t, 0, bar) && text_is(bar, "Tue 22 Dec 21:45"), "bar: UTC wrong");
+	check(clock_short_text(t, 540, bar) && text_is(bar, "Wed 23 Dec 06:45"),
+	      "bar: +09:00 wrong");
+	check(clock_short_text(t, -720, bar) && text_is(bar, "Tue 22 Dec 09:45"),
+	      "bar: -12:00 wrong");
+	clock_to_seconds(&(struct clock_time){2026, 12, 31, 20, 5, 0}, &t);
+	check(clock_short_text(t, 240, bar) && text_is(bar, "Fri 1 Jan 00:05"),
+	      "bar: new year wrong");
+	check(clock_short_text(0, 0, bar) && text_is(bar, "Thu 1 Jan 00:00"), "bar: 1970 wrong");
+	check(!clock_short_text(0, -60, bar) && bar[0] == '\0', "bar: before 1970 given a text");
+	clock_to_seconds(&(struct clock_time){2000, 2, 29, 12, 0, 0}, &t);
+	check(clock_short_text(t, 0, bar) && text_is(bar, "Tue 29 Feb 12:00"),
+	      "bar: leap day wrong");
+	/* Every day of 2027 to 2030: the weekday steps by one, the text fits. */
+	clock_to_seconds(&(struct clock_time){2027, 1, 4, 23, 59, 0}, &t); /* a Monday */
+	for (u32 k = 0; k < 4 * 365 && !failures; k++) {
+		char want[4] = {0};
+
+		check(clock_short_text(t + (u64)k * 86400u, 0, bar), "bar: a day not written");
+		for (u32 i = 0; i < 3; i++)
+			want[i] = "MonTueWedThuFriSatSun"[k % 7 * 3 + i];
+		check(bar[0] == want[0] && bar[1] == want[1] && bar[2] == want[2],
+		      "bar: weekday wrong");
+	}
+	check(!clock_short_text(~(u64)0, 0, bar) && bar[0] == '\0', "bar: far future given a text");
 }
 
 int main(void)

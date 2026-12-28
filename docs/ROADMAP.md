@@ -232,7 +232,7 @@ Each step is checked by boot runs with screen dumps.
   - [x] Part 2b: closing a terminal also stops the program it runs (a program can be stopped from outside)
   - [x] Part 3: the console's window becomes a terminal like the others, with the kernel's messages kept in a log of their own
 - [ ] Top bar: the Wyrm OS mark, the active app's menus, the on-device AI badge, the light/dark switch, the date and the time (docs/DESIGN.md)
-  - [ ] Part 1: the glass bar floating a little in from the top edge, above every window, with the Wyrm OS mark and the date and time (kept current each minute); windows open below it and cannot be dragged under it
+  - [x] Part 1: the glass bar floating a little in from the top edge, above every window, with the Wyrm OS mark and the date and time (kept current each minute); windows open below it and cannot be dragged under it
   - [ ] Part 2: the light/dark switch (a click changes the appearance, as `appearance` does) and the badge that says the AI runs on this machine (and whether the network is off)
   - [ ] Part 3: the active app's menus: the focused window's name, with a menu that opens on a click (About, Close)
 - [ ] Icons: our own icon set (docs/DESIGN.md), drawn at every dock size

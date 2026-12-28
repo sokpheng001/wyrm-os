@@ -41,6 +41,8 @@ void wm_init(struct wm *wm, struct gfx_surface *surface, u32 desktop)
 	wm->close_id = 0;
 	wm->wallpaper = NULL;
 	wm->glass = NULL;
+	wm->bar = false;
+	wm->bar_text[0] = '\0';
 	for (u32 i = 0; i < WM_MAX_WINDOWS; i++)
 		wm->slots[i].id = 0;
 }
@@ -236,6 +238,96 @@ static void draw_window(struct wm *wm, const struct wm_window *w, struct gfx_rec
 	}
 }
 
+struct gfx_rect wm_bar_rect(const struct wm *wm)
+{
+	s32 w = (s32)wm->surface->width - 2 * WM_BAR_INSET;
+
+	if (!wm->bar || w < 2 * WM_BAR_H || (s32)wm->surface->height < WM_BAR_H + 2 * WM_BAR_INSET)
+		return (struct gfx_rect){0, 0, 0, 0};
+	return (struct gfx_rect){WM_BAR_INSET, WM_BAR_INSET, w, WM_BAR_H};
+}
+
+s32 wm_top(const struct wm *wm)
+{
+	struct gfx_rect b = wm_bar_rect(wm);
+
+	return gfx_rect_empty(b) ? 0 : b.y + b.h + WM_BAR_INSET;
+}
+
+/* The top bar's corner radius: the theme's, at most half its height (a pill). */
+static s32 bar_radius(const struct wm *wm)
+{
+	s32 r = wm->theme.r_bar;
+
+	return r < 0 ? 0 : r > WM_BAR_H / 2 ? WM_BAR_H / 2 : r;
+}
+
+void wm_set_bar(struct wm *wm, bool on)
+{
+	struct gfx_rect was = wm_bar_rect(wm);
+
+	wm->bar = on;
+	tell(wm, gfx_rect_empty(was) ? wm_bar_rect(wm) : was);
+}
+
+bool wm_set_bar_text(struct wm *wm, const char *text)
+{
+	char now[WM_BAR_TEXT_MAX + 1];
+	usize n = 0;
+
+	while (text && text[n] && n < WM_BAR_TEXT_MAX) {
+		now[n] = text[n];
+		n++;
+	}
+	now[n] = '\0';
+	for (usize i = 0; i <= n; i++)
+		if (wm->bar_text[i] != now[i])
+			goto changed;
+	return false;
+changed:
+	for (usize i = 0; i <= n; i++)
+		wm->bar_text[i] = now[i];
+	tell(wm, wm_bar_rect(wm));
+	return true;
+}
+
+/* The top bar over whatever lies under it: glass (or the solid look), the mark on the
+ * left and the text on the right, both cut to the bar. */
+static void draw_bar(struct wm *wm, struct gfx_rect clip)
+{
+	struct gfx_surface *s = wm->surface;
+	const struct theme *t = &wm->theme;
+	struct gfx_rect b = wm_bar_rect(wm);
+	s32 radius = bar_radius(wm);
+
+	clip = gfx_rect_intersect(clip, b);
+	if (gfx_rect_empty(clip))
+		return;
+	if (fits(wm, wm->glass)) {
+		struct glass_look gl;
+
+		glass_look_for(t->dark, t->glass, &gl);
+		glass_panel(s, clip, b, radius, wm->glass, &gl);
+	} else {
+		struct gfx_rect inner = {b.x + WM_BORDER, b.y + WM_BORDER, b.w - 2 * WM_BORDER,
+					 b.h - 2 * WM_BORDER};
+
+		fill_round(s, clip, b, radius, t->line);
+		fill_round(s, clip, inner, radius - WM_BORDER, t->surface);
+	}
+	s32 ty = b.y + WM_BAR_TEXT_Y;
+	usize mark = sizeof(WM_BAR_MARK) - 1, len = 0;
+
+	(void)stroke_prop_text(s, clip, b.x + WM_BAR_MARGIN, ty, t->font, WM_BAR_MARK, mark,
+			       WM_BAR_SCALE, STROKE_BOLD, t->text, wm->text_scratch);
+	while (wm->bar_text[len])
+		len++;
+	s32 tw = (s32)stroke_prop_width(t->font, wm->bar_text, len, WM_BAR_SCALE, STROKE_REGULAR);
+
+	(void)stroke_prop_text(s, clip, b.x + b.w - WM_BAR_MARGIN - tw, ty, t->font, wm->bar_text,
+			       len, WM_BAR_SCALE, STROKE_REGULAR, t->text, wm->text_scratch);
+}
+
 void wm_draw(struct wm *wm, struct gfx_rect area)
 {
 	struct gfx_rect clip = gfx_rect_intersect(area, gfx_surface_rect(wm->surface));
@@ -250,6 +342,7 @@ void wm_draw(struct wm *wm, struct gfx_rect area)
 		gfx_fill_rect(wm->surface, clip, clip, wm->desktop);
 	for (u32 i = 0; i < wm->count; i++)
 		draw_window(wm, &wm->slots[wm->order[i]], clip);
+	draw_bar(wm, clip);
 }
 
 struct wm_window *wm_find(struct wm *wm, u32 id)
@@ -421,6 +514,16 @@ static void move_top(struct wm *wm, struct gfx_rect old, struct gfx_rect now)
 		for (u32 i = 0; i < 4; i++)
 			wm_draw(wm, gfx_rect_intersect(chrome[i], kept));
 	}
+	/* The top bar lies over every window: what was moved under it is drawn again, and so
+	 * is where its own pixels (moved along with the window's) landed. */
+	struct gfx_rect bar = wm_bar_rect(wm);
+
+	if (!gfx_rect_empty(bar)) {
+		struct gfx_rect bar_moved = {bar.x + dx, bar.y + dy, bar.w, bar.h};
+
+		wm_draw(wm, gfx_rect_intersect(bar, kept));
+		wm_draw(wm, gfx_rect_intersect(bar_moved, kept));
+	}
 	show(wm, old);
 	show(wm, now);
 }
@@ -468,6 +571,9 @@ void wm_content_changed(struct wm *wm, u32 id, struct gfx_rect r)
 
 u32 wm_window_at(const struct wm *wm, s32 x, s32 y)
 {
+	/* The top bar covers the windows under it. */
+	if (wm->bar && wm_frame_holds(wm_bar_rect(wm), bar_radius(wm), x, y))
+		return 0;
 	for (u32 i = wm->count; i-- > 0;) {
 		const struct wm_window *w = &wm->slots[wm->order[i]];
 
@@ -521,7 +627,7 @@ u32 wm_pointer(struct wm *wm, s32 x, s32 y, u32 buttons)
 			s64 sw = wm->surface->width, sh = wm->surface->height;
 			s32 nx = keep((s64)x - wm->drag_dx, WM_KEEP_VISIBLE - (s64)w->frame.w,
 				      sw - WM_KEEP_VISIBLE);
-			s32 ny = keep((s64)y - wm->drag_dy, 0, sh - WM_TITLE_H);
+			s32 ny = keep((s64)y - wm->drag_dy, wm_top(wm), sh - WM_TITLE_H);
 
 			if (nx != w->frame.x || ny != w->frame.y)
 				wm_move(wm, wm->drag_id, nx, ny);

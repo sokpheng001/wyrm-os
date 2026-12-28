@@ -40,6 +40,22 @@
 #define WM_MIN_H    (WM_TITLE_H + WM_RADIUS + WM_BORDER)
 #define WM_BUTTON_D 12 /* button diameter */
 
+/*
+ * The top bar (docs/DESIGN.md), when it is on: floating WM_BAR_INSET pixels in from the
+ * surface's top, left and right edges and above every window, with the Wyrm OS mark on
+ * the left and a text set by the window manager's owner (the date and the time) on the
+ * right. Windows are dragged no higher than WM_BAR_INSET below it.
+ */
+#define WM_BAR_INSET	6
+#define WM_BAR_H	28
+#define WM_BAR_MARGIN	14 /* the texts from the bar's ends */
+#define WM_BAR_TEXT_MAX 32u
+#define WM_BAR_MARK	"Wyrm OS"
+#define WM_BAR_SCALE	2
+/* The texts' cell top from the bar's top: their capitals' middle on the bar's middle row. */
+#define WM_BAR_TEXT_Y                                                                              \
+	((WM_BAR_H - 1) / 2 - (120 - STROKE_TOP) * STROKE_UNIT_PX * WM_BAR_SCALE / 1000)
+
 struct wm_window {
 	u32 id;			    /* 0: the slot is free */
 	struct gfx_rect frame;	    /* the whole window on the surface */
@@ -81,6 +97,9 @@ struct wm {
 	/* The wallpaper blurred (lib/glass.c): when it is set and the surface's size, window
 	 * frames and title bars are glass showing it, tinted for the look (NULL: solid). */
 	const struct gfx_surface *glass;
+	/* The top bar: on or off, and the text on its right (wm_set_bar_text). */
+	bool bar;
+	char bar_text[WM_BAR_TEXT_MAX + 1];
 };
 
 /* Start with no windows on surface, the desktop in colour desktop, windows in the
@@ -137,8 +156,21 @@ u32 wm_pointer(struct wm *wm, s32 x, s32 y, u32 buttons);
 /* The focused window (the top one), which gets the keyboard; 0 if none. */
 u32 wm_focused(const struct wm *wm);
 
+/* Show or hide the top bar (reported as damage). */
+void wm_set_bar(struct wm *wm, bool on);
+
+/* The text on the right of the top bar from now on (cut to WM_BAR_TEXT_MAX characters;
+ * NULL: none). Reported as damage only when it changes; true if it changed. */
+bool wm_set_bar_text(struct wm *wm, const char *text);
+
+/* Where the top bar is on the surface: empty when it is off. */
+struct gfx_rect wm_bar_rect(const struct wm *wm);
+
+/* The highest a window's top may be dragged: below the top bar when it is on, else 0. */
+s32 wm_top(const struct wm *wm);
+
 /* Draw everything inside area of the surface: the desktop, then the windows from the
- * bottom up. */
+ * bottom up, then the top bar. */
 void wm_draw(struct wm *wm, struct gfx_rect area);
 
 #endif /* !__ASSEMBLY__ */
