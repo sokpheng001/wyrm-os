@@ -486,7 +486,7 @@ void selftest_run(void)
 #if defined(KERNEL_TEST_USER)
 	selftest_user();
 #endif
-#if defined(KERNEL_TEST_KEYBOARD)
+#if defined(KERNEL_TEST_KEYBOARD) || defined(KERNEL_TEST_KEYBURST)
 	selftest_keyboard();
 #endif
 #if defined(KERNEL_TEST_POINTER)

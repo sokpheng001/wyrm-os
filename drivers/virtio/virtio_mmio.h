@@ -56,7 +56,10 @@
 #define VIRTQ_BLK_REQUESTQ 0u
 
 /* Entries in every queue these drivers set up. */
-#define VIRTQ_SIZE VIRTIO_BLK_QUEUE_SIZE
+#define VIRTQ_SIZE	 VIRTIO_BLK_QUEUE_SIZE
+/* Entries in an input device's event queue, the largest: the rings have room for it. */
+#define VIRTQ_INPUT_SIZE VIRTIO_INPUT_QUEUE_SIZE
+#define VIRTQ_MAX	 VIRTQ_INPUT_SIZE
 
 /*
  * Split virtqueue (2.7): a descriptor table, the available ring (driver to device) and
@@ -74,7 +77,7 @@ struct virtq_desc {
 struct virtq_avail {
 	u16 flags;
 	u16 idx; /* where the driver puts the next entry (free-running) */
-	u16 ring[VIRTQ_SIZE];
+	u16 ring[VIRTQ_MAX];
 };
 
 struct virtq_used_elem {
@@ -85,7 +88,7 @@ struct virtq_used_elem {
 struct virtq_used {
 	u16 flags;
 	u16 idx; /* where the device puts the next entry (free-running) */
-	struct virtq_used_elem ring[VIRTQ_SIZE];
+	struct virtq_used_elem ring[VIRTQ_MAX];
 };
 
 #define VIRTQ_DESC_F_NEXT  1u /* the chain continues at next */
@@ -94,9 +97,13 @@ struct virtq_used {
 /* Offsets of the queue parts in the queue's page; the rest of the page, from
  * QUEUE_OFF_FREE on, is free for the driver's own buffers. */
 #define QUEUE_OFF_DESC	0u
-#define QUEUE_OFF_AVAIL 256u
-#define QUEUE_OFF_USED	512u
+#define QUEUE_OFF_AVAIL 512u
+#define QUEUE_OFF_USED	640u
 #define QUEUE_OFF_FREE	1024u
+_Static_assert(QUEUE_OFF_DESC + VIRTQ_MAX * sizeof(struct virtq_desc) <= QUEUE_OFF_AVAIL &&
+		   QUEUE_OFF_AVAIL + sizeof(struct virtq_avail) <= QUEUE_OFF_USED &&
+		   QUEUE_OFF_USED + sizeof(struct virtq_used) <= QUEUE_OFF_FREE,
+	       "the queue parts overlap");
 
 /*
  * Driver initialisation, steps 1-6 of 3.1.1: reset, acknowledge, and accept the
@@ -107,11 +114,11 @@ struct virtq_used {
 bool virtio_mmio_negotiate(uptr base, u64 wanted, u64 *offered);
 
 /*
- * Step 7: set up queue q with VIRTQ_SIZE entries in the zeroed page at page (parts at
- * the QUEUE_OFF_* offsets). Returns false, marking the device FAILED, if the queue is
- * already in use or smaller than VIRTQ_SIZE.
+ * Step 7: set up queue q with size entries (at most VIRTQ_MAX) in the zeroed page at
+ * page (parts at the QUEUE_OFF_* offsets). Returns false, marking the device FAILED, if
+ * the queue is already in use or smaller than size.
  */
-bool virtio_mmio_setup_queue(uptr base, u32 q, uptr page);
+bool virtio_mmio_setup_queue(uptr base, u32 q, uptr page, u32 size);
 
 /* Step 8: tell the device the driver is ready (DRIVER_OK). */
 void virtio_mmio_driver_ok(uptr base);

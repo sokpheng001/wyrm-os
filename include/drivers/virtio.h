@@ -26,8 +26,18 @@
 /* Bytes in one block-device sector: capacity and requests count in these (spec 5.2.4). */
 #define VIRTIO_BLK_SECTOR_SIZE 512u
 
-/* Entries in the block device's request queue (a power of two, spec 2.7). */
+/* Entries in the block device's request queue, and in the other queues these drivers
+ * set up but the input devices' (a power of two, spec 2.7; the entropy device allows no
+ * more than 8 in QEMU). */
 #define VIRTIO_BLK_QUEUE_SIZE 8u
+
+/*
+ * Entries in an input device's event queue (a power of two). Each key is about four
+ * events (press, sync, release, sync), and a device drops events once every buffer is
+ * full, so 32 hold about 8 keys typed while the kernel is busy (8 held only 2, and keys
+ * were lost while the desktop drew its first screen).
+ */
+#define VIRTIO_INPUT_QUEUE_SIZE 32u
 
 /* A block device found and made ready by virtio_mmio_probe. */
 struct virtio_blk {

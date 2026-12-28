@@ -96,7 +96,9 @@
 #define VIRTQ_CON_RECEIVEQ  0u
 #define VIRTQ_CON_TRANSMITQ 1u
 #define CON_RX_BUF	    64u
-#define CON_POLL_LIMIT	    10000000u
+_Static_assert(QUEUE_OFF_FREE + VIRTQ_SIZE * CON_RX_BUF <= PMM_PAGE_SIZE,
+	       "the receive buffers do not fit in the queue's page");
+#define CON_POLL_LIMIT 10000000u
 
 struct region {
 	uptr base; /* mapped address of the block */
@@ -310,11 +312,11 @@ static bool begin(const struct pci_dev *pci, bool (*map)(u64, u64), u32 device_l
 }
 
 /*
- * Set up queue index (4.1.5.1.3) with VIRTQ_SIZE entries in page (zeroed and filled by
- * the caller); its notify address, checked to lie inside the notify block, goes to
- * *notify. Returns false with a reason in *why (the device marked FAILED).
+ * Set up queue index (4.1.5.1.3) with size entries (at most VIRTQ_MAX) in page (zeroed and filled
+ * by the caller); its notify address, checked to lie inside the notify block, goes to *notify.
+ * Returns false with a reason in *why (the device marked FAILED).
  */
-static bool setup_queue(const struct layout *l, u16 index, uptr page, uptr *notify,
+static bool setup_queue(const struct layout *l, u16 index, u16 size, uptr page, uptr *notify,
 			const char **why)
 {
 	uptr common = l->r[CFG_COMMON].base;
@@ -323,7 +325,7 @@ static bool setup_queue(const struct layout *l, u16 index, uptr page, uptr *noti
 	u16 max = mmio_read16(common + COMMON_Q_SIZE);
 	u64 notify_at = (u64)mmio_read16(common + COMMON_Q_NOTIFY_OFF) * l->notify_mult;
 
-	if (max < VIRTQ_SIZE || mmio_read16(common + COMMON_Q_ENABLE) != 0) {
+	if (max < size || mmio_read16(common + COMMON_Q_ENABLE) != 0) {
 		fail(common, why, "queue unusable");
 		return false;
 	}
@@ -331,7 +333,7 @@ static bool setup_queue(const struct layout *l, u16 index, uptr page, uptr *noti
 		fail(common, why, "notify address outside its block");
 		return false;
 	}
-	mmio_write16(common + COMMON_Q_SIZE, VIRTQ_SIZE);
+	mmio_write16(common + COMMON_Q_SIZE, size);
 	write64(common + COMMON_Q_DESC, page + QUEUE_OFF_DESC);
 	write64(common + COMMON_Q_DRIVER, page + QUEUE_OFF_AVAIL);
 	write64(common + COMMON_Q_DEVICE, page + QUEUE_OFF_USED);
@@ -359,7 +361,7 @@ int virtio_pci_blk_probe(const struct pci_dev *pci, bool (*map)(u64 addr, u64 si
 		return fail(common, why, "out of memory");
 	for (usize i = 0; i < PMM_PAGE_SIZE; i++)
 		((volatile u8 *)blk->queue)[i] = 0;
-	if (!setup_queue(&l, VIRTQ_BLK_REQUESTQ, blk->queue, &blk->notify, why)) {
+	if (!setup_queue(&l, VIRTQ_BLK_REQUESTQ, VIRTQ_SIZE, blk->queue, &blk->notify, why)) {
 		pmm_free_page(blk->queue);
 		blk->queue = 0;
 		return -1;
@@ -393,7 +395,7 @@ int virtio_pci_input_probe(const struct pci_dev *pci, bool (*map)(u64 addr, u64 
 	}
 	if (!virtio_input_fill_queue(in))
 		return fail(common, why, "out of memory");
-	if (!setup_queue(&l, VIRTIO_INPUT_EVENTQ, in->queue, &in->notify, why)) {
+	if (!setup_queue(&l, VIRTIO_INPUT_EVENTQ, VIRTQ_INPUT_SIZE, in->queue, &in->notify, why)) {
 		pmm_free_page(in->queue);
 		in->queue = 0;
 		return -1;
@@ -434,7 +436,7 @@ int virtio_pci_rng_read(const struct pci_dev *pci, bool (*map)(u64 addr, u64 siz
 		return fail(common, why, "out of memory");
 	for (usize i = 0; i < PMM_PAGE_SIZE; i++)
 		((volatile u8 *)page)[i] = 0;
-	if (!setup_queue(&l, VIRTQ_RNG_REQUESTQ, page, &notify, why)) {
+	if (!setup_queue(&l, VIRTQ_RNG_REQUESTQ, VIRTQ_SIZE, page, &notify, why)) {
 		pmm_free_page(page);
 		return -1;
 	}
@@ -534,8 +536,8 @@ int virtio_pci_console_probe(const struct pci_dev *pci, bool (*map)(u64 addr, u6
 		desc[i].flags = VIRTQ_DESC_F_WRITE;
 		desc[i].next = 0;
 	}
-	if (!setup_queue(&l, VIRTQ_CON_RECEIVEQ, con->rx, &con->rx_notify, why) ||
-	    !setup_queue(&l, VIRTQ_CON_TRANSMITQ, con->tx, &con->tx_notify, why)) {
+	if (!setup_queue(&l, VIRTQ_CON_RECEIVEQ, VIRTQ_SIZE, con->rx, &con->rx_notify, why) ||
+	    !setup_queue(&l, VIRTQ_CON_TRANSMITQ, VIRTQ_SIZE, con->tx, &con->tx_notify, why)) {
 		/* FAILED was set, but the device may still own the queues: reset it first. */
 		if (reset(common)) {
 			pmm_free_page(con->rx);

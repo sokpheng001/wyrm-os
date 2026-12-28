@@ -85,7 +85,7 @@ static void give(struct virtio_input *in, u16 id)
 {
 	volatile struct virtq_avail *avail = (void *)(in->queue + QUEUE_OFF_AVAIL);
 
-	avail->ring[in->avail_idx % VIRTQ_SIZE] = id;
+	avail->ring[in->avail_idx % VIRTQ_INPUT_SIZE] = id;
 	/* The ring entry must be visible before the index that publishes it (2.7.13.3). */
 	mmio_order();
 	avail->idx = ++in->avail_idx;
@@ -109,13 +109,13 @@ void virtio_input_poll(struct virtio_input *in)
 
 	if (!in->queue)
 		return;
-	/* At most one pass over the ring: only VIRTQ_SIZE buffers are ever posted, so a
+	/* At most one pass over the ring: only VIRTQ_INPUT_SIZE buffers are ever posted, so a
 	 * device that keeps moving its index cannot hold the CPU in this handler. */
-	for (; in->used_idx != used->idx && n < VIRTQ_SIZE; n++) {
+	for (; in->used_idx != used->idx && n < VIRTQ_INPUT_SIZE; n++) {
 		/* Read the entry only after seeing the index that published it. */
 		mmio_order();
 
-		u32 id = used->ring[in->used_idx % VIRTQ_SIZE].id % VIRTQ_SIZE;
+		u32 id = used->ring[in->used_idx % VIRTQ_INPUT_SIZE].id % VIRTQ_INPUT_SIZE;
 		const volatile struct virtio_input_event *ev =
 		    (void *)(in->queue + QUEUE_OFF_EVT + id * EVENT_SIZE);
 
@@ -143,7 +143,7 @@ bool virtio_input_fill_queue(struct virtio_input *in)
 	/* Every descriptor is one event buffer the device writes. */
 	volatile struct virtq_desc *desc = (void *)(in->queue + QUEUE_OFF_DESC);
 
-	for (u16 i = 0; i < VIRTQ_SIZE; i++) {
+	for (u16 i = 0; i < VIRTQ_INPUT_SIZE; i++) {
 		desc[i].addr = (u64)(in->queue + QUEUE_OFF_EVT + i * EVENT_SIZE);
 		desc[i].len = EVENT_SIZE;
 		desc[i].flags = VIRTQ_DESC_F_WRITE;

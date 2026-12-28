@@ -96,15 +96,15 @@ static void mark_failed(uptr base)
 		     mmio_read32(base + VIRTIO_MMIO_STATUS) | VIRTIO_STATUS_FAILED);
 }
 
-bool virtio_mmio_setup_queue(uptr base, u32 q, uptr page)
+bool virtio_mmio_setup_queue(uptr base, u32 q, uptr page, u32 size)
 {
 	mmio_write32(base + VIRTIO_MMIO_QUEUE_SEL, q);
 	if (mmio_read32(base + VIRTIO_MMIO_QUEUE_READY) != 0 ||
-	    mmio_read32(base + VIRTIO_MMIO_QUEUE_NUM_MAX) < VIRTQ_SIZE) {
+	    mmio_read32(base + VIRTIO_MMIO_QUEUE_NUM_MAX) < size) {
 		mark_failed(base);
 		return false;
 	}
-	mmio_write32(base + VIRTIO_MMIO_QUEUE_NUM, VIRTQ_SIZE);
+	mmio_write32(base + VIRTIO_MMIO_QUEUE_NUM, size);
 	write_addr(base, VIRTIO_MMIO_QUEUE_DESC_LOW, page + QUEUE_OFF_DESC);
 	write_addr(base, VIRTIO_MMIO_QUEUE_DRIVER_LOW, page + QUEUE_OFF_AVAIL);
 	write_addr(base, VIRTIO_MMIO_QUEUE_DEVICE_LOW, page + QUEUE_OFF_USED);
@@ -142,7 +142,7 @@ static bool blk_init(uptr base, struct virtio_blk *blk)
 	}
 	for (usize i = 0; i < PMM_PAGE_SIZE; i++)
 		((volatile u8 *)blk->queue)[i] = 0;
-	if (!virtio_mmio_setup_queue(base, VIRTQ_BLK_REQUESTQ, blk->queue)) {
+	if (!virtio_mmio_setup_queue(base, VIRTQ_BLK_REQUESTQ, blk->queue, VIRTQ_SIZE)) {
 		pmm_free_page(blk->queue);
 		blk->queue = 0;
 		return false;
@@ -202,7 +202,7 @@ bool virtio_input_probe(uptr base, u32 irq, struct virtio_input *in)
 		mmio_write32(base + VIRTIO_MMIO_STATUS, 0);
 		return false;
 	}
-	if (!virtio_mmio_setup_queue(base, VIRTIO_INPUT_EVENTQ, in->queue) ||
+	if (!virtio_mmio_setup_queue(base, VIRTIO_INPUT_EVENTQ, in->queue, VIRTQ_INPUT_SIZE) ||
 	    !irq_register(irq, input_irq, in)) {
 		pmm_free_page(in->queue);
 		in->queue = 0;

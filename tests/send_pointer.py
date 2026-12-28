@@ -9,7 +9,8 @@
 # "abs:X,Y" (a tablet: X and Y from 0 to 32767, QEMU's absolute range),
 # "click:BUTTON" (BUTTON: left, right or middle), "down:BUTTON" and "up:BUTTON" (press or
 # let go, as for a drag), "key:TEXT" (TEXT typed on the keyboard, %-escaped: %20 a space,
-# %0a Enter) or "wait:SECONDS".
+# %0a Enter), "burst:TEXT" (TEXT's keys pressed and let go one event at a time, with no
+# hold: a kernel busy meanwhile finds them waiting in the device) or "wait:SECONDS".
 import json
 import socket
 import urllib.parse
@@ -33,6 +34,15 @@ def events_for(step):
         return [[{"type": "btn", "data": {"down": kind == "down", "button": arg}}]]
     if kind == "key":
         return [("key", c) for c in urllib.parse.unquote(arg)]
+    if kind == "burst":
+        out = []
+        for c in urllib.parse.unquote(arg):
+            keys = keys_for(c)
+            for down, order in ((True, keys), (False, keys[::-1])):
+                out += [[{"type": "key", "data": {"down": down,
+                                                  "key": {"type": "qcode", "data": k}}}]
+                        for k in order]
+        return out
     if kind == "wait":
         return [("wait", float(arg))]
     if kind == "click" and arg in ("left", "right", "middle"):
