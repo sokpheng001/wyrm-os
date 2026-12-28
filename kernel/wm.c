@@ -45,6 +45,7 @@ void wm_init(struct wm *wm, struct gfx_surface *surface, u32 desktop)
 	wm->bar_text[0] = '\0';
 	wm->bar_press = WM_BAR_NONE;
 	wm->bar_click = WM_BAR_NONE;
+	wm->menu_open = false;
 	for (u32 i = 0; i < WM_MAX_WINDOWS; i++)
 		wm->slots[i].id = 0;
 }
@@ -305,12 +306,100 @@ u32 wm_bar_clicked(struct wm *wm)
 	return c;
 }
 
-/* The part of the top bar at x, y. */
+/* The focused window's name as the bar shows it: how much of it fits between the mark
+ * and the badge (or the switch, or the bar's middle), and where it starts. */
+static usize app_name(const struct wm *wm, s32 *x)
+{
+	struct gfx_rect b = wm_bar_rect(wm), badge = wm_bar_badge(wm), sw = wm_bar_switch(wm);
+	const struct wm_window *w = wm->count ? &wm->slots[wm->order[wm->count - 1]] : NULL;
+	const struct stroke_family *f = wm->theme.font;
+	s32 end = !gfx_rect_empty(badge) ? badge.x : !gfx_rect_empty(sw) ? sw.x : b.x + b.w / 2;
+	usize len = 0;
+
+	*x = b.x + WM_BAR_MARGIN +
+	     (s32)stroke_prop_width(f, WM_BAR_MARK, sizeof(WM_BAR_MARK) - 1, WM_BAR_SCALE,
+				    STROKE_BOLD) +
+	     WM_BAR_GAP;
+	if (gfx_rect_empty(b) || !w)
+		return 0;
+	while (w->title[len])
+		len++;
+	while (len && *x + (s32)stroke_prop_width(f, w->title, len, WM_BAR_SCALE, STROKE_REGULAR) >
+			  end - WM_BAR_GAP)
+		len--;
+	return len;
+}
+
+struct gfx_rect wm_bar_app(const struct wm *wm)
+{
+	s32 x;
+	usize len = app_name(wm, &x);
+	const struct wm_window *w = wm->count ? &wm->slots[wm->order[wm->count - 1]] : NULL;
+
+	if (!len)
+		return (struct gfx_rect){0, 0, 0, 0};
+	return (struct gfx_rect){
+	    x, WM_BAR_INSET,
+	    (s32)stroke_prop_width(wm->theme.font, w->title, len, WM_BAR_SCALE, STROKE_REGULAR),
+	    WM_BAR_H};
+}
+
+struct gfx_rect wm_menu_rect(const struct wm *wm)
+{
+	struct gfx_rect app = wm_bar_app(wm);
+
+	if (!wm->menu_open || gfx_rect_empty(app))
+		return (struct gfx_rect){0, 0, 0, 0};
+	return (struct gfx_rect){app.x - WM_MENU_PAD, WM_BAR_INSET + WM_BAR_H + WM_BAR_INSET,
+				 WM_MENU_W, (s32)WM_MENU_ITEMS * WM_MENU_ITEM_H + 2 * WM_MENU_PAD};
+}
+
+/* The menu's item k (0: About, 1: Close). */
+static struct gfx_rect menu_item(struct gfx_rect m, u32 k)
+{
+	return (struct gfx_rect){m.x, m.y + WM_MENU_PAD + (s32)k * WM_MENU_ITEM_H, m.w,
+				 WM_MENU_ITEM_H};
+}
+
+static const char *const menu_words[WM_MENU_ITEMS] = {"About", "Close"};
+
+/* Close the app's menu, if open (reported as damage). */
+static void close_menu(struct wm *wm)
+{
+	if (!wm->menu_open)
+		return;
+	/* Closed first: whoever is told may draw at once, and must not draw it again. */
+	struct gfx_rect m = wm_menu_rect(wm);
+
+	wm->menu_open = false;
+	tell(wm, m);
+}
+
+/* The focus may have changed: the bar shows the new window's name, and the menu (for the
+ * old one) closes. */
+static void focus_changed(struct wm *wm)
+{
+	close_menu(wm);
+	tell(wm, wm_bar_rect(wm));
+}
+
+/* The part of the top bar, or of the open menu, at x, y. */
 static u32 bar_part(const struct wm *wm, s32 x, s32 y)
 {
-	struct gfx_rect sw = wm_bar_switch(wm);
+	struct gfx_rect m = wm_menu_rect(wm);
 
-	return in_rect(sw, x, y) ? WM_BAR_SWITCH : WM_BAR_NONE;
+	if (!gfx_rect_empty(m)) {
+		for (u32 k = 0; k < WM_MENU_ITEMS; k++)
+			if (in_rect(menu_item(m, k), x, y))
+				return WM_BAR_ABOUT + k;
+		if (in_rect(m, x, y))
+			return WM_BAR_NONE;
+	}
+	if (!wm->bar || !in_rect(wm_bar_rect(wm), x, y))
+		return WM_BAR_NONE;
+	if (in_rect(wm_bar_switch(wm), x, y))
+		return WM_BAR_SWITCH;
+	return in_rect(wm_bar_app(wm), x, y) ? WM_BAR_APP : WM_BAR_NONE;
 }
 
 void wm_set_bar(struct wm *wm, bool on)
@@ -394,12 +483,54 @@ static void draw_bar(struct wm *wm, struct gfx_rect clip)
 
 	(void)stroke_prop_text(s, clip, b.x + WM_BAR_MARGIN, ty, t->font, WM_BAR_MARK, mark,
 			       WM_BAR_SCALE, STROKE_BOLD, t->text, wm->text_scratch);
+	s32 ax;
+	usize alen = app_name(wm, &ax);
+
+	if (alen)
+		(void)stroke_prop_text(s, clip, ax, ty, t->font,
+				       wm->slots[wm->order[wm->count - 1]].title, alen,
+				       WM_BAR_SCALE, STROKE_REGULAR, t->text, wm->text_scratch);
 	while (wm->bar_text[len])
 		len++;
 	s32 tw = (s32)stroke_prop_width(t->font, wm->bar_text, len, WM_BAR_SCALE, STROKE_REGULAR);
 
 	(void)stroke_prop_text(s, clip, b.x + b.w - WM_BAR_MARGIN - tw, ty, t->font, wm->bar_text,
 			       len, WM_BAR_SCALE, STROKE_REGULAR, t->text, wm->text_scratch);
+}
+
+/* The app's menu, when open: a glass (or solid) panel with its items' words. */
+static void draw_menu(struct wm *wm, struct gfx_rect clip)
+{
+	struct gfx_surface *s = wm->surface;
+	const struct theme *t = &wm->theme;
+	struct gfx_rect m = wm_menu_rect(wm);
+
+	clip = gfx_rect_intersect(clip, m);
+	if (gfx_rect_empty(clip))
+		return;
+	if (fits(wm, wm->glass)) {
+		struct glass_look gl;
+
+		glass_look_for(t->dark, t->glass, &gl);
+		glass_panel(s, clip, m, t->r_pane, wm->glass, &gl);
+	} else {
+		struct gfx_rect inner = {m.x + WM_BORDER, m.y + WM_BORDER, m.w - 2 * WM_BORDER,
+					 m.h - 2 * WM_BORDER};
+
+		fill_round(s, clip, m, t->r_pane, t->line);
+		fill_round(s, clip, inner, t->r_pane - WM_BORDER, t->surface);
+	}
+	for (u32 k = 0; k < WM_MENU_ITEMS; k++) {
+		struct gfx_rect it = menu_item(m, k);
+		usize n = 0;
+
+		while (menu_words[k][n])
+			n++;
+		(void)stroke_prop_text(s, gfx_rect_intersect(clip, it), it.x + 2 * WM_MENU_PAD,
+				       it.y + (WM_MENU_ITEM_H - WM_BAR_H) / 2 + WM_BAR_TEXT_Y,
+				       t->font, menu_words[k], n, WM_BAR_SCALE, STROKE_REGULAR,
+				       t->text, wm->text_scratch);
+	}
 }
 
 void wm_draw(struct wm *wm, struct gfx_rect area)
@@ -417,6 +548,7 @@ void wm_draw(struct wm *wm, struct gfx_rect area)
 	for (u32 i = 0; i < wm->count; i++)
 		draw_window(wm, &wm->slots[wm->order[i]], clip);
 	draw_bar(wm, clip);
+	draw_menu(wm, clip);
 }
 
 struct wm_window *wm_find(struct wm *wm, u32 id)
@@ -466,8 +598,10 @@ u32 wm_open(struct wm *wm, struct gfx_rect frame, const char *title, u32 *pixels
 	w->id = wm->next_id++;
 	if (wm->next_id == 0)
 		wm->next_id = 1; /* 0 means "no window" */
+	close_menu(wm);
 	wm->order[wm->count++] = (u8)slot;
 	tell(wm, frame);
+	focus_changed(wm);
 	return w->id;
 }
 
@@ -481,9 +615,11 @@ bool wm_close(struct wm *wm, u32 id)
 
 	for (u32 i = position(wm, slot); i + 1 < wm->count; i++)
 		wm->order[i] = wm->order[i + 1];
+	close_menu(wm); /* where it is depends on the window, so before it goes */
 	wm->count--;
 	w->id = 0;
 	tell(wm, w->frame);
+	focus_changed(wm);
 	return true;
 }
 
@@ -501,6 +637,7 @@ bool wm_raise(struct wm *wm, u32 id)
 		wm->order[i] = wm->order[i + 1];
 	wm->order[wm->count - 1] = (u8)slot;
 	tell(wm, w->frame);
+	focus_changed(wm);
 	return true;
 }
 
@@ -588,15 +725,17 @@ static void move_top(struct wm *wm, struct gfx_rect old, struct gfx_rect now)
 		for (u32 i = 0; i < 4; i++)
 			wm_draw(wm, gfx_rect_intersect(chrome[i], kept));
 	}
-	/* The top bar lies over every window: what was moved under it is drawn again, and so
-	 * is where its own pixels (moved along with the window's) landed. */
-	struct gfx_rect bar = wm_bar_rect(wm);
+	/* The top bar and the menu lie over every window: what was moved under them is drawn
+	 * again, and so is where their own pixels (moved along with the window's) landed. */
+	const struct gfx_rect over[2] = {wm_bar_rect(wm), wm_menu_rect(wm)};
 
-	if (!gfx_rect_empty(bar)) {
-		struct gfx_rect bar_moved = {bar.x + dx, bar.y + dy, bar.w, bar.h};
+	for (u32 i = 0; i < 2; i++) {
+		struct gfx_rect o = over[i], moved = {o.x + dx, o.y + dy, o.w, o.h};
 
-		wm_draw(wm, gfx_rect_intersect(bar, kept));
-		wm_draw(wm, gfx_rect_intersect(bar_moved, kept));
+		if (gfx_rect_empty(o))
+			continue;
+		wm_draw(wm, gfx_rect_intersect(o, kept));
+		wm_draw(wm, gfx_rect_intersect(moved, kept));
 	}
 	show(wm, old);
 	show(wm, now);
@@ -645,8 +784,10 @@ void wm_content_changed(struct wm *wm, u32 id, struct gfx_rect r)
 
 u32 wm_window_at(const struct wm *wm, s32 x, s32 y)
 {
-	/* The top bar covers the windows under it. */
+	/* The top bar and the open menu cover the windows under them. */
 	if (wm->bar && wm_frame_holds(wm_bar_rect(wm), bar_radius(wm), x, y))
+		return 0;
+	if (in_rect(wm_menu_rect(wm), x, y))
 		return 0;
 	for (u32 i = wm->count; i-- > 0;) {
 		const struct wm_window *w = &wm->slots[wm->order[i]];
@@ -679,9 +820,16 @@ u32 wm_pointer(struct wm *wm, s32 x, s32 y, u32 buttons)
 		u32 id = wm_window_at(wm, x, y);
 		struct wm_window *w = wm_find(wm, id);
 
-		/* On the top bar: which part, for the click when the button is let go. */
-		wm->bar_press =
-		    wm->bar && in_rect(wm_bar_rect(wm), x, y) ? bar_part(wm, x, y) : WM_BAR_NONE;
+		/* On the top bar or the menu: which part, for the click when the button is let
+		 * go. With the menu open, a press anywhere but on its items only closes it. */
+		wm->bar_press = bar_part(wm, x, y);
+		if (wm->menu_open) {
+			if (wm->bar_press < WM_BAR_ABOUT) {
+				wm->bar_press = WM_BAR_NONE;
+				close_menu(wm);
+			}
+			return 0;
+		}
 		if (!w)
 			return 0;
 		wm_raise(wm, id);
@@ -718,8 +866,15 @@ u32 wm_pointer(struct wm *wm, s32 x, s32 y, u32 buttons)
 		if (w && in_button((s64)x - close_x(w->frame), (s64)y - button_y(w->frame)))
 			clicked = w->id;
 	}
-	if (was && wm->bar_press != WM_BAR_NONE && bar_part(wm, x, y) == wm->bar_press)
-		wm->bar_click = wm->bar_press;
+	if (was && wm->bar_press != WM_BAR_NONE && bar_part(wm, x, y) == wm->bar_press) {
+		if (wm->bar_press == WM_BAR_APP) {
+			wm->menu_open = true;
+			tell(wm, wm_menu_rect(wm));
+		} else {
+			close_menu(wm);
+			wm->bar_click = wm->bar_press;
+		}
+	}
 	wm->bar_press = WM_BAR_NONE;
 	wm->drag_id = 0;
 	wm->close_id = 0;

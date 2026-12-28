@@ -1083,6 +1083,140 @@ static void test_bar_switch(void)
 	      "bar: a click on it touched a window");
 }
 
+/* For the menu test: every reported rectangle drawn at once, as the kernel does. */
+static void draw_now(void *ctx, struct gfx_rect r)
+{
+	wm_draw(ctx, r);
+}
+
+/* The app's menu on a wide surface: the focused window's name in the bar, a click on it
+ * opens the menu below it over the windows; About and Close are told once and close it,
+ * drawn away at once; a press elsewhere only closes it, and so does a change of focus;
+ * moving a window under it keeps it drawn; with no window there is no name. */
+static void test_bar_menu(void)
+{
+	enum { BW = 800, BH = 200 };
+	static u32 px[BW * BH], again[BW * BH];
+	static struct gfx_surface big = {px, BW, BH, BW};
+	static struct wm wm;
+	struct gfx_rect whole = {0, 0, BW, BH};
+	struct gfx_rect fa = {40, 60, 300, 120}, fb = {420, 60, 300, 120};
+
+	wm_init(&wm, &big, DESK);
+	wm_set_bar(&wm, true);
+	check(gfx_rect_empty(wm_bar_app(&wm)), "menu: a name with no window");
+	fill_content(0, fa);
+	fill_content(1, fb);
+	u32 a = wm_open(&wm, fa, "Alpha", content[0]);
+	u32 bb = wm_open(&wm, fb, "Beta", content[1]);
+
+	wm.damage = draw_now;
+	wm.damage_ctx = &wm;
+	wm.shown = on_shown;
+	wm_draw(&wm, whole);
+
+	struct gfx_rect app = wm_bar_app(&wm), b = wm_bar_rect(&wm);
+	u32 ink = 0;
+
+	for (s32 y = app.y; y < app.y + app.h; y++)
+		for (s32 x = app.x; x < app.x + app.w; x++)
+			ink += px[y * BW + x] == wm.theme.text;
+	check(!gfx_rect_empty(app) && app.x > b.x + WM_BAR_MARGIN && ink > 20,
+	      "menu: the focused window's name not in the bar");
+
+	/* Opened by a click on the name, below it, over the windows. */
+	s32 nx = app.x + app.w / 2, ny = app.y + app.h / 2;
+
+	wm_pointer(&wm, nx, ny, POINTER_LEFT);
+	wm_pointer(&wm, nx, ny, 0);
+
+	struct gfx_rect m = wm_menu_rect(&wm);
+
+	check(!gfx_rect_empty(m) && m.y >= b.y + b.h && m.x <= app.x,
+	      "menu: not opened below the name");
+	check(wm_bar_clicked(&wm) == WM_BAR_NONE, "menu: opening it told as a click");
+	check(wm_window_at(&wm, m.x + 20, m.y + m.h - 4) == 0, "menu: a window answers under it");
+	u32 words = 0;
+
+	for (s32 y = m.y; y < m.y + m.h; y++)
+		for (s32 x = m.x; x < m.x + m.w; x++)
+			words += px[y * BW + x] == wm.theme.text;
+	check(words > 40, "menu: its words are not drawn");
+
+	/* A window moved under it (the fast path): the menu stays drawn over it. */
+	wm_move(&wm, bb, 60, 40);
+	for (u32 i = 0; i < BW * BH; i++)
+		again[i] = px[i];
+	wm_draw(&wm, whole);
+	bool same = true;
+
+	for (u32 i = 0; i < BW * BH; i++)
+		same &= again[i] == px[i];
+	check(same, "menu: moving a window under it differs from a full redraw");
+
+	/* About: told once, the menu closed and drawn away at once. */
+	m = wm_menu_rect(&wm);
+	wm_pointer(&wm, m.x + 30, m.y + WM_MENU_PAD + WM_MENU_ITEM_H / 2, POINTER_LEFT);
+	wm_pointer(&wm, m.x + 30, m.y + WM_MENU_PAD + WM_MENU_ITEM_H / 2, 0);
+	check(wm_bar_clicked(&wm) == WM_BAR_ABOUT && gfx_rect_empty(wm_menu_rect(&wm)),
+	      "menu: About not told, or the menu still open");
+	for (u32 i = 0; i < BW * BH; i++)
+		again[i] = px[i];
+	wm_draw(&wm, whole);
+	same = true;
+	for (u32 i = 0; i < BW * BH; i++)
+		same &= again[i] == px[i];
+	check(same, "menu: still drawn after it closed");
+
+	/* Close, for the focused window. */
+	app = wm_bar_app(&wm);
+	wm_pointer(&wm, app.x + 2, ny, POINTER_LEFT);
+	wm_pointer(&wm, app.x + 2, ny, 0);
+	m = wm_menu_rect(&wm);
+	s32 cy = m.y + WM_MENU_PAD + WM_MENU_ITEM_H + WM_MENU_ITEM_H / 2;
+
+	wm_pointer(&wm, m.x + 30, cy, POINTER_LEFT);
+	wm_pointer(&wm, m.x + 30, cy, 0);
+	check(wm_bar_clicked(&wm) == WM_BAR_CLOSE, "menu: Close not told");
+
+	/* A press elsewhere only closes it: on the top window's title bar no drag, on the
+	 * window below no focus, and no click. */
+	u32 top = wm_focused(&wm), low = top == a ? bb : a;
+	struct gfx_rect frt = wm_find(&wm, top)->frame, frl = wm_find(&wm, low)->frame;
+	s32 lx = -1, ly = -1;
+
+	for (s32 y = frl.y + frl.h - 1; y >= frl.y && lx < 0; y--)
+		for (s32 x = frl.x + 4; x < frl.x + frl.w - 4 && lx < 0; x++)
+			if (wm_window_at(&wm, x, y) == low)
+				lx = x, ly = y;
+	check(lx >= 0, "menu: the test's lower window is hidden");
+	wm_pointer(&wm, app.x + 2, ny, POINTER_LEFT);
+	wm_pointer(&wm, app.x + 2, ny, 0);
+	wm_pointer(&wm, frt.x + frt.w - 30, frt.y + 10, POINTER_LEFT);
+	wm_pointer(&wm, frt.x + frt.w - 30, frt.y + 60, POINTER_LEFT);
+	wm_pointer(&wm, frt.x + frt.w - 30, frt.y + 60, 0);
+	check(gfx_rect_empty(wm_menu_rect(&wm)) && wm_find(&wm, top)->frame.y == frt.y &&
+		  wm_bar_clicked(&wm) == WM_BAR_NONE,
+	      "menu: a press on a title bar with it open dragged the window");
+	wm_pointer(&wm, app.x + 2, ny, POINTER_LEFT);
+	wm_pointer(&wm, app.x + 2, ny, 0);
+	wm_pointer(&wm, lx, ly, POINTER_LEFT);
+	wm_pointer(&wm, lx, ly, 0);
+	check(gfx_rect_empty(wm_menu_rect(&wm)) && wm_focused(&wm) == top,
+	      "menu: a press on a window with it open focused the window");
+
+	/* A press on the name with the menu open closes it; a change of focus does too. */
+	wm_pointer(&wm, app.x + 2, ny, POINTER_LEFT);
+	wm_pointer(&wm, app.x + 2, ny, 0);
+	wm_pointer(&wm, app.x + 2, ny, POINTER_LEFT);
+	wm_pointer(&wm, app.x + 2, ny, 0);
+	check(gfx_rect_empty(wm_menu_rect(&wm)), "menu: a second click on the name left it open");
+	wm_pointer(&wm, app.x + 2, ny, POINTER_LEFT);
+	wm_pointer(&wm, app.x + 2, ny, 0);
+	wm_raise(&wm, low);
+	check(gfx_rect_empty(wm_menu_rect(&wm)), "menu: open after the focus changed");
+}
+
 /* Titles in an added font (Wyrm Sans read as a TrueType file and passed through the font
  * reader's answer, as the kernel keeps it): cut and centred like the stroke fonts', the
  * title bar's pixels exactly the reference's, a long title cut to what fits, and the
@@ -1147,6 +1281,7 @@ int main(int argc, char **argv)
 	test_glass();
 	test_bar();
 	test_bar_switch();
+	test_bar_menu();
 	if (argc == 2)
 		test_added_titles(argv[1]);
 	else

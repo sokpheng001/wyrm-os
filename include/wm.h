@@ -65,6 +65,18 @@
 /* What a click on the top bar hit (wm_bar_clicked). */
 #define WM_BAR_NONE	  0u
 #define WM_BAR_SWITCH	  1u
+#define WM_BAR_APP	  2u /* the focused window's name: opens its menu */
+#define WM_BAR_ABOUT	  3u /* the menu's items */
+#define WM_BAR_CLOSE	  4u
+/*
+ * Right of the mark, the focused window's name; a click on it opens the app's menu below
+ * it, over every window, with WM_MENU_ITEMS items. A press anywhere else closes the menu
+ * (and does nothing more); so does any change of focus.
+ */
+#define WM_MENU_ITEMS	  2u
+#define WM_MENU_W	  160
+#define WM_MENU_ITEM_H	  30
+#define WM_MENU_PAD	  6
 #define WM_BAR_SCALE	  2
 /* The texts' cell top from the bar's top: their capitals' middle on the bar's middle row. */
 #define WM_BAR_TEXT_Y                                                                              \
@@ -117,6 +129,7 @@ struct wm {
 	/* The part of the bar the left button was pressed on, and the part clicked (pressed
 	 * and let go on), until wm_bar_clicked takes it: WM_BAR_*. */
 	u32 bar_press, bar_click;
+	bool menu_open; /* the app's menu */
 };
 
 /* Start with no windows on surface, the desktop in colour desktop, windows in the
@@ -188,8 +201,14 @@ struct gfx_rect wm_bar_rect(const struct wm *wm);
 struct gfx_rect wm_bar_switch(const struct wm *wm);
 struct gfx_rect wm_bar_badge(const struct wm *wm);
 
-/* The part of the top bar last clicked (WM_BAR_SWITCH), or WM_BAR_NONE; taking it
- * clears it. The switch shows the look in effect; the caller decides what a click does. */
+/* Where the focused window's name is in the bar (empty with no window), and the app's
+ * menu (empty when closed). */
+struct gfx_rect wm_bar_app(const struct wm *wm);
+struct gfx_rect wm_menu_rect(const struct wm *wm);
+
+/* The part of the top bar last clicked (WM_BAR_SWITCH, WM_BAR_ABOUT or WM_BAR_CLOSE, the
+ * latter two for the focused window), or WM_BAR_NONE; taking it clears it. The switch
+ * shows the look in effect; the caller decides what a click does. */
 u32 wm_bar_clicked(struct wm *wm);
 
 /* The highest a window's top may be dragged: below the top bar when it is on, else 0. */

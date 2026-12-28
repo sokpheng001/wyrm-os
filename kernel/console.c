@@ -58,6 +58,7 @@ static s32 zone;				    /* console_set_zone */
 static struct thread *look_thread;		    /* follow_time */
 static volatile bool look_due;
 static volatile bool switch_due; /* the top bar's light/dark switch was clicked */
+static volatile bool about_due;	 /* About was chosen in the app's menu */
 static struct gfx_surface desk;
 /* The wallpaper (lib/wallpaper.c), the screen's size, drawn once in the look it shows
  * (wall_dark) and again only when light or dark changes. */
@@ -230,6 +231,26 @@ static void show(void)
  * a machine without a mouse shows none. The console's own window cannot be closed: it
  * is the only way to type commands.
  */
+/* A window's close button was clicked, or Close chosen in its menu: a terminal ends its
+ * shell, About closes, a program is told; the console's own window stays. */
+static void close_clicked(u32 clicked)
+{
+	struct term *closed = term_of(clicked);
+
+	if (closed) {
+		/* The shell ends itself the next time it waits for a key (at once, unless a
+		 * program it started is still running). */
+		closed->closing = true;
+		if (closed->reader)
+			thread_wake(closed->reader);
+	} else if (clicked && clicked == about_id) {
+		wm_close(&wm, about_id);
+		about_id = 0;
+	} else if (clicked && clicked != win_id) {
+		prog_event(prog_slot(clicked), SYS_EV_CLOSE, 0);
+	}
+}
+
 static void pointer_moved(u32 x, u32 y, u32 buttons)
 {
 	unsigned long flags = arch_irq_save();
@@ -237,25 +258,19 @@ static void pointer_moved(u32 x, u32 y, u32 buttons)
 	if (desktop_on) {
 		bool press = (buttons & POINTER_LEFT) && !(wm.buttons & POINTER_LEFT);
 		u32 clicked = wm_pointer(&wm, (s32)x, (s32)y, buttons);
+		u32 bar = wm_bar_clicked(&wm);
 
-		struct term *closed = term_of(clicked);
-
-		if (closed) {
-			/* The shell ends itself the next time it waits for a key (at once, unless
-			 * a program it started is still running). */
-			closed->closing = true;
-			if (closed->reader)
-				thread_wake(closed->reader);
-		} else if (clicked && clicked == about_id) {
-			wm_close(&wm, about_id);
-			about_id = 0;
-		} else if (clicked) {
-			prog_event(prog_slot(clicked), SYS_EV_CLOSE, 0);
-		}
-		/* The light/dark switch: the look thread changes the look (the wallpaper takes
-		 * a while to draw, too long for an interrupt). */
-		if (wm_bar_clicked(&wm) == WM_BAR_SWITCH && look_thread) {
-			switch_due = true;
+		close_clicked(clicked);
+		if (bar == WM_BAR_CLOSE)
+			close_clicked(wm_focused(&wm));
+		/* The light/dark switch and About: the look thread changes the look (the
+		 * wallpaper takes a while to draw) or opens About (which needs memory), never
+		 * the interrupt. */
+		if ((bar == WM_BAR_SWITCH || bar == WM_BAR_ABOUT) && look_thread) {
+			if (bar == WM_BAR_SWITCH)
+				switch_due = true;
+			else
+				about_due = true;
 			look_due = true;
 			thread_wake(look_thread);
 		}
@@ -563,10 +578,13 @@ static void follow_time(void *arg)
 		while (!look_due)
 			thread_block();
 		look_due = false;
-		bool flip = switch_due;
+		bool flip = switch_due, about = about_due;
 
 		switch_due = false;
+		about_due = false;
 		arch_irq_restore(flags);
+		if (about)
+			(void)console_about();
 
 		struct theme t;
 		char text[WM_BAR_TEXT_MAX + 1];
