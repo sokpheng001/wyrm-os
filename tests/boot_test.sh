@@ -1573,20 +1573,23 @@ for run in $RUNS; do
         # pc only: the normal kernel with a USB tablet and keyboard. desktop, then
         # terminal opens a Terminal window (frame at 490,60, 64x30 characters) with its
         # own shell and the focus: "echo one" is typed into it. A terminal opened from
-        # that terminal (frame at 460,90) takes "echo two". A click in the console's
-        # "exit" closes the second terminal, so the first has the keyboard again and runs
-        # SPIN.BIN, which spins without calling the kernel; a click on the first
-        # terminal's close button (508,76) stops the program (at a timer interrupt) and
-        # closes the terminal too. A click in the console's window gives the keyboard back to the first shell:
-        # "echo back" answers there, and exit is refused there; log then prints the kernel
-        # log from the boot's first lines on (checked after its prompt line). Every shell writes to the serial line too, so the
-        # order is checked there; the screen dump must show the wallpaper where both
-        # terminals were.
+        # that terminal (frame at 460,90) takes "echo two". "exit" closes the second
+        # terminal, so the first has the keyboard again and runs SPIN.BIN, which spins
+        # without calling the kernel; a click on the first terminal's close button
+        # (508,76) stops the program (at a timer interrupt) and closes the terminal too.
+        # A click in the console's window gives the keyboard back to the first shell:
+        # "echo back" answers there, and exit is refused there. Two clicks on the top
+        # bar's light/dark switch (1077,20) turn the desktop dark and light again. After
+        # an empty line (for a fresh prompt), log prints the kernel log from the boot's
+        # first lines on (checked after its prompt line). Every shell writes to the serial
+        # line too; the screen dump must show the wallpaper where both terminals were.
         type_when="$SHELL_PROMPT"
         pointer_steps="key:desktop%0a wait:2 key:terminal%0a wait:2 key:echo%20one%0a wait:1
             key:terminal%0a wait:2 key:echo%20two%0a wait:1 key:exit%0a wait:2
             key:run%20SPIN.BIN%0a wait:2 abs:13005,3113 click:left wait:2 abs:2562,8203
-            click:left wait:1 key:echo%20back%0a wait:1 key:exit%0a wait:1 key:log%0a"
+            click:left wait:1 key:echo%20back%0a wait:1 key:exit%0a wait:1
+            abs:27572,820 click:left wait:4 abs:27572,820 click:left wait:4 key:%0a wait:1
+            key:log%0a"
         pc_extra="-device qemu-xhci,id=xhci -device usb-kbd,bus=xhci.0
               -device usb-tablet,bus=xhci.0"
         expect=$(printf '%s\n' "$expect" "$(first_program_expect pc)" \
@@ -1604,7 +1607,8 @@ for run in $RUNS; do
         after_mark="${SHELL_PROMPT}log"
         after_lines=$(printf '%s\n' "Board:  pc (x86_64, UEFI)" \
             "Desktop: the console is in a window, 66x35 characters" \
-            "SPIN.BIN: spinning" "exit: only in a terminal (the console's shell keeps running)")
+            "SPIN.BIN: spinning" "exit: only in a terminal (the console's shell keeps running)" \
+            "Appearance: dark now (from the top bar)" "Appearance: light now (from the top bar)")
         screen_pixels="1000,72=$(wall 1280 800 light 1000 72)
             1240,600=$(wall 1280 800 light 1240 600) 900,102=$(wall 1280 800 light 900 102)
             853,124=$(wall 1280 800 light 853 124) 100,300=$CONSOLE_BG"

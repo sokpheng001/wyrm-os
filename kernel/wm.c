@@ -43,6 +43,8 @@ void wm_init(struct wm *wm, struct gfx_surface *surface, u32 desktop)
 	wm->glass = NULL;
 	wm->bar = false;
 	wm->bar_text[0] = '\0';
+	wm->bar_press = WM_BAR_NONE;
+	wm->bar_click = WM_BAR_NONE;
 	for (u32 i = 0; i < WM_MAX_WINDOWS; i++)
 		wm->slots[i].id = 0;
 }
@@ -262,6 +264,55 @@ static s32 bar_radius(const struct wm *wm)
 	return r < 0 ? 0 : r > WM_BAR_H / 2 ? WM_BAR_H / 2 : r;
 }
 
+/* True if x, y lies in r. */
+static bool in_rect(struct gfx_rect r, s32 x, s32 y)
+{
+	return (s64)x >= r.x && (s64)y >= r.y && (s64)x < (s64)r.x + r.w && (s64)y < (s64)r.y + r.h;
+}
+
+struct gfx_rect wm_bar_switch(const struct wm *wm)
+{
+	struct gfx_rect b = wm_bar_rect(wm);
+	s32 room =
+	    (s32)stroke_prop_width(wm->theme.font, WM_BAR_CLOCK_ROOM, sizeof(WM_BAR_CLOCK_ROOM) - 1,
+				   WM_BAR_SCALE, STROKE_REGULAR);
+	s32 x = b.x + b.w - WM_BAR_MARGIN - room - WM_BAR_GAP - WM_BAR_SWITCH_W;
+
+	if (gfx_rect_empty(b) || x < b.x + b.w / 2)
+		return (struct gfx_rect){0, 0, 0, 0};
+	return (struct gfx_rect){x, b.y + (WM_BAR_H - WM_BAR_SWITCH_H) / 2, WM_BAR_SWITCH_W,
+				 WM_BAR_SWITCH_H};
+}
+
+struct gfx_rect wm_bar_badge(const struct wm *wm)
+{
+	struct gfx_rect sw = wm_bar_switch(wm), b = wm_bar_rect(wm);
+	s32 w = (s32)stroke_prop_width(wm->theme.font, WM_BAR_BADGE, sizeof(WM_BAR_BADGE) - 1,
+				       WM_BAR_SCALE, STROKE_REGULAR) +
+		2 * WM_BAR_BADGE_PAD;
+	s32 x = sw.x - WM_BAR_GAP - w;
+
+	if (gfx_rect_empty(sw) || x < b.x + b.w / 2)
+		return (struct gfx_rect){0, 0, 0, 0};
+	return (struct gfx_rect){x, b.y + (WM_BAR_H - WM_BAR_BADGE_H) / 2, w, WM_BAR_BADGE_H};
+}
+
+u32 wm_bar_clicked(struct wm *wm)
+{
+	u32 c = wm->bar_click;
+
+	wm->bar_click = WM_BAR_NONE;
+	return c;
+}
+
+/* The part of the top bar at x, y. */
+static u32 bar_part(const struct wm *wm, s32 x, s32 y)
+{
+	struct gfx_rect sw = wm_bar_switch(wm);
+
+	return in_rect(sw, x, y) ? WM_BAR_SWITCH : WM_BAR_NONE;
+}
+
 void wm_set_bar(struct wm *wm, bool on)
 {
 	struct gfx_rect was = wm_bar_rect(wm);
@@ -317,6 +368,29 @@ static void draw_bar(struct wm *wm, struct gfx_rect clip)
 	}
 	s32 ty = b.y + WM_BAR_TEXT_Y;
 	usize mark = sizeof(WM_BAR_MARK) - 1, len = 0;
+
+	/* The switch: the accent with the knob on the right when dark, the line colour with
+	 * the knob on the left when light. */
+	struct gfx_rect sw = wm_bar_switch(wm);
+
+	if (!gfx_rect_empty(sw)) {
+		s32 inset = (WM_BAR_SWITCH_H - WM_BAR_KNOB) / 2;
+		struct gfx_rect knob = {t->dark ? sw.x + sw.w - inset - WM_BAR_KNOB : sw.x + inset,
+					sw.y + inset, WM_BAR_KNOB, WM_BAR_KNOB};
+
+		fill_round(s, clip, sw, WM_BAR_SWITCH_H / 2, t->dark ? t->accent : t->line);
+		fill_round(s, clip, knob, WM_BAR_KNOB / 2, t->on_accent);
+	}
+	/* The badge: its words in white on the accent. */
+	struct gfx_rect badge = wm_bar_badge(wm);
+
+	if (!gfx_rect_empty(badge)) {
+		fill_round(s, clip, badge, WM_BAR_BADGE_H / 2, t->accent);
+		(void)stroke_prop_text(s, gfx_rect_intersect(clip, badge),
+				       badge.x + WM_BAR_BADGE_PAD, ty, t->font, WM_BAR_BADGE,
+				       sizeof(WM_BAR_BADGE) - 1, WM_BAR_SCALE, STROKE_REGULAR,
+				       t->on_accent, wm->text_scratch);
+	}
 
 	(void)stroke_prop_text(s, clip, b.x + WM_BAR_MARGIN, ty, t->font, WM_BAR_MARK, mark,
 			       WM_BAR_SCALE, STROKE_BOLD, t->text, wm->text_scratch);
@@ -605,6 +679,9 @@ u32 wm_pointer(struct wm *wm, s32 x, s32 y, u32 buttons)
 		u32 id = wm_window_at(wm, x, y);
 		struct wm_window *w = wm_find(wm, id);
 
+		/* On the top bar: which part, for the click when the button is let go. */
+		wm->bar_press =
+		    wm->bar && in_rect(wm_bar_rect(wm), x, y) ? bar_part(wm, x, y) : WM_BAR_NONE;
 		if (!w)
 			return 0;
 		wm_raise(wm, id);
@@ -641,6 +718,9 @@ u32 wm_pointer(struct wm *wm, s32 x, s32 y, u32 buttons)
 		if (w && in_button((s64)x - close_x(w->frame), (s64)y - button_y(w->frame)))
 			clicked = w->id;
 	}
+	if (was && wm->bar_press != WM_BAR_NONE && bar_part(wm, x, y) == wm->bar_press)
+		wm->bar_click = wm->bar_press;
+	wm->bar_press = WM_BAR_NONE;
 	wm->drag_id = 0;
 	wm->close_id = 0;
 	return clicked;

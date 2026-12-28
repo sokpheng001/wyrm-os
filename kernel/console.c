@@ -57,6 +57,7 @@ static struct theme_settings look = THEME_DEFAULTS; /* console_set_appearance */
 static s32 zone;				    /* console_set_zone */
 static struct thread *look_thread;		    /* follow_time */
 static volatile bool look_due;
+static volatile bool switch_due; /* the top bar's light/dark switch was clicked */
 static struct gfx_surface desk;
 /* The wallpaper (lib/wallpaper.c), the screen's size, drawn once in the look it shows
  * (wall_dark) and again only when light or dark changes. */
@@ -250,6 +251,13 @@ static void pointer_moved(u32 x, u32 y, u32 buttons)
 			about_id = 0;
 		} else if (clicked) {
 			prog_event(prog_slot(clicked), SYS_EV_CLOSE, 0);
+		}
+		/* The light/dark switch: the look thread changes the look (the wallpaper takes
+		 * a while to draw, too long for an interrupt). */
+		if (wm_bar_clicked(&wm) == WM_BAR_SWITCH && look_thread) {
+			switch_due = true;
+			look_due = true;
+			thread_wake(look_thread);
 		}
 		/* A press in a program window's content: the program gets where. */
 		u32 under = press ? wm_window_at(&wm, (s32)x, (s32)y) : 0;
@@ -555,10 +563,28 @@ static void follow_time(void *arg)
 		while (!look_due)
 			thread_block();
 		look_due = false;
+		bool flip = switch_due;
+
+		switch_due = false;
 		arch_irq_restore(flags);
 
 		struct theme t;
 		char text[WM_BAR_TEXT_MAX + 1];
+
+		if (flip) {
+			/* The switch: the other mode than the one in effect, kept as the setting
+			 * (as appearance mode light or dark would). */
+			struct theme_settings s;
+
+			resolve_look(&t);
+			flags = arch_irq_save();
+			s = look;
+			arch_irq_restore(flags);
+			s.mode = t.dark ? THEME_LIGHT : THEME_DARK;
+			(void)console_set_appearance(&s);
+			kprintf("Appearance: %s now (from the top bar)\n",
+				t.dark ? "light" : "dark");
+		}
 
 		resolve_look(&t);
 		bar_clock(text);

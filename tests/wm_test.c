@@ -994,6 +994,10 @@ static void test_bar(void)
 	check(n == WM_BAR_TEXT_MAX, "bar: a long text is not cut");
 	check(wm_set_bar_text(&wm, NULL) && wm.bar_text[0] == '\0', "bar: no text is not empty");
 
+	/* Too narrow for the switch and the badge: neither is shown (the wide test has them). */
+	check(gfx_rect_empty(wm_bar_switch(&wm)) && gfx_rect_empty(wm_bar_badge(&wm)),
+	      "bar: the switch or the badge squeezed into a narrow bar");
+
 	/* Dragged up from its title bar, the lower window stops below the bar. */
 	struct wm_window *w = wm_find(&wm, low);
 
@@ -1007,6 +1011,76 @@ static void test_bar(void)
 	wm_set_bar(&wm, false);
 	check(gfx_rect_empty(wm_bar_rect(&wm)) && wm_top(&wm) == 0, "bar: still there when off");
 	check(damage_calls > 0 && covers(damage_all, b), "bar: hiding it is not reported");
+}
+
+/* The top bar on a wide surface: the switch and the badge in their places, showing the
+ * look, and a click on the switch told once (never one pressed or let go elsewhere),
+ * without touching the windows. */
+static void test_bar_switch(void)
+{
+	enum { BW = 800, BH = 140 };
+	static u32 px[BW * BH];
+	static struct gfx_surface big = {px, BW, BH, BW};
+	static struct wm wm;
+	struct gfx_rect whole = {0, 0, BW, BH}, f = {100, 60, 200, 70};
+
+	wm_init(&wm, &big, DESK);
+	wm_set_bar(&wm, true);
+	fill_content(0, f);
+	(void)wm_open(&wm, f, "Window", content[0]);
+
+	struct gfx_rect b = wm_bar_rect(&wm), sw = wm_bar_switch(&wm), badge = wm_bar_badge(&wm);
+
+	check(!gfx_rect_empty(sw) && !gfx_rect_empty(badge) && sw.x >= b.x + b.w / 2 &&
+		  badge.x >= b.x + b.w / 2 && badge.x + badge.w + WM_BAR_GAP == sw.x &&
+		  sw.y >= b.y && sw.y + sw.h <= b.y + b.h && badge.y >= b.y &&
+		  badge.y + badge.h <= b.y + b.h,
+	      "bar: the switch or the badge out of place");
+	/* The clock's room, right of the switch, holds the widest text of the day. */
+	(void)wm_set_bar_text(&wm, "Wed 28 May 00:00");
+	wm_draw(&wm, whole);
+
+	s32 kx = sw.x + WM_BAR_SWITCH_H / 2, ky = sw.y + sw.h / 2; /* the knob's middle, left */
+	s32 tx = sw.x + sw.w - WM_BAR_SWITCH_H / 2;		   /* the right end */
+	u32 on_badge = 0, ink_left_of_clock = 0;
+
+	for (s32 y = badge.y; y < badge.y + badge.h; y++)
+		for (s32 x = badge.x; x < badge.x + badge.w; x++)
+			on_badge += px[y * BW + x] == wm.theme.on_accent;
+	for (s32 y = b.y; y < b.y + b.h; y++)
+		for (s32 x = sw.x + sw.w; x < sw.x + sw.w + WM_BAR_GAP; x++)
+			ink_left_of_clock += px[y * BW + x] == wm.theme.text;
+	check(px[ky * BW + kx] == wm.theme.on_accent && px[ky * BW + tx] == wm.theme.line,
+	      "bar: the switch does not show light");
+	check(px[(badge.y + badge.h / 2) * BW + badge.x + 4] == wm.theme.accent && on_badge > 40,
+	      "bar: the badge has no accent or no words");
+	check(ink_left_of_clock == 0, "bar: the clock runs into the switch");
+
+	struct theme dark;
+
+	theme_resolve(&(struct theme_settings){THEME_DARK, THEME_BLUE, THEME_ROUND, THEME_SANS,
+					       THEME_GLASS_DEFAULT},
+		      0, &dark);
+	wm_set_theme(&wm, &dark);
+	wm_draw(&wm, whole);
+	check(px[ky * BW + tx] == dark.on_accent && px[ky * BW + kx] == dark.accent,
+	      "bar: the switch does not show dark");
+
+	u32 focused = wm_focused(&wm);
+
+	check(wm_bar_clicked(&wm) == WM_BAR_NONE, "bar: a click before any");
+	wm_pointer(&wm, kx, ky, POINTER_LEFT);
+	wm_pointer(&wm, kx, ky, 0);
+	check(wm_bar_clicked(&wm) == WM_BAR_SWITCH, "bar: a click on the switch not told");
+	check(wm_bar_clicked(&wm) == WM_BAR_NONE, "bar: a click told twice");
+	wm_pointer(&wm, kx, ky, POINTER_LEFT);
+	wm_pointer(&wm, b.x + 20, ky, 0);
+	check(wm_bar_clicked(&wm) == WM_BAR_NONE, "bar: let go off the switch is a click");
+	wm_pointer(&wm, badge.x + 4, ky, POINTER_LEFT);
+	wm_pointer(&wm, kx, ky, 0);
+	check(wm_bar_clicked(&wm) == WM_BAR_NONE, "bar: pressed off the switch is a click");
+	check(wm_focused(&wm) == focused && wm_find(&wm, focused)->frame.x == f.x,
+	      "bar: a click on it touched a window");
 }
 
 /* Titles in an added font (Wyrm Sans read as a TrueType file and passed through the font
@@ -1072,6 +1146,7 @@ int main(int argc, char **argv)
 	test_wallpaper();
 	test_glass();
 	test_bar();
+	test_bar_switch();
 	if (argc == 2)
 		test_added_titles(argv[1]);
 	else
