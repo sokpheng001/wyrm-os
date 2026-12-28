@@ -12,6 +12,7 @@
 
 #include "wm.h"
 #include "lib/glass.h"
+#include "lib/icons.h"
 #include "lib/stroke.h"
 #include "pointer.h"
 
@@ -46,6 +47,8 @@ void wm_init(struct wm *wm, struct gfx_surface *surface, u32 desktop)
 	wm->bar_press = WM_BAR_NONE;
 	wm->bar_click = WM_BAR_NONE;
 	wm->menu_open = false;
+	wm->dock_count = 0;
+	wm->dock_open = 0;
 	for (u32 i = 0; i < WM_MAX_WINDOWS; i++)
 		wm->slots[i].id = 0;
 }
@@ -383,9 +386,58 @@ static void focus_changed(struct wm *wm)
 	tell(wm, wm_bar_rect(wm));
 }
 
-/* The part of the top bar, or of the open menu, at x, y. */
+struct gfx_rect wm_dock_rect(const struct wm *wm)
+{
+	s32 w = (s32)wm->dock_count * (WM_DOCK_ICON + WM_DOCK_GAP) + WM_DOCK_GAP;
+	s32 sw = (s32)wm->surface->width, sh = (s32)wm->surface->height;
+
+	if (!wm->dock_count || w > sw || sh < WM_DOCK_SPACE + wm_top(wm))
+		return (struct gfx_rect){0, 0, 0, 0};
+	return (struct gfx_rect){(sw - w) / 2, sh - WM_DOCK_INSET - WM_DOCK_H, w, WM_DOCK_H};
+}
+
+struct gfx_rect wm_dock_item(const struct wm *wm, u32 k)
+{
+	struct gfx_rect d = wm_dock_rect(wm);
+
+	if (gfx_rect_empty(d) || k >= wm->dock_count)
+		return (struct gfx_rect){0, 0, 0, 0};
+	return (struct gfx_rect){d.x + WM_DOCK_GAP + (s32)k * (WM_DOCK_ICON + WM_DOCK_GAP),
+				 d.y + WM_DOCK_TOP, WM_DOCK_ICON, WM_DOCK_ICON};
+}
+
+void wm_set_dock(struct wm *wm, const u32 *icons, u32 n)
+{
+	tell(wm, wm_dock_rect(wm));
+	wm->dock_count = 0;
+	for (u32 i = 0; i < n && i < WM_DOCK_MAX; i++)
+		wm->dock_icons[wm->dock_count++] = icons[i];
+	wm->dock_open = 0;
+	tell(wm, wm_dock_rect(wm));
+}
+
+void wm_set_dock_open(struct wm *wm, u32 open)
+{
+	if (open == wm->dock_open)
+		return;
+	wm->dock_open = open;
+	tell(wm, wm_dock_rect(wm));
+}
+
+/* The dock's corner radius: the theme's, at most half its height. */
+static s32 dock_radius(const struct wm *wm)
+{
+	s32 r = wm->theme.r_dock;
+
+	return r < 0 ? 0 : r > WM_DOCK_H / 2 ? WM_DOCK_H / 2 : r;
+}
+
+/* The part of the top bar, of the open menu, or of the dock at x, y. */
 static u32 bar_part(const struct wm *wm, s32 x, s32 y)
 {
+	for (u32 k = 0; k < wm->dock_count; k++)
+		if (in_rect(wm_dock_item(wm, k), x, y))
+			return WM_BAR_DOCK + k;
 	struct gfx_rect m = wm_menu_rect(wm);
 
 	if (!gfx_rect_empty(m)) {
@@ -498,6 +550,44 @@ static void draw_bar(struct wm *wm, struct gfx_rect clip)
 			       len, WM_BAR_SCALE, STROKE_REGULAR, t->text, wm->text_scratch);
 }
 
+/* The dock, when it has items: glass (or solid), the icons, a mark under each open one. */
+static void draw_dock(struct wm *wm, struct gfx_rect clip)
+{
+	struct gfx_surface *s = wm->surface;
+	const struct theme *t = &wm->theme;
+	struct gfx_rect d = wm_dock_rect(wm);
+	s32 radius = dock_radius(wm);
+
+	clip = gfx_rect_intersect(clip, d);
+	if (gfx_rect_empty(clip))
+		return;
+	if (fits(wm, wm->glass)) {
+		struct glass_look gl;
+
+		glass_look_for(t->dark, t->glass, &gl);
+		glass_panel(s, clip, d, radius, wm->glass, &gl);
+	} else {
+		struct gfx_rect inner = {d.x + WM_BORDER, d.y + WM_BORDER, d.w - 2 * WM_BORDER,
+					 d.h - 2 * WM_BORDER};
+
+		fill_round(s, clip, d, radius, t->line);
+		fill_round(s, clip, inner, radius - WM_BORDER, t->surface);
+	}
+	for (u32 k = 0; k < wm->dock_count; k++) {
+		struct gfx_rect it = wm_dock_item(wm, k);
+
+		(void)icon_draw(s, clip, it.x, it.y, WM_DOCK_ICON, wm->dock_icons[k]);
+		if (wm->dock_open & (1u << k)) {
+			struct gfx_rect mark = {it.x + (WM_DOCK_ICON - WM_DOCK_MARK) / 2,
+						it.y + WM_DOCK_ICON +
+						    (WM_DOCK_BELOW - WM_DOCK_MARK) / 2,
+						WM_DOCK_MARK, WM_DOCK_MARK};
+
+			fill_round(s, clip, mark, WM_DOCK_MARK / 2, t->text);
+		}
+	}
+}
+
 /* The app's menu, when open: a glass (or solid) panel with its items' words. */
 static void draw_menu(struct wm *wm, struct gfx_rect clip)
 {
@@ -548,6 +638,7 @@ void wm_draw(struct wm *wm, struct gfx_rect area)
 	for (u32 i = 0; i < wm->count; i++)
 		draw_window(wm, &wm->slots[wm->order[i]], clip);
 	draw_bar(wm, clip);
+	draw_dock(wm, clip);
 	draw_menu(wm, clip);
 }
 
@@ -727,9 +818,9 @@ static void move_top(struct wm *wm, struct gfx_rect old, struct gfx_rect now)
 	}
 	/* The top bar and the menu lie over every window: what was moved under them is drawn
 	 * again, and so is where their own pixels (moved along with the window's) landed. */
-	const struct gfx_rect over[2] = {wm_bar_rect(wm), wm_menu_rect(wm)};
+	const struct gfx_rect over[3] = {wm_bar_rect(wm), wm_menu_rect(wm), wm_dock_rect(wm)};
 
-	for (u32 i = 0; i < 2; i++) {
+	for (u32 i = 0; i < 3; i++) {
 		struct gfx_rect o = over[i], moved = {o.x + dx, o.y + dy, o.w, o.h};
 
 		if (gfx_rect_empty(o))
@@ -788,6 +879,8 @@ u32 wm_window_at(const struct wm *wm, s32 x, s32 y)
 	if (wm->bar && wm_frame_holds(wm_bar_rect(wm), bar_radius(wm), x, y))
 		return 0;
 	if (in_rect(wm_menu_rect(wm), x, y))
+		return 0;
+	if (wm->dock_count && wm_frame_holds(wm_dock_rect(wm), dock_radius(wm), x, y))
 		return 0;
 	for (u32 i = wm->count; i-- > 0;) {
 		const struct wm_window *w = &wm->slots[wm->order[i]];

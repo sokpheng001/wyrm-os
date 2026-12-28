@@ -60,6 +60,12 @@ static struct thread *look_thread;		    /* follow_time */
 static volatile bool look_due;
 static volatile bool switch_due; /* the top bar's light/dark switch was clicked */
 static volatile bool about_due;	 /* About was chosen in the app's menu */
+static volatile bool term_due;	 /* the dock's Terminal asked for a new terminal */
+
+/* The dock's apps, left to right; only the Terminal can be started yet. */
+static const u32 dock_apps[] = {ICON_FILES, ICON_TERMINAL, ICON_TEXT,
+				ICON_NOTES, ICON_ASK,	   ICON_SETTINGS};
+#define DOCK_TERMINAL 1u /* its place in dock_apps */
 static struct gfx_surface desk;
 /* The wallpaper (lib/wallpaper.c), the screen's size, drawn once in the look it shows
  * (wall_dark) and again only when light or dark changes. */
@@ -261,6 +267,31 @@ static void close_clicked(u32 clicked)
 	}
 }
 
+/*
+ * The dock's Terminal was clicked: the topmost Terminal window (the console's or a
+ * terminal's) comes to the top; if it is already there, the look thread opens a new
+ * terminal (which needs memory).
+ */
+static void dock_terminal(void)
+{
+	for (u32 i = wm.count; i-- > 0;) {
+		u32 id = wm.slots[wm.order[i]].id;
+
+		if (id != win_id && !term_of(id))
+			continue;
+		if (id != wm_focused(&wm)) {
+			wm_raise(&wm, id);
+			return;
+		}
+		break;
+	}
+	if (look_thread) {
+		term_due = true;
+		look_due = true;
+		thread_wake(look_thread);
+	}
+}
+
 static void pointer_moved(u32 x, u32 y, u32 buttons)
 {
 	unsigned long flags = arch_irq_save();
@@ -273,6 +304,8 @@ static void pointer_moved(u32 x, u32 y, u32 buttons)
 		close_clicked(clicked);
 		if (bar == WM_BAR_CLOSE)
 			close_clicked(wm_focused(&wm));
+		if (bar == WM_BAR_DOCK + DOCK_TERMINAL)
+			dock_terminal();
 		/* The light/dark switch and About: the look thread changes the look (the
 		 * wallpaper takes a while to draw) or opens About (which needs memory), never
 		 * the interrupt. */
@@ -588,13 +621,16 @@ static void follow_time(void *arg)
 		while (!look_due)
 			thread_block();
 		look_due = false;
-		bool flip = switch_due, about = about_due;
+		bool flip = switch_due, about = about_due, term = term_due;
 
 		switch_due = false;
 		about_due = false;
+		term_due = false;
 		arch_irq_restore(flags);
 		if (about)
 			(void)console_about();
+		if (term && console_term_open() >= 0)
+			kprintf("Terminal: opened from the dock\n");
 
 		struct theme t;
 		char text[WM_BAR_TEXT_MAX + 1];
@@ -694,8 +730,9 @@ bool console_desktop(void)
 		w = DESKTOP_CONSOLE_W;
 	if (w > full)
 		w = full;
+	/* Above the dock. */
 	struct gfx_rect frame = {DESKTOP_MARGIN, DESKTOP_TOP, w,
-				 (s32)scr->height - DESKTOP_TOP - DESKTOP_MARGIN};
+				 (s32)scr->height - DESKTOP_TOP - WM_DOCK_SPACE};
 
 	if (frame.w < WM_MIN_W || frame.h < WM_MIN_H)
 		return false;
@@ -767,6 +804,9 @@ bool console_desktop(void)
 	bar_clock(text);
 	wm_set_bar(&wm, true);
 	(void)wm_set_bar_text(&wm, text);
+	/* The dock: the Terminal is always open (the console's window is one). */
+	wm_set_dock(&wm, dock_apps, sizeof(dock_apps) / sizeof(dock_apps[0]));
+	wm_set_dock_open(&wm, 1u << DOCK_TERMINAL);
 	if (!fbcon_init(&screen, &win_fb, cells, ncells) ||
 	    !(win_id = wm_open(&wm, frame, "Terminal", pixels))) {
 		screen = old;

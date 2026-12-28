@@ -11,6 +11,7 @@
 
 #include "pointer.h"
 #include "wm.h"
+#include "lib/icons.h"
 #include "lib/glass.h"
 
 int puts(const char *s);
@@ -1217,6 +1218,111 @@ static void test_bar_menu(void)
 	check(gfx_rect_empty(wm_menu_rect(&wm)), "menu: open after the focus changed");
 }
 
+/* The dock on a wide surface: none without items; centred above the bottom edge with
+ * its icons, over the windows and covering them from the mouse; a mark under each open
+ * item; a click on an item told once (never one let go on another), without touching the
+ * windows; a window moved under it equals a full redraw; too narrow a surface has none. */
+static void test_dock(void)
+{
+	enum { BW = 640, BH = 240 };
+	static u32 px[BW * BH], again[BW * BH], one[WM_DOCK_ICON * WM_DOCK_ICON];
+	static struct gfx_surface big = {px, BW, BH, BW};
+	static struct wm wm;
+	struct gfx_rect whole = {0, 0, BW, BH}, f = {150, 100, 300, 130};
+	const u32 apps[3] = {ICON_FILES, ICON_TERMINAL, ICON_SETTINGS};
+
+	wm_init(&wm, &big, DESK);
+	check(gfx_rect_empty(wm_dock_rect(&wm)), "dock: there with no items");
+	fill_content(0, f);
+	u32 id = wm_open(&wm, f, "Under", content[0]);
+
+	wm.damage = on_damage;
+	wm.damage_ctx = &wm;
+	forget_damage();
+	wm_set_dock(&wm, apps, 3);
+
+	struct gfx_rect d = wm_dock_rect(&wm);
+	s32 dw = 3 * (WM_DOCK_ICON + WM_DOCK_GAP) + WM_DOCK_GAP;
+
+	check(d.w == dw && d.h == WM_DOCK_H && d.x == (BW - dw) / 2 &&
+		  d.y + d.h + WM_DOCK_INSET == BH,
+	      "dock: not centred above the bottom edge");
+	check(damage_calls > 0 && covers(damage_all, d), "dock: setting it not reported");
+	wm_draw(&wm, whole);
+
+	/* Each icon as icon_draw makes it, in the middle (opaque there). */
+	struct gfx_surface os = {one, WM_DOCK_ICON, WM_DOCK_ICON, WM_DOCK_ICON};
+	bool icons_ok = true;
+
+	for (u32 k = 0; k < 3; k++) {
+		struct gfx_rect it = wm_dock_item(&wm, k);
+
+		icon_draw(&os, gfx_surface_rect(&os), 0, 0, WM_DOCK_ICON, apps[k]);
+		for (s32 y = 12; y < WM_DOCK_ICON - 12; y++)
+			for (s32 x = 12; x < WM_DOCK_ICON - 12; x++)
+				icons_ok &=
+				    px[(it.y + y) * BW + it.x + x] == one[y * WM_DOCK_ICON + x];
+	}
+	check(icons_ok, "dock: an icon is not drawn");
+	/* Over the window, which does not answer under it. */
+	s32 gx = d.x + WM_DOCK_GAP / 2, gy = d.y + d.h / 2;
+
+	check(gy >= f.y && !is_content(px[gy * BW + gx]) && wm_window_at(&wm, gx, gy) == 0,
+	      "dock: not over the window");
+	check(wm_window_at(&wm, f.x + 10, d.y - 4) == id, "dock: covers more than itself");
+
+	/* The marks. */
+	struct gfx_rect it = wm_dock_item(&wm, 1);
+	s32 mx = it.x + WM_DOCK_ICON / 2, my = it.y + WM_DOCK_ICON + WM_DOCK_BELOW / 2;
+
+	check(px[my * BW + mx] != wm.theme.text, "dock: a mark before any item is open");
+	forget_damage();
+	wm_set_dock_open(&wm, 1u << 1);
+	check(damage_calls > 0 && covers(damage_all, d), "dock: an open item not reported");
+	wm_draw(&wm, whole);
+	check(px[my * BW + mx] == wm.theme.text &&
+		  px[my * BW + wm_dock_item(&wm, 0).x + WM_DOCK_ICON / 2] != wm.theme.text,
+	      "dock: the mark is not under the open item only");
+	forget_damage();
+	wm_set_dock_open(&wm, 1u << 1);
+	check(damage_calls == 0, "dock: the same items open again reported");
+
+	/* Clicks. */
+	struct gfx_rect i0 = wm_dock_item(&wm, 0), i2 = wm_dock_item(&wm, 2);
+
+	wm_pointer(&wm, i2.x + 20, i2.y + 20, POINTER_LEFT);
+	wm_pointer(&wm, i2.x + 20, i2.y + 20, 0);
+	check(wm_bar_clicked(&wm) == WM_BAR_DOCK + 2, "dock: a click on an item not told");
+	check(wm_bar_clicked(&wm) == WM_BAR_NONE, "dock: a click told twice");
+	wm_pointer(&wm, i2.x + 20, i2.y + 20, POINTER_LEFT);
+	wm_pointer(&wm, i0.x + 20, i0.y + 20, 0);
+	check(wm_bar_clicked(&wm) == WM_BAR_NONE, "dock: let go on another item is a click");
+	check(wm_focused(&wm) == id && wm_find(&wm, id)->frame.y == f.y,
+	      "dock: a click on it touched a window");
+
+	/* A window moved under it, with the fast path. */
+	wm.damage = draw_now;
+	wm.shown = on_shown;
+	wm_move(&wm, id, f.x + 7, f.y + 20);
+	for (u32 i = 0; i < BW * BH; i++)
+		again[i] = px[i];
+	wm_draw(&wm, whole);
+	bool same = true;
+
+	for (u32 i = 0; i < BW * BH; i++)
+		same &= again[i] == px[i];
+	check(same, "dock: moving a window under it differs from a full redraw");
+
+	/* Too many icons for the surface: no dock. */
+	const u32 many[WM_DOCK_MAX] = {0};
+	static u32 small_px[300 * 200];
+	struct gfx_surface small = {small_px, 300, 200, 300};
+
+	wm_init(&wm, &small, DESK);
+	wm_set_dock(&wm, many, WM_DOCK_MAX);
+	check(gfx_rect_empty(wm_dock_rect(&wm)), "dock: wider than the surface");
+}
+
 /* Titles in an added font (Wyrm Sans read as a TrueType file and passed through the font
  * reader's answer, as the kernel keeps it): cut and centred like the stroke fonts', the
  * title bar's pixels exactly the reference's, a long title cut to what fits, and the
@@ -1282,6 +1388,7 @@ int main(int argc, char **argv)
 	test_bar();
 	test_bar_switch();
 	test_bar_menu();
+	test_dock();
 	if (argc == 2)
 		test_added_titles(argv[1]);
 	else

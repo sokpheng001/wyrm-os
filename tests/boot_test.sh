@@ -180,7 +180,7 @@ after_missing() {
     done
 }
 
-RUNS=${RUNS:-"virt virt-el2 rpi4 virt-fault rpi4-fault virt-abort rpi4-abort virt-irq rpi4-irq virt-timer rpi4-timer virt-pmm rpi4-pmm virt-rodata rpi4-rodata virt-nx rpi4-nx virt-null rpi4-null virt-heap rpi4-heap virt-thread rpi4-thread virt-sched rpi4-sched virt-user rpi4-user virt-disk rpi4-disk virt-keyboard virt-shell virt-desktop virt-appwin virt-fonts virt-pci virt-nvme virt-usbkbd virt-usbtablet virt-sata virt-vconsole virt-xhciacpi pc pc-basecpu pc-fullhd pc-pci pc-fault pc-stack pc-pmm pc-rodata pc-nx pc-null pc-guard pc-irq pc-timer pc-ioapic pc-keyboard pc-disk pc-user pc-shell pc-desktop pc-appearance pc-daytime pc-windows pc-appwin pc-fonts pc-appinput pc-terminal pc-poweroff pc-reboot pc-nvme pc-usb pc-usbkbd pc-usbmouse pc-usbtablet pc-usbstick pc-usbboot pc-virtio pc-virtkbd pc-image pc-vhd pc-badsig pc-nosig pc-otherkey virt-uefi virt-uefiimage virt-uefidt virt-uefibad virt-uefigic3 virt-uefipci virt-uefiboot virt-uefihvf virt-uefisata virt-gic3 virt-irqgic3 virt-smash rpi4-smash pc-smash virt-heapsmash rpi4-heapsmash pc-heapsmash virt-kstack rpi4-kstack pc-kstack"}
+RUNS=${RUNS:-"virt virt-el2 rpi4 virt-fault rpi4-fault virt-abort rpi4-abort virt-irq rpi4-irq virt-timer rpi4-timer virt-pmm rpi4-pmm virt-rodata rpi4-rodata virt-nx rpi4-nx virt-null rpi4-null virt-heap rpi4-heap virt-thread rpi4-thread virt-sched rpi4-sched virt-user rpi4-user virt-disk rpi4-disk virt-keyboard virt-shell virt-desktop virt-appwin virt-fonts virt-pci virt-nvme virt-usbkbd virt-usbtablet virt-sata virt-vconsole virt-xhciacpi pc pc-basecpu pc-fullhd pc-pci pc-fault pc-stack pc-pmm pc-rodata pc-nx pc-null pc-guard pc-irq pc-timer pc-ioapic pc-keyboard pc-disk pc-user pc-shell pc-desktop pc-appearance pc-daytime pc-windows pc-appwin pc-fonts pc-appinput pc-terminal pc-dock pc-poweroff pc-reboot pc-nvme pc-usb pc-usbkbd pc-usbmouse pc-usbtablet pc-usbstick pc-usbboot pc-virtio pc-virtkbd pc-image pc-vhd pc-badsig pc-nosig pc-otherkey virt-uefi virt-uefiimage virt-uefidt virt-uefibad virt-uefigic3 virt-uefipci virt-uefiboot virt-uefihvf virt-uefisata virt-gic3 virt-irqgic3 virt-smash rpi4-smash pc-smash virt-heapsmash rpi4-heapsmash pc-heapsmash virt-kstack rpi4-kstack pc-kstack"}
 LOG_DIR=build/test
 MAKE=${MAKE:-make}
 QEMU_X86=${QEMU_X86:-qemu-system-x86_64}
@@ -1393,25 +1393,30 @@ for run in $RUNS; do
         # cells 12x20, glyph pixels 2x2 from the cell's third row) must be there, so
         # text typed after the switch is drawn in the window. The top bar (6 pixels in
         # from the edges, 28 tall) must be glass with its bright edge, clear of its texts
-        # in the middle, with the wallpaper just below it.
+        # in the middle, with the wallpaper just below it. The dock (centred, 6 pixels
+        # above the bottom, 72 tall, six 48-pixel icons) must be glass, show the Terminal's
+        # icon (the second) and the mark under it; the console's window ends above it.
         type_when="$SHELL_PROMPT"
         type_text='desktop\nclear\necho in a window\n'
         [ "$board" = pc ] && type_text='desktop\nclear\necho in a window\nicons\n'
-        sw=$SCREEN_W sh_=$SCREEN_H chars=66x33
-        [ "$board" = pc ] && sw=1280 sh_=800 chars=66x35
+        sw=$SCREEN_W sh_=$SCREEN_H chars=66x30
+        [ "$board" = pc ] && sw=1280 sh_=800 chars=66x32
+        dx=$(((sw - 372) / 2)) # the dock's left edge: six icons
         expect=$(printf '%s\n' "$expect" "$(first_program_expect "$board")" \
             "${SHELL_PROMPT}desktop" "Desktop: the console is in a window, $chars characters" \
             "${SHELL_PROMPT}echo in a window" "in a window")
         screen_pixels="5,5=$(wall $sw $sh_ light 5 5)
-            $((sw / 2)),$((sh_ - 8))=$(wall $sw $sh_ light $((sw / 2)) $((sh_ - 8)))
+            $((sw - 40)),$((sh_ - 8))=$(wall $sw $sh_ light $((sw - 40)) $((sh_ - 8)))
             $((sw - 6)),400=$(wall $sw $sh_ light $((sw - 6)) 400)
             $((sw / 2)),40=$(glass $sw $sh_ light $((sw / 2)) 40 edge) 38,56=e5484d
             150,50=$(glass $sw $sh_ light 150 50 fill)
             $((sw / 2)),26=$(glass $sw $sh_ light $((sw / 2)) 26 fill)
             $((sw / 2)),6=$(glass $sw $sh_ light $((sw / 2)) 6 edge)
             $((sw / 2)),37=$(wall $sw $sh_ light $((sw / 2)) 37)
-            $((sw / 2)),$((sh_ - 28))=$CONSOLE_BG 21,78=d0d0d0 23,78=$CONSOLE_BG
-            25,94=d0d0d0 21,94=$CONSOLE_BG"
+            816,$((sh_ - 110))=$CONSOLE_BG 21,78=d0d0d0 23,78=$CONSOLE_BG
+            25,94=d0d0d0 21,94=$CONSOLE_BG
+            $((dx + 6)),$((sh_ - 42))=$(glass $sw $sh_ light $((dx + 6)) $((sh_ - 42)) fill)
+            $((dx + 96)),$((sh_ - 44))=$(icon 1 48 24 24 000000) $((dx + 96)),$((sh_ - 13))=1c1c24"
         timeout=$((timeout + 5))
         # pc: icons opens the Icons window (frame at 706,300, content at 707,332; icon k at
         # 731 + 88k, 356, 64 pixels, on white): Files' folder is white in its middle, the
@@ -1437,17 +1442,17 @@ for run in $RUNS; do
         type_text='desktop\nappearance mode dark accent green corners square font serif glass 30\nappearance mode purple\nappearance glass 101\nappearance\n'
         look="Appearance: mode dark, accent green, corners square, font serif, glass 30"
         expect=$(printf '%s\n' "$expect" "$(first_program_expect "$board")" \
-            "${SHELL_PROMPT}desktop" "Desktop: the console is in a window, 66x35 characters" \
+            "${SHELL_PROMPT}desktop" "Desktop: the console is in a window, 66x32 characters" \
             "${SHELL_PROMPT}appearance mode dark accent green corners square font serif glass 30" \
             "$look" "${SHELL_PROMPT}appearance mode purple" \
             "appearance: unknown setting or value (try help)" "${SHELL_PROMPT}appearance glass 101" \
             "appearance: unknown setting or value (try help)" "${SHELL_PROMPT}appearance" \
             "$look")
-        screen_pixels="5,5=$(wall 1280 800 dark 5 5) 640,792=$(wall 1280 800 dark 640 792)
+        screen_pixels="5,5=$(wall 1280 800 dark 5 5) 1240,792=$(wall 1280 800 dark 1240 792)
             1274,400=$(wall 1280 800 dark 1274 400) 640,40=$(glass 1280 800 dark 640 40 edge 30)
             150,50=$(glass 1280 800 dark 150 50 fill 30) 23,43=$(glass 1280 800 dark 23 43 fill 30)
             640,26=$(glass 1280 800 dark 640 26 fill 30) 9,9=$(glass 1280 800 dark 9 9 fill 30)
-            38,56=e5484d 640,772=$CONSOLE_BG"
+            38,56=e5484d 816,690=$CONSOLE_BG"
         timeout=$((timeout + 15))
         ;;
     daytime)
@@ -1459,12 +1464,12 @@ for run in $RUNS; do
         type_when="$SHELL_PROMPT"
         type_text='desktop\ntimezone +15\ntimezone +09:00\ndate\nappearance mode time\n'
         expect=$(printf '%s\n' "$expect" "$(first_program_expect "$board")" \
-            "${SHELL_PROMPT}desktop" "Desktop: the console is in a window, 66x35 characters" \
+            "${SHELL_PROMPT}desktop" "Desktop: the console is in a window, 66x32 characters" \
             "timezone: give UTC or an offset from -12:00 to +14:00, like +09:00" \
             "Time zone: +09:00" "${SHELL_PROMPT}date" "2026-12-23 06:59:" "+09:00" \
             "Appearance: mode time (dark now), accent blue, corners round, font sans, glass 80" \
             "Appearance: light now (by time of day)")
-        screen_pixels="5,5=$(wall 1280 800 light 5 5) 640,792=$(wall 1280 800 light 640 792)
+        screen_pixels="5,5=$(wall 1280 800 light 5 5) 1240,792=$(wall 1280 800 light 1240 792)
             640,40=$(glass 1280 800 light 640 40 edge) 150,50=$(glass 1280 800 light 150 50 fill)
             38,56=e5484d"
         timeout=$((timeout + 45))
@@ -1486,7 +1491,7 @@ for run in $RUNS; do
               -device usb-tablet,bus=xhci.0"
         forbid="lost"
         expect=$(printf '%s\n' "$expect" "$(first_program_expect pc)" \
-            "${SHELL_PROMPT}desktop" "Desktop: the console is in a window, 66x35 characters" \
+            "${SHELL_PROMPT}desktop" "Desktop: the console is in a window, 66x32 characters" \
             "${SHELL_PROMPT}about" "${SHELL_PROMPT}echo focus back" "focus back")
         screen_pixels="1000,405=$(glass 1280 800 light 1000 405 fill)
             1000,400=$(glass 1280 800 light 1000 400 edge) 1000,552=ffffff
@@ -1510,8 +1515,8 @@ for run in $RUNS; do
         type_when="$SHELL_PROMPT"
         pointer_steps="key:desktop%0a wait:2 key:run%20WINDOW.BIN%0a wait:3
             key:run%20-w%20WINDOW.BIN%0a wait:3 key:run%20-w%20WINDOW.BIN%20100000000%0a"
-        sw=$SCREEN_W sh_=$SCREEN_H chars=66x33
-        [ "$board" = pc ] && sw=1280 sh_=800 chars=66x35
+        sw=$SCREEN_W sh_=$SCREEN_H chars=66x30
+        [ "$board" = pc ] && sw=1280 sh_=800 chars=66x32
         wx=$(((sw - 362) / 2)) cx=$(((sw - 362) / 2 + 1)) cy=152
         expect=$(printf '%s\n' "$expect" "$(first_program_expect "$board")" \
             "${SHELL_PROMPT}desktop" "Desktop: the console is in a window, $chars characters" \
@@ -1543,8 +1548,8 @@ for run in $RUNS; do
             key:fonts%20show%20SANS.TTF%0a"
         sh tests/fonttext_test.sh > "$LOG_DIR/fonttext-$run.log" 2>&1
         inked=$(build/host/fonttext_test --sample build/disk-files/SANS.TTF SANS.TTF)
-        sw=$SCREEN_W sh_=$SCREEN_H chars=66x33
-        [ "$board" = pc ] && sw=1280 sh_=800 chars=66x35
+        sw=$SCREEN_W sh_=$SCREEN_H chars=66x30
+        [ "$board" = pc ] && sw=1280 sh_=800 chars=66x32
         wx=$(((sw - 642) / 2)) cx=$(((sw - 642) / 2 + 1)) cy=152
         expect=$(printf '%s\n' "$expect" "$(first_program_expect "$board")" \
             "${SHELL_PROMPT}fonts add SANS.TTF" \
@@ -1580,7 +1585,7 @@ for run in $RUNS; do
               -device usb-tablet,bus=xhci.0"
         forbid="hxecho"
         expect=$(printf '%s\n' "$expect" "$(first_program_expect pc)" \
-            "${SHELL_PROMPT}desktop" "Desktop: the console is in a window, 66x35 characters" \
+            "${SHELL_PROMPT}desktop" "Desktop: the console is in a window, 66x32 characters" \
             "${SHELL_PROMPT}run -w WINDOW.BIN 100000000" "WINDOW.BIN: waiting" \
             "WINDOW.BIN: key h" "WINDOW.BIN: another key" "WINDOW.BIN: click at 200,100" \
             "WINDOW.BIN: close clicked" "[WINDOW.BIN exited with code 0]" \
@@ -1602,7 +1607,8 @@ for run in $RUNS; do
         # terminal is closed from its menu (the name "Terminal" in the bar at 150,20, then
         # Close at 180,91), and the console's menu opens About (180,61): the screen must
         # show the wallpaper where the terminal was and About's window (840,80). A click
-        # in the console's window gives it the keyboard again (816,300, right of its 66
+        # on the dock's Terminal (550,756) brings the console's window back to the top and
+        # gives it the keyboard again (816,300, right of its 66
         # columns, is its background whatever it shows). After
         # an empty line (for a fresh prompt), log prints the kernel log from the boot's
         # first lines on (checked after its prompt line). Every shell writes to the serial
@@ -1615,11 +1621,11 @@ for run in $RUNS; do
             abs:27572,820 click:left wait:4 abs:27572,820 click:left wait:4
             key:terminal%0a wait:2 abs:3840,820 click:left wait:1 abs:4608,3728 click:left
             wait:2 abs:3840,820 click:left wait:1 abs:4608,2499 click:left wait:2
-            abs:2562,8203 click:left wait:1 key:%0a wait:1 key:log%0a"
+            abs:14080,30965 click:left wait:1 key:%0a wait:1 key:log%0a"
         pc_extra="-device qemu-xhci,id=xhci -device usb-kbd,bus=xhci.0
               -device usb-tablet,bus=xhci.0"
         expect=$(printf '%s\n' "$expect" "$(first_program_expect pc)" \
-            "${SHELL_PROMPT}desktop" "Desktop: the console is in a window, 66x35 characters" \
+            "${SHELL_PROMPT}desktop" "Desktop: the console is in a window, 66x32 characters" \
             "${SHELL_PROMPT}terminal" "Terminal: opened, with its own shell" \
             "Shell:  type help for the commands" "${SHELL_PROMPT}echo one" "one" \
             "${SHELL_PROMPT}terminal" "Terminal: opened, with its own shell" \
@@ -1632,7 +1638,7 @@ for run in $RUNS; do
         # desktop's, up to the refused exit.
         after_mark="${SHELL_PROMPT}log"
         after_lines=$(printf '%s\n' "Board:  pc (x86_64, UEFI)" \
-            "Desktop: the console is in a window, 66x35 characters" \
+            "Desktop: the console is in a window, 66x32 characters" \
             "SPIN.BIN: spinning" "exit: only in a terminal (the console's shell keeps running)" \
             "Appearance: dark now (from the top bar)" "Appearance: light now (from the top bar)" \
             "Terminal: opened, with its own shell")
@@ -1640,6 +1646,26 @@ for run in $RUNS; do
             1240,600=$(wall 1280 800 light 1240 600) 950,100=$(glass 1280 800 light 950 100 fill)
             853,124=ffffff 816,300=$CONSOLE_BG"
         timeout=$((timeout + 35))
+        ;;
+    dock)
+        # pc only, with a USB tablet and keyboard: on the desktop, a click on the dock's
+        # Terminal (550,756) while the console's window has the focus opens a new terminal
+        # (the look thread says so), which gets the keyboard: "echo dock" answers in it.
+        # The screen must show the new terminal's background (frame at 490,60) and the
+        # console's beside it, the dock's glass and the mark under the Terminal.
+        type_when="$SHELL_PROMPT"
+        pointer_steps="key:desktop%0a wait:2 abs:14080,30965 click:left wait:3
+            key:echo%20dock%0a wait:2"
+        pc_extra="-device qemu-xhci,id=xhci -device usb-kbd,bus=xhci.0
+              -device usb-tablet,bus=xhci.0"
+        expect=$(printf '%s\n' "$expect" "$(first_program_expect pc)" \
+            "${SHELL_PROMPT}desktop" "Desktop: the console is in a window, 66x32 characters" \
+            "Terminal: opened from the dock" "Shell:  type help for the commands" \
+            "${SHELL_PROMPT}echo dock" "dock")
+        screen_pixels="1000,500=$CONSOLE_BG 816,600=$CONSOLE_BG
+            460,758=$(glass 1280 800 light 460 758 fill) 550,787=1c1c24
+            1270,600=$(wall 1280 800 light 1270 600)"
+        timeout=$((timeout + 20))
         ;;
     poweroff)
         # pc only: poweroff at the shell must switch the machine off through ACPI (the

@@ -73,6 +73,23 @@
  * it, over every window, with WM_MENU_ITEMS items. A press anywhere else closes the menu
  * (and does nothing more); so does any change of focus.
  */
+/* A click on the dock's item k is told as WM_BAR_DOCK + k (wm_bar_clicked). */
+#define WM_BAR_DOCK	  16u
+/*
+ * The dock (docs/DESIGN.md), when it has items: a glass panel centred WM_DOCK_INSET pixels
+ * above the surface's bottom edge, over every window, with each item's icon
+ * (lib/icons.c) at WM_DOCK_ICON pixels and a mark under each open one.
+ */
+#define WM_DOCK_MAX	  8u
+#define WM_DOCK_ICON	  48
+#define WM_DOCK_GAP	  12 /* between icons, and from the dock's ends */
+#define WM_DOCK_TOP	  10 /* above the icons */
+#define WM_DOCK_BELOW	  14 /* below them: room for the marks */
+#define WM_DOCK_MARK	  6  /* the mark's diameter */
+#define WM_DOCK_INSET	  6
+#define WM_DOCK_H	  (WM_DOCK_TOP + WM_DOCK_ICON + WM_DOCK_BELOW)
+/* Rows the dock takes at the bottom of the surface, its inset above and below included. */
+#define WM_DOCK_SPACE	  (WM_DOCK_H + 2 * WM_DOCK_INSET)
 #define WM_MENU_ITEMS	  2u
 #define WM_MENU_W	  160
 #define WM_MENU_ITEM_H	  30
@@ -130,6 +147,10 @@ struct wm {
 	 * and let go on), until wm_bar_clicked takes it: WM_BAR_*. */
 	u32 bar_press, bar_click;
 	bool menu_open; /* the app's menu */
+	/* The dock: its items' icons (ICON_*), how many, and which are open (bit k). */
+	u32 dock_icons[WM_DOCK_MAX];
+	u32 dock_count;
+	u32 dock_open;
 };
 
 /* Start with no windows on surface, the desktop in colour desktop, windows in the
@@ -210,6 +231,15 @@ struct gfx_rect wm_menu_rect(const struct wm *wm);
  * latter two for the focused window), or WM_BAR_NONE; taking it clears it. The switch
  * shows the look in effect; the caller decides what a click does. */
 u32 wm_bar_clicked(struct wm *wm);
+
+/* The dock's items from now on (n icons, at most WM_DOCK_MAX; 0: no dock), none open,
+ * and which of them are open (bit k for item k). Reported as damage. */
+void wm_set_dock(struct wm *wm, const u32 *icons, u32 n);
+void wm_set_dock_open(struct wm *wm, u32 open);
+
+/* Where the dock and its item k's icon are on the surface (empty if there is none). */
+struct gfx_rect wm_dock_rect(const struct wm *wm);
+struct gfx_rect wm_dock_item(const struct wm *wm, u32 k);
 
 /* The highest a window's top may be dragged: below the top bar when it is on, else 0. */
 s32 wm_top(const struct wm *wm);
