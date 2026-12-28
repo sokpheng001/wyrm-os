@@ -1436,6 +1436,124 @@ static void test_ask(void)
 	      "ask: a click on it touched a window");
 }
 
+/* The ask field's results: none while closed or empty; above the dock, from the field's
+ * left, a row each, the first on the accent colour, each with its icon; names and rows
+ * cut to their limits; changes reported (the same again not); a click on a row told as
+ * WM_BAR_RESULT + k; the panel covers the window under it; closing hides it; a window
+ * moved under it equals a full redraw; no room above the dock, no panel. */
+static void test_ask_results(void)
+{
+	enum { BW = 640, BH = 240 };
+	static u32 px[BW * BH], again[BW * BH], one[WM_ASK_ROW_ICON * WM_ASK_ROW_ICON];
+	static struct gfx_surface big = {px, BW, BH, BW};
+	static struct wm wm;
+	struct gfx_rect whole = {0, 0, BW, BH}, f = {20, 10, 200, 150};
+	const u32 apps[3] = {ICON_FILES, ICON_TERMINAL, ICON_SETTINGS};
+	const char *names[8] = {"Terminal", "TESTDIR", "TEXT.TXT", "a", "b", "c", "d", "e"};
+	const u32 icons[8] = {ICON_TERMINAL, ICON_FILES, ICON_TEXT, 0, 0, 0, 0, 0};
+
+	wm_init(&wm, &big, DESK);
+	fill_content(0, f);
+	u32 id = wm_open(&wm, f, "Under", content[0]);
+
+	wm_set_dock(&wm, apps, 3);
+	wm.damage = on_damage;
+	wm.damage_ctx = &wm;
+	wm_set_ask_results(&wm, names, icons, 3);
+	check(gfx_rect_empty(wm_ask_results(&wm)), "results: shown while the field is closed");
+	wm_set_ask(&wm, true, "te");
+	wm_draw(&wm, whole);
+
+	struct gfx_rect p = wm_ask_results(&wm), a = wm_dock_field(&wm), d = wm_dock_rect(&wm);
+
+	check(p.x == a.x && p.w == WM_ASK_PANEL_W && p.y + p.h + WM_ASK_GAP == d.y &&
+		  p.h == 2 * WM_ASK_PAD + 3 * WM_ASK_ROW_H,
+	      "results: the panel is not above the dock, from the field's left");
+
+	const struct theme *t = &wm.theme;
+	struct gfx_rect r0 = wm_ask_row(&wm, 0), r1 = wm_ask_row(&wm, 1);
+	s32 rx = r0.x + r0.w - 20;
+
+	check(r0.y == p.y + WM_ASK_PAD && r1.y == r0.y + WM_ASK_ROW_H &&
+		  gfx_rect_empty(wm_ask_row(&wm, 3)),
+	      "results: rows not one under the other");
+	check(px[(r0.y + r0.h / 2) * BW + rx] == t->accent &&
+		  px[(r1.y + r1.h / 2) * BW + rx] != t->accent,
+	      "results: the first row is not the only one marked");
+
+	struct gfx_surface os = {one, WM_ASK_ROW_ICON, WM_ASK_ROW_ICON, WM_ASK_ROW_ICON};
+	bool icons_ok = true;
+
+	for (u32 k = 0; k < 3; k++) {
+		struct gfx_rect r = wm_ask_row(&wm, k);
+		s32 ix = r.x + (WM_ASK_ROW_H - WM_ASK_ROW_ICON) / 2;
+		s32 iy = r.y + (WM_ASK_ROW_H - WM_ASK_ROW_ICON) / 2;
+
+		icon_draw(&os, gfx_surface_rect(&os), 0, 0, WM_ASK_ROW_ICON, icons[k]);
+		for (s32 y = 6; y < WM_ASK_ROW_ICON - 6; y++)
+			for (s32 x = 6; x < WM_ASK_ROW_ICON - 6; x++)
+				icons_ok &=
+				    px[(iy + y) * BW + ix + x] == one[y * WM_ASK_ROW_ICON + x];
+	}
+	check(icons_ok, "results: an icon is not drawn");
+	struct gfx_rect words = {r1.x + WM_ASK_ROW_H, r1.y, 120, r1.h};
+
+	check(count_colour(px, BW, words, t->text) > 0, "results: a name is not drawn");
+
+	/* Changes reported; the same again not; limits. */
+	forget_damage();
+	wm_set_ask_results(&wm, names, icons, 3);
+	check(damage_calls == 0, "results: the same results again reported");
+	wm_set_ask_results(&wm, names + 1, icons + 1, 3);
+	check(damage_calls > 0 && covers(damage_all, p), "results: new results not reported");
+	wm_set_ask_results(&wm, names, icons, 8);
+	check(wm.ask_count == WM_ASK_ROWS || gfx_rect_empty(wm_ask_results(&wm)),
+	      "results: more rows than WM_ASK_ROWS kept");
+	check(wm.ask_count == WM_ASK_ROWS && gfx_rect_empty(wm_ask_results(&wm)),
+	      "results: a panel with no room above the dock");
+	const char *long_name[1] = {"ABCDEFGHIJKLMNOPQRSTUVWXYZ0123"};
+	u32 n = 0;
+
+	wm_set_ask_results(&wm, long_name, icons, 1);
+	while (wm.ask_names[0][n])
+		n++;
+	check(n == WM_ASK_NAME_MAX, "results: a name not cut to WM_ASK_NAME_MAX");
+
+	/* Clicks, and covering the window. */
+	wm_set_ask_results(&wm, names, icons, 3);
+	r1 = wm_ask_row(&wm, 1);
+	wm_pointer(&wm, r1.x + 40, r1.y + 10, POINTER_LEFT);
+	wm_pointer(&wm, r1.x + 40, r1.y + 10, 0);
+	check(wm_bar_clicked(&wm) == WM_BAR_RESULT + 1, "results: a click on a row not told");
+	p = wm_ask_results(&wm);
+	check(wm_window_at(&wm, p.x + 2, p.y + p.h - 2) == 0 &&
+		  wm_window_at(&wm, f.x + 4, p.y + 4) == id,
+	      "results: the panel does not cover just itself");
+	check(wm_focused(&wm) == id && wm_find(&wm, id)->frame.y == f.y,
+	      "results: a click on a row touched a window");
+
+	/* A window moved under it, with the fast path. */
+	wm.damage = draw_now;
+	wm.shown = on_shown;
+	wm_draw(&wm, whole);
+	wm_move(&wm, id, f.x + 9, f.y + 5);
+	for (u32 i = 0; i < BW * BH; i++)
+		again[i] = px[i];
+	wm_draw(&wm, whole);
+	bool same = true;
+
+	for (u32 i = 0; i < BW * BH; i++)
+		same &= again[i] == px[i];
+	check(same, "results: moving a window under them differs from a full redraw");
+
+	/* Closing the field hides them, reported. */
+	wm.damage = on_damage;
+	forget_damage();
+	wm_set_ask(&wm, false, "");
+	check(gfx_rect_empty(wm_ask_results(&wm)) && damage_calls > 0 && covers(damage_all, p),
+	      "results: closing the field does not hide them");
+}
+
 /* Titles in an added font (Wyrm Sans read as a TrueType file and passed through the font
  * reader's answer, as the kernel keeps it): cut and centred like the stroke fonts', the
  * title bar's pixels exactly the reference's, a long title cut to what fits, and the
@@ -1503,6 +1621,7 @@ int main(int argc, char **argv)
 	test_bar_menu();
 	test_dock();
 	test_ask();
+	test_ask_results();
 	if (argc == 2)
 		test_added_titles(argv[1]);
 	else

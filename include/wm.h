@@ -69,6 +69,8 @@
 #define WM_BAR_ABOUT	   3u /* the menu's items */
 #define WM_BAR_CLOSE	   4u
 #define WM_BAR_ASK	   5u /* the dock's ask field */
+/* A click on the ask field's result k is told as WM_BAR_RESULT + k. */
+#define WM_BAR_RESULT	   8u
 /*
  * Right of the mark, the focused window's name; a click on it opens the app's menu below
  * it, over every window, with WM_MENU_ITEMS items. A press anywhere else closes the menu
@@ -97,6 +99,15 @@
 #define WM_DOCK_FIELD_HINT "Ask or search"
 /* The most characters typed into it. */
 #define WM_ASK_MAX	   32
+/* Its results, while it is open: a panel above it, a row each (an icon and a name), the
+ * first one marked as the one Enter opens. */
+#define WM_ASK_ROWS	   6
+#define WM_ASK_NAME_MAX	   24
+#define WM_ASK_PANEL_W	   280
+#define WM_ASK_ROW_H	   34
+#define WM_ASK_ROW_ICON	   24
+#define WM_ASK_PAD	   6 /* inside the panel, around the rows */
+#define WM_ASK_GAP	   8 /* between the panel and the dock */
 /* Rows the dock takes at the bottom of the surface, its inset above and below included. */
 #define WM_DOCK_SPACE	   (WM_DOCK_H + 2 * WM_DOCK_INSET)
 #define WM_MENU_ITEMS	   2u
@@ -163,6 +174,10 @@ struct wm {
 	/* The ask field: open (taking the keyboard) or not, and what is typed into it. */
 	bool ask_open;
 	char ask_text[WM_ASK_MAX + 1];
+	/* Its results: names, icons (ICON_*) and how many. */
+	char ask_names[WM_ASK_ROWS][WM_ASK_NAME_MAX + 1];
+	u32 ask_icons[WM_ASK_ROWS];
+	u32 ask_count;
 };
 
 /* Start with no windows on surface, the desktop in colour desktop, windows in the
@@ -259,6 +274,15 @@ struct gfx_rect wm_dock_item(const struct wm *wm, u32 k);
  * owns the keyboard; a click on the field is told as WM_BAR_ASK. */
 struct gfx_rect wm_dock_field(const struct wm *wm);
 void wm_set_ask(struct wm *wm, bool open, const char *text);
+
+/* The ask field's results from now on: n names (at most WM_ASK_ROWS, each cut to
+ * WM_ASK_NAME_MAX characters) with their icons; shown only while the field is open.
+ * Reported as damage when they change. A click on result k is told as WM_BAR_RESULT + k;
+ * the panel covers the windows under it. */
+void wm_set_ask_results(struct wm *wm, const char *const *names, const u32 *icons, u32 n);
+/* Where the results panel and its row k are (empty when not shown). */
+struct gfx_rect wm_ask_results(const struct wm *wm);
+struct gfx_rect wm_ask_row(const struct wm *wm, u32 k);
 
 /* The highest a window's top may be dragged: below the top bar when it is on, else 0. */
 s32 wm_top(const struct wm *wm);

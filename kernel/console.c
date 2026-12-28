@@ -13,10 +13,12 @@
 #include "fbcon.h"
 #include "hal.h"
 #include "heap.h"
+#include "file.h"
 #include "keyboard.h"
 #include "lib/clock.h"
 #include "lib/cursor.h"
 #include "lib/kprintf.h"
+#include "lib/search.h"
 #include "lib/glass.h"
 #include "lib/icons.h"
 #include "lib/wallpaper.h"
@@ -68,6 +70,25 @@ static char ask_text[WM_ASK_MAX + 1];
 static usize ask_len;
 static volatile bool ask_due;
 static char ask_done[WM_ASK_MAX + 1];
+
+/*
+ * What the ask field searches: the dock's apps (by name, in the dock's order) and the
+ * boot volume's files (read by the look thread each time the field opens, as reading
+ * the disk must not happen in an interrupt). ask_found holds the places of the results
+ * shown, best first; Enter or a click hands one to the look thread (ask_pick, a name
+ * copied, and whether it is an app; -1: none) to open.
+ */
+#define ASK_APPS  6u
+#define ASK_FILES 32u
+static const char *const ask_app_names[ASK_APPS] = {"Files", "Terminal",   "Text editor",
+						    "Notes", "Ask the AI", "Settings"};
+static char ask_files[ASK_FILES][FAT32_NAME_SIZE];
+static u32 ask_file_count;
+static volatile bool ask_load_due;
+static u32 ask_found[WM_ASK_ROWS];
+static u32 ask_found_n;
+static int ask_pick = -1; /* the app's place in the dock, or ASK_APPS for a file */
+static char ask_pick_name[FAT32_NAME_SIZE];
 
 /* The dock's apps, left to right; only the Terminal can be started yet. */
 static const u32 dock_apps[] = {ICON_FILES, ICON_TERMINAL, ICON_TEXT,
@@ -194,7 +215,49 @@ static void prog_event(int slot, u64 type, u64 data)
 
 static void show(void);
 
-/* Open or close the ask field (closing forgets its text) and show it. */
+/* True if name is a program's file (ending in .BIN). */
+static bool is_program(const char *name)
+{
+	usize len = 0;
+
+	while (name[len])
+		len++;
+	return len > 4 && name[len - 4] == '.' && name[len - 3] == 'B' && name[len - 2] == 'I' &&
+	       name[len - 1] == 'N';
+}
+
+/* Search the apps and files for the ask field's text and show the best results
+ * (interrupts off). */
+static void ask_search(void)
+{
+	const char *names[ASK_APPS + ASK_FILES];
+	const char *shown[WM_ASK_ROWS];
+	u32 icons[WM_ASK_ROWS];
+
+	for (u32 i = 0; i < ASK_APPS; i++)
+		names[i] = ask_app_names[i];
+	for (u32 i = 0; i < ask_file_count; i++)
+		names[ASK_APPS + i] = ask_files[i];
+	ask_found_n =
+	    search_names(ask_text, names, ASK_APPS + ask_file_count, ask_found, WM_ASK_ROWS);
+	for (u32 k = 0; k < ask_found_n; k++) {
+		u32 at = ask_found[k];
+
+		shown[k] = names[at];
+		/* Apps show their own icon; programs (.BIN) run in a terminal; other files
+		 * are shown as text. */
+		if (at < ASK_APPS)
+			icons[k] = dock_apps[at];
+		else if (is_program(names[at]))
+			icons[k] = ICON_TERMINAL;
+		else
+			icons[k] = ICON_TEXT;
+	}
+	wm_set_ask_results(&wm, shown, icons, ask_found_n);
+}
+
+/* Open or close the ask field (closing forgets its text and results) and show it.
+ * Opening asks the look thread to read the files again. */
 static void ask_set(bool open)
 {
 	if (!open) {
@@ -202,26 +265,50 @@ static void ask_set(bool open)
 		ask_text[0] = '\0';
 	}
 	ask_open = open;
+	ask_search();
 	wm_set_ask(&wm, open, ask_text);
+	if (open && look_thread) {
+		ask_load_due = true;
+		look_due = true;
+		thread_wake(look_thread);
+	}
 	show();
 }
 
+/* Result k of the ask field chosen (Enter: the first, or a click): the field closes and
+ * the look thread logs what was typed and opens the result, if there is one. */
+static void ask_choose(u32 k)
+{
+	for (usize i = 0; i <= ask_len; i++)
+		ask_done[i] = ask_text[i];
+	ask_pick = -1;
+	if (k < ask_found_n) {
+		u32 at = ask_found[k];
+		const char *name = at < ASK_APPS ? ask_app_names[at] : ask_files[at - ASK_APPS];
+		usize i = 0;
+
+		for (; name[i] && i < FAT32_NAME_SIZE - 1; i++)
+			ask_pick_name[i] = name[i];
+		ask_pick_name[i] = '\0';
+		ask_pick = at < ASK_APPS ? (int)at : (int)ASK_APPS;
+	}
+	ask_set(false);
+	if (look_thread && ask_done[0]) {
+		ask_due = true;
+		look_due = true;
+		thread_wake(look_thread);
+	}
+}
+
 /*
- * A key for the open ask field: letters go into it, Backspace takes the last one back,
- * Escape closes it, and Enter hands the text to the look thread (which will search with
- * it) and closes it.
+ * A key for the open ask field: letters go into it, Backspace takes the last one back
+ * (the results follow each change), Escape closes it, and Enter opens the first result
+ * (or only hands the text on, with none) and closes it.
  */
 static void ask_key(char c)
 {
 	if (c == '\r' || c == '\n') {
-		for (usize i = 0; i <= ask_len; i++)
-			ask_done[i] = ask_text[i];
-		ask_set(false);
-		if (look_thread && ask_done[0]) {
-			ask_due = true;
-			look_due = true;
-			thread_wake(look_thread);
-		}
+		ask_choose(0);
 		return;
 	}
 	if (c == 0x1b) {
@@ -235,6 +322,7 @@ static void ask_key(char c)
 		ask_text[ask_len++] = c;
 		ask_text[ask_len] = '\0';
 	}
+	ask_search();
 	wm_set_ask(&wm, true, ask_text);
 	show();
 }
@@ -369,11 +457,16 @@ static void pointer_moved(u32 x, u32 y, u32 buttons)
 		/* The ask field: a click opens it, a press anywhere else closes it. */
 		if (bar == WM_BAR_ASK && !ask_open)
 			ask_set(true);
+		if (bar >= WM_BAR_RESULT && bar < WM_BAR_RESULT + WM_ASK_ROWS && ask_open)
+			ask_choose(bar - WM_BAR_RESULT);
 		if (press && ask_open) {
-			struct gfx_rect f = wm_dock_field(&wm);
+			struct gfx_rect f = wm_dock_field(&wm), r = wm_ask_results(&wm);
+			bool in_f = (s32)x >= f.x && (s32)y >= f.y && (s32)x < f.x + f.w &&
+				    (s32)y < f.y + f.h;
+			bool in_r = (s32)x >= r.x && (s32)y >= r.y && (s32)x < r.x + r.w &&
+				    (s32)y < r.y + r.h;
 
-			if ((s32)x < f.x || (s32)y < f.y || (s32)x >= f.x + f.w ||
-			    (s32)y >= f.y + f.h)
+			if (!in_f && !in_r)
 				ask_set(false);
 		}
 		if (bar == WM_BAR_CLOSE)
@@ -685,6 +778,86 @@ static void look_second(void)
 	thread_wake(look_thread);
 }
 
+/* The boot volume's files (not its directories) for the ask field, read in the look
+ * thread; the results are worked out again with them if the field is still open. */
+static void ask_load_files(void)
+{
+	static char names[ASK_FILES][FAT32_NAME_SIZE];
+	struct fat32 *fs = file_get_volume();
+	struct fat32_file f;
+	char name[FAT32_NAME_SIZE];
+	u32 n = 0;
+
+	for (u32 i = 0; fs && n < ASK_FILES && file_readdir(fs, i, name, &f) == 0; i++) {
+		if (f.directory)
+			continue;
+		for (usize k = 0; k < FAT32_NAME_SIZE; k++)
+			names[n][k] = name[k];
+		n++;
+	}
+
+	unsigned long flags = arch_irq_save();
+
+	for (u32 i = 0; i < n; i++)
+		for (usize k = 0; k < FAT32_NAME_SIZE; k++)
+			ask_files[i][k] = names[i][k];
+	ask_file_count = n;
+	if (desktop_on && ask_open) {
+		ask_search();
+		show();
+	}
+	arch_irq_restore(flags);
+}
+
+/*
+ * What was typed into the ask field and Enter (or a click) chose: the log says what was
+ * typed, then the choice opens. The Terminal opens a terminal; the other apps are not
+ * written yet. A file opens in a new terminal, which runs it (a program, .BIN) or shows
+ * it with cat, until the file viewer comes.
+ */
+static void ask_open_pick(const char *asked, int pick, const char *name)
+{
+	kprintf("Ask or search: %s\n", asked);
+	if (pick < 0)
+		return;
+	if (pick == (int)DOCK_TERMINAL) {
+		if (console_term_open() >= 0)
+			kprintf("Terminal: opened from the search\n");
+		return;
+	}
+	if (pick < (int)ASK_APPS) {
+		kprintf("Ask or search: %s is not ready yet\n", name);
+		return;
+	}
+
+	long id = console_term_open();
+	usize len = 0;
+
+	if (id < 0) {
+		kprintf("Ask or search: no terminal for %s\n", name);
+		return;
+	}
+	while (name[len])
+		len++;
+
+	const char *verb = is_program(name) ? "run " : "cat ";
+	unsigned long flags = arch_irq_save();
+	struct term *m = term_of((u32)id);
+
+	/* The command, typed into the new terminal for its shell (TERM_KEYS holds it). */
+	for (usize i = 0; m && i < 4; i++)
+		m->keys[m->head++ % TERM_KEYS] = verb[i];
+	for (usize i = 0; m && i < len; i++)
+		m->keys[m->head++ % TERM_KEYS] = name[i];
+	if (m) {
+		m->keys[m->head++ % TERM_KEYS] = '\n';
+		if (m->reader)
+			thread_wake(m->reader);
+	}
+	arch_irq_restore(flags);
+	kprintf("Ask or search: %s opened in a terminal\n", name);
+}
+
 static void follow_time(void *arg)
 {
 	(void)arg;
@@ -696,17 +869,24 @@ static void follow_time(void *arg)
 			thread_block();
 		look_due = false;
 		bool flip = switch_due, about = about_due, term = term_due, ask = ask_due;
-		char asked[WM_ASK_MAX + 1];
+		bool load = ask_load_due;
+		char asked[WM_ASK_MAX + 1], picked[FAT32_NAME_SIZE];
+		int pick = ask_pick;
 
 		for (usize i = 0; i <= WM_ASK_MAX; i++)
 			asked[i] = ask_done[i];
+		for (usize i = 0; i < FAT32_NAME_SIZE; i++)
+			picked[i] = ask_pick_name[i];
 		switch_due = false;
 		about_due = false;
 		term_due = false;
 		ask_due = false;
+		ask_load_due = false;
 		arch_irq_restore(flags);
+		if (load)
+			ask_load_files();
 		if (ask)
-			kprintf("Ask or search: %s\n", asked); /* searching comes next */
+			ask_open_pick(asked, pick, picked);
 		if (about)
 			(void)console_about();
 		if (term && console_term_open() >= 0)

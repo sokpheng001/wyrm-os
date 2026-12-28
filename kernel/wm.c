@@ -51,6 +51,7 @@ void wm_init(struct wm *wm, struct gfx_surface *surface, u32 desktop)
 	wm->dock_open = 0;
 	wm->ask_open = false;
 	wm->ask_text[0] = '\0';
+	wm->ask_count = 0;
 	for (u32 i = 0; i < WM_MAX_WINDOWS; i++)
 		wm->slots[i].id = 0;
 }
@@ -421,11 +422,63 @@ struct gfx_rect wm_dock_field(const struct wm *wm)
 				 WM_DOCK_FIELD_W, WM_DOCK_FIELD_H};
 }
 
+struct gfx_rect wm_ask_results(const struct wm *wm)
+{
+	struct gfx_rect f = wm_dock_field(wm);
+	s32 h = 2 * WM_ASK_PAD + (s32)wm->ask_count * WM_ASK_ROW_H;
+	s32 y = wm_dock_rect(wm).y - WM_ASK_GAP - h;
+
+	if (gfx_rect_empty(f) || !wm->ask_open || !wm->ask_count || y < wm_top(wm))
+		return (struct gfx_rect){0, 0, 0, 0};
+	return (struct gfx_rect){f.x, y, WM_ASK_PANEL_W, h};
+}
+
+struct gfx_rect wm_ask_row(const struct wm *wm, u32 k)
+{
+	struct gfx_rect p = wm_ask_results(wm);
+
+	if (gfx_rect_empty(p) || k >= wm->ask_count)
+		return (struct gfx_rect){0, 0, 0, 0};
+	return (struct gfx_rect){p.x + WM_ASK_PAD, p.y + WM_ASK_PAD + (s32)k * WM_ASK_ROW_H,
+				 p.w - 2 * WM_ASK_PAD, WM_ASK_ROW_H};
+}
+
+/* The results panel changed from was: both places are drawn again. */
+static void results_changed(struct wm *wm, struct gfx_rect was)
+{
+	tell(wm, was);
+	tell(wm, wm_ask_results(wm));
+}
+
+void wm_set_ask_results(struct wm *wm, const char *const *names, const u32 *icons, u32 n)
+{
+	struct gfx_rect was = wm_ask_results(wm);
+	bool same = (n > WM_ASK_ROWS ? WM_ASK_ROWS : n) == wm->ask_count;
+
+	if (n > WM_ASK_ROWS)
+		n = WM_ASK_ROWS;
+	for (u32 k = 0; k < n; k++) {
+		usize i = 0;
+
+		for (; names && names[k] && names[k][i] && i < WM_ASK_NAME_MAX; i++) {
+			same &= wm->ask_names[k][i] == names[k][i];
+			wm->ask_names[k][i] = names[k][i];
+		}
+		same &= wm->ask_names[k][i] == '\0' && wm->ask_icons[k] == icons[k];
+		wm->ask_names[k][i] = '\0';
+		wm->ask_icons[k] = icons[k];
+	}
+	wm->ask_count = n;
+	if (!same)
+		results_changed(wm, was);
+}
+
 void wm_set_ask(struct wm *wm, bool open, const char *text)
 {
 	char now[WM_ASK_MAX + 1];
 	usize n = 0;
 	bool same = open == wm->ask_open;
+	struct gfx_rect was = wm_ask_results(wm);
 
 	while (text && text[n] && n < WM_ASK_MAX) {
 		now[n] = text[n];
@@ -439,6 +492,8 @@ void wm_set_ask(struct wm *wm, bool open, const char *text)
 	wm->ask_open = open;
 	if (!same)
 		tell(wm, wm_dock_field(wm));
+	if (open != (was.w > 0))
+		results_changed(wm, was);
 }
 
 void wm_set_dock(struct wm *wm, const u32 *icons, u32 n)
@@ -475,6 +530,9 @@ static u32 bar_part(const struct wm *wm, s32 x, s32 y)
 			return WM_BAR_DOCK + k;
 	if (in_rect(wm_dock_field(wm), x, y))
 		return WM_BAR_ASK;
+	for (u32 k = 0; k < wm->ask_count; k++)
+		if (in_rect(wm_ask_row(wm, k), x, y))
+			return WM_BAR_RESULT + k;
 	struct gfx_rect m = wm_menu_rect(wm);
 
 	if (!gfx_rect_empty(m)) {
@@ -717,6 +775,49 @@ static void draw_menu(struct wm *wm, struct gfx_rect clip)
 	}
 }
 
+/* The ask field's results, while it is open: a glass (or solid) panel with a row each,
+ * the first on the accent colour (Enter opens it). */
+static void draw_results(struct wm *wm, struct gfx_rect clip)
+{
+	struct gfx_surface *s = wm->surface;
+	const struct theme *t = &wm->theme;
+	struct gfx_rect p = wm_ask_results(wm);
+
+	clip = gfx_rect_intersect(clip, p);
+	if (gfx_rect_empty(clip))
+		return;
+	if (fits(wm, wm->glass)) {
+		struct glass_look gl;
+
+		glass_look_for(t->dark, t->glass, &gl);
+		glass_panel(s, clip, p, t->r_pane, wm->glass, &gl);
+	} else {
+		struct gfx_rect inner = {p.x + WM_BORDER, p.y + WM_BORDER, p.w - 2 * WM_BORDER,
+					 p.h - 2 * WM_BORDER};
+
+		fill_round(s, clip, p, t->r_pane, t->line);
+		fill_round(s, clip, inner, t->r_pane - WM_BORDER, t->surface);
+	}
+	for (u32 k = 0; k < wm->ask_count; k++) {
+		struct gfx_rect row = wm_ask_row(wm, k), cut = gfx_rect_intersect(clip, row);
+		s32 ix = row.x + (WM_ASK_ROW_H - WM_ASK_ROW_ICON) / 2;
+		usize n = 0;
+
+		if (gfx_rect_empty(cut))
+			continue;
+		if (k == 0)
+			fill_round(s, cut, row, t->r_control, t->accent);
+		(void)icon_draw(s, cut, ix, row.y + (WM_ASK_ROW_H - WM_ASK_ROW_ICON) / 2,
+				WM_ASK_ROW_ICON, wm->ask_icons[k]);
+		while (wm->ask_names[k][n])
+			n++;
+		(void)stroke_prop_text(s, cut, ix + WM_ASK_ROW_ICON + WM_ASK_PAD + 4,
+				       row.y + (WM_ASK_ROW_H - WM_BAR_H) / 2 + WM_BAR_TEXT_Y,
+				       t->font, wm->ask_names[k], n, WM_BAR_SCALE, STROKE_REGULAR,
+				       k == 0 ? t->on_accent : t->text, wm->text_scratch);
+	}
+}
+
 void wm_draw(struct wm *wm, struct gfx_rect area)
 {
 	struct gfx_rect clip = gfx_rect_intersect(area, gfx_surface_rect(wm->surface));
@@ -734,6 +835,7 @@ void wm_draw(struct wm *wm, struct gfx_rect area)
 	draw_bar(wm, clip);
 	draw_dock(wm, clip);
 	draw_menu(wm, clip);
+	draw_results(wm, clip);
 }
 
 struct wm_window *wm_find(struct wm *wm, u32 id)
@@ -912,9 +1014,10 @@ static void move_top(struct wm *wm, struct gfx_rect old, struct gfx_rect now)
 	}
 	/* The top bar and the menu lie over every window: what was moved under them is drawn
 	 * again, and so is where their own pixels (moved along with the window's) landed. */
-	const struct gfx_rect over[3] = {wm_bar_rect(wm), wm_menu_rect(wm), wm_dock_rect(wm)};
+	const struct gfx_rect over[4] = {wm_bar_rect(wm), wm_menu_rect(wm), wm_dock_rect(wm),
+					 wm_ask_results(wm)};
 
-	for (u32 i = 0; i < 3; i++) {
+	for (u32 i = 0; i < 4; i++) {
 		struct gfx_rect o = over[i], moved = {o.x + dx, o.y + dy, o.w, o.h};
 
 		if (gfx_rect_empty(o))
@@ -975,6 +1078,8 @@ u32 wm_window_at(const struct wm *wm, s32 x, s32 y)
 	if (in_rect(wm_menu_rect(wm), x, y))
 		return 0;
 	if (wm->dock_count && wm_frame_holds(wm_dock_rect(wm), dock_radius(wm), x, y))
+		return 0;
+	if (in_rect(wm_ask_results(wm), x, y))
 		return 0;
 	for (u32 i = wm->count; i-- > 0;) {
 		const struct wm_window *w = &wm->slots[wm->order[i]];

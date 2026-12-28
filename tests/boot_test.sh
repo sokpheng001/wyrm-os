@@ -1655,32 +1655,38 @@ for run in $RUNS; do
         # (the look thread says so), which gets the keyboard: "echo dock" answers in it.
         # A click on the ask field (460,756) opens it and takes the keyboard; a click on
         # the terminal (700,400) closes it and forgets the "x" typed; opened again,
-        # "files" and Enter hand it on (the log says so; "xfiles" would fail) and close
-        # it, so the terminal has the keyboard
-        # again: icons opens the Icons window, and with it focused Space opens the field:
-        # "notes" goes the same way, then "ab" stays in the open field. The screen must
-        # show the new terminal's background (frame at 490,60) and the console's beside
-        # it, the dock's glass, the open field's accent ring and the mark under the
-        # Terminal.
+        # "files" and Enter open the first result, the Files app (not written yet: the log
+        # says so; "xfiles" would find nothing), and close it, so the terminal has the
+        # keyboard again: icons opens the Icons window, and with it focused Space opens
+        # the field: "hello.t" and Enter open HELLO.TXT in a new terminal, which shows it.
+        # Opened with a click, "term" shows one result, the Terminal (row at 378,674), and
+        # a click on it opens a terminal. Last, "hello.b" stays in the open field. The
+        # screen must show the new terminals' background, the dock's glass, the open
+        # field's accent ring, its two results in a glass panel (HELLO.BIN first, marked
+        # in the accent colour at 630,657, then CHELLO.BIN on the glass) and the mark
+        # under the Terminal.
         type_when="$SHELL_PROMPT"
         pointer_steps="key:desktop%0a wait:2 abs:16486,30965 click:left wait:3
             key:echo%20dock%0a wait:2 abs:11776,30965 click:left wait:1 key:x wait:1
             abs:17920,16384 click:left wait:1 abs:11776,30965 click:left wait:1 key:files%0a
-            wait:2
-            key:icons%0a wait:2 key:%20 wait:1 key:notes%0a wait:2 key:%20 wait:1 key:ab
-            wait:2"
+            wait:2 key:icons%0a wait:2 key:%20 wait:1 key:hello.t%0a wait:3
+            abs:11776,30965 click:left wait:1 key:term wait:1 abs:12800,28262 click:left
+            wait:3 abs:11776,30965 click:left wait:1 key:hello.b wait:2"
         pc_extra="-device qemu-xhci,id=xhci -device usb-kbd,bus=xhci.0
               -device usb-tablet,bus=xhci.0"
         expect=$(printf '%s\n' "$expect" "$(first_program_expect pc)" \
             "${SHELL_PROMPT}desktop" "Desktop: the console is in a window, 66x32 characters" \
             "Terminal: opened from the dock" "Shell:  type help for the commands" \
             "${SHELL_PROMPT}echo dock" "dock" "Ask or search: files" \
-            "Ask or search: notes")
+            "Ask or search: Files is not ready yet" "Ask or search: hello.t" \
+            "Ask or search: HELLO.TXT opened in a terminal" \
+            "Hello from the Wyrm OS test disk!" "Ask or search: term" \
+            "Terminal: opened from the search")
         screen_pixels="1000,500=$CONSOLE_BG 816,600=$CONSOLE_BG
             366,758=$(glass 1280 800 light 366 758 fill) 460,740=2f6fde 460,741=2f6fde
-            644,787=1c1c24
+            644,787=1c1c24 630,657=2f6fde 630,691=$(glass 1280 800 light 630 691 fill)
             1270,600=$(wall 1280 800 light 1270 600)"
-        timeout=$((timeout + 20))
+        timeout=$((timeout + 30))
         ;;
     poweroff)
         # pc only: poweroff at the shell must switch the machine off through ACPI (the
