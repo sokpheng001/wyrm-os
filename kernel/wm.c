@@ -47,6 +47,9 @@ void wm_init(struct wm *wm, struct gfx_surface *surface, u32 desktop)
 	wm->bar_press = WM_BAR_NONE;
 	wm->bar_click = WM_BAR_NONE;
 	wm->menu_open = false;
+	wm->req_open = false;
+	wm->req_who[0] = '\0';
+	wm->req_what[0] = '\0';
 	wm->dock_count = 0;
 	wm->dock_open = 0;
 	wm->dock_pos = WM_DOCK_BOTTOM;
@@ -644,9 +647,68 @@ static s32 dock_radius(const struct wm *wm)
 	return r < 0 ? 0 : r > half ? half : r;
 }
 
+struct gfx_rect wm_request_rect(const struct wm *wm)
+{
+	s32 sw = (s32)wm->surface->width, sh = (s32)wm->surface->height;
+
+	if (!wm->req_open)
+		return (struct gfx_rect){0, 0, 0, 0};
+	return (struct gfx_rect){(sw - WM_REQ_W) / 2, (sh - WM_REQ_H) / 2, WM_REQ_W, WM_REQ_H};
+}
+
+struct gfx_rect wm_request_button(const struct wm *wm, u32 which)
+{
+	struct gfx_rect p = wm_request_rect(wm);
+	s32 x = p.x + p.w - WM_REQ_PAD - WM_REQ_BUTTON_W;
+
+	if (gfx_rect_empty(p) || (which != WM_BAR_DENY && which != WM_BAR_ALLOW))
+		return (struct gfx_rect){0, 0, 0, 0};
+	if (which == WM_BAR_DENY)
+		x -= WM_REQ_BUTTON_W + WM_REQ_BUTTON_GAP;
+	return (struct gfx_rect){x, p.y + p.h - WM_REQ_PAD - WM_REQ_BUTTON_H, WM_REQ_BUTTON_W,
+				 WM_REQ_BUTTON_H};
+}
+
+/* Copy at most max characters of from into to (max + 1 bytes); true if it changed. */
+static bool copy_text(char *to, const char *from, usize max)
+{
+	bool changed = false;
+	usize n = 0;
+
+	for (; from && from[n] && n < max; n++) {
+		changed |= to[n] != from[n];
+		to[n] = from[n];
+	}
+	changed |= to[n] != '\0';
+	to[n] = '\0';
+	return changed;
+}
+
+void wm_set_request(struct wm *wm, const char *who, const char *what)
+{
+	bool changed = wm->req_open != (who != NULL);
+
+	if (who) {
+		changed |= copy_text(wm->req_who, who, WM_REQ_WHO_MAX);
+		changed |= copy_text(wm->req_what, what, WM_REQ_WHAT_MAX);
+	}
+	if (!changed)
+		return;
+	tell(wm, wm_request_rect(wm)); /* closing: before it is gone */
+	wm->req_open = who != NULL;
+	tell(wm, wm_request_rect(wm));
+}
+
 /* The part of the top bar, of the open menu, or of the dock at x, y. */
 static u32 bar_part(const struct wm *wm, s32 x, s32 y)
 {
+	if (wm->req_open) {
+		/* The request takes every press. */
+		if (in_rect(wm_request_button(wm, WM_BAR_DENY), x, y))
+			return WM_BAR_DENY;
+		return in_rect(wm_request_button(wm, WM_BAR_ALLOW), x, y) ? WM_BAR_ALLOW
+									  : WM_BAR_NONE;
+	}
 	for (u32 k = 0; k < wm->dock_count; k++)
 		if (in_rect(wm_dock_item(wm, k), x, y))
 			return WM_BAR_DOCK + k;
@@ -948,6 +1010,70 @@ static void draw_results(struct wm *wm, struct gfx_rect clip)
 	}
 }
 
+/* One of the request's buttons: Allow once on the accent colour, Deny plain. */
+static void draw_request_button(struct wm *wm, struct gfx_rect clip, u32 which, const char *word)
+{
+	struct gfx_surface *s = wm->surface;
+	const struct theme *t = &wm->theme;
+	struct gfx_rect b = wm_request_button(wm, which);
+	usize n = 0;
+
+	while (word[n])
+		n++;
+	u32 tw = stroke_prop_width(t->font, word, n, WM_BAR_SCALE, STROKE_REGULAR);
+
+	if (which == WM_BAR_ALLOW) {
+		fill_round(s, clip, b, t->r_control, t->accent);
+	} else {
+		struct gfx_rect in = {b.x + WM_BORDER, b.y + WM_BORDER, b.w - 2 * WM_BORDER,
+				      b.h - 2 * WM_BORDER};
+
+		fill_round(s, clip, b, t->r_control, t->line);
+		fill_round(s, clip, in, t->r_control - WM_BORDER, t->surface);
+	}
+	(void)stroke_prop_text(s, gfx_rect_intersect(clip, b), b.x + (b.w - (s32)tw) / 2,
+			       b.y + (WM_REQ_BUTTON_H - WM_BAR_H) / 2 + WM_BAR_TEXT_Y, t->font,
+			       word, n, WM_BAR_SCALE, STROKE_REGULAR,
+			       which == WM_BAR_ALLOW ? t->on_accent : t->text, wm->text_scratch);
+}
+
+/* The permission request, over everything else: who in bold, what it asks, the buttons. */
+static void draw_request(struct wm *wm, struct gfx_rect clip)
+{
+	struct gfx_surface *s = wm->surface;
+	const struct theme *t = &wm->theme;
+	struct gfx_rect p = wm_request_rect(wm);
+	usize nw = 0, nh = 0;
+
+	clip = gfx_rect_intersect(clip, p);
+	if (gfx_rect_empty(clip))
+		return;
+	if (fits(wm, wm->glass)) {
+		struct glass_look gl;
+
+		glass_look_for(t->dark, t->glass, &gl);
+		glass_panel(s, clip, p, t->r_window, wm->glass, &gl);
+	} else {
+		struct gfx_rect inner = {p.x + WM_BORDER, p.y + WM_BORDER, p.w - 2 * WM_BORDER,
+					 p.h - 2 * WM_BORDER};
+
+		fill_round(s, clip, p, t->r_window, t->line);
+		fill_round(s, clip, inner, t->r_window - WM_BORDER, t->surface);
+	}
+	while (wm->req_who[nw])
+		nw++;
+	while (wm->req_what[nh])
+		nh++;
+	(void)stroke_prop_text(s, clip, p.x + WM_REQ_PAD, p.y + WM_REQ_PAD + WM_BAR_TEXT_Y, t->font,
+			       wm->req_who, nw, WM_BAR_SCALE, STROKE_BOLD, t->text,
+			       wm->text_scratch);
+	(void)stroke_prop_text(
+	    s, clip, p.x + WM_REQ_PAD, p.y + WM_REQ_PAD + WM_REQ_LINE + WM_BAR_TEXT_Y, t->font,
+	    wm->req_what, nh, WM_BAR_SCALE, STROKE_REGULAR, t->text, wm->text_scratch);
+	draw_request_button(wm, clip, WM_BAR_DENY, "Deny");
+	draw_request_button(wm, clip, WM_BAR_ALLOW, "Allow once");
+}
+
 void wm_draw(struct wm *wm, struct gfx_rect area)
 {
 	struct gfx_rect clip = gfx_rect_intersect(area, gfx_surface_rect(wm->surface));
@@ -966,6 +1092,7 @@ void wm_draw(struct wm *wm, struct gfx_rect area)
 	draw_dock(wm, clip);
 	draw_menu(wm, clip);
 	draw_results(wm, clip);
+	draw_request(wm, clip);
 }
 
 struct wm_window *wm_find(struct wm *wm, u32 id)
@@ -1144,10 +1271,10 @@ static void move_top(struct wm *wm, struct gfx_rect old, struct gfx_rect now)
 	}
 	/* The top bar and the menu lie over every window: what was moved under them is drawn
 	 * again, and so is where their own pixels (moved along with the window's) landed. */
-	const struct gfx_rect over[4] = {wm_bar_rect(wm), wm_menu_rect(wm), wm_dock_rect(wm),
-					 wm_ask_results(wm)};
+	const struct gfx_rect over[5] = {wm_bar_rect(wm), wm_menu_rect(wm), wm_dock_rect(wm),
+					 wm_ask_results(wm), wm_request_rect(wm)};
 
-	for (u32 i = 0; i < 4; i++) {
+	for (u32 i = 0; i < 5; i++) {
 		struct gfx_rect o = over[i], moved = {o.x + dx, o.y + dy, o.w, o.h};
 
 		if (gfx_rect_empty(o))
@@ -1246,6 +1373,8 @@ u32 wm_pointer(struct wm *wm, s32 x, s32 y, u32 buttons)
 		/* On the top bar or the menu: which part, for the click when the button is let
 		 * go. With the menu open, a press anywhere but on its items only closes it. */
 		wm->bar_press = bar_part(wm, x, y);
+		if (wm->req_open)
+			return 0; /* nothing under the request is pressed */
 		if (wm->menu_open) {
 			if (wm->bar_press < WM_BAR_ABOUT) {
 				wm->bar_press = WM_BAR_NONE;

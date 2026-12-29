@@ -137,6 +137,9 @@
 #          exactly, with no SETTINGS.NEW left
 #   badsettings (virt only) the copy's SETTINGS.TXT is damaged: it must be refused, the
 #          defaults used, and the file left as it was
+#   permission (pc only) a program without the windows permission asks for it: the
+#          permission request takes the keys typed meanwhile, Allow once and Deny are
+#          clicked, and the screen dump shows a third request still open
 #   windows (pc only) desktop and about, then the tablet drags the About window and
 #          clicks the console's: keys typed while About has the focus must not reach the
 #          shell, and the screen dump must show the windows where they were moved
@@ -187,7 +190,7 @@ after_missing() {
     done
 }
 
-RUNS=${RUNS:-"virt virt-el2 rpi4 virt-fault rpi4-fault virt-abort rpi4-abort virt-irq rpi4-irq virt-timer rpi4-timer virt-pmm rpi4-pmm virt-rodata rpi4-rodata virt-nx rpi4-nx virt-null rpi4-null virt-heap rpi4-heap virt-thread rpi4-thread virt-sched rpi4-sched virt-user rpi4-user virt-disk rpi4-disk virt-keyboard virt-keyburst virt-shell virt-settings virt-badsettings virt-desktop virt-appwin virt-fonts virt-pci virt-nvme virt-usbkbd virt-usbtablet virt-sata virt-vconsole virt-xhciacpi pc pc-basecpu pc-fullhd pc-pci pc-fault pc-stack pc-pmm pc-rodata pc-nx pc-null pc-guard pc-irq pc-timer pc-ioapic pc-keyboard pc-disk pc-user pc-shell pc-desktop pc-appearance pc-daytime pc-windows pc-appwin pc-fonts pc-appinput pc-terminal pc-dock pc-dockset pc-poweroff pc-reboot pc-nvme pc-usb pc-usbkbd pc-usbmouse pc-usbtablet pc-usbstick pc-usbboot pc-virtio pc-virtkbd pc-image pc-vhd pc-badsig pc-nosig pc-otherkey virt-uefi virt-uefiimage virt-uefidt virt-uefibad virt-uefigic3 virt-uefipci virt-uefiboot virt-uefihvf virt-uefisata virt-gic3 virt-irqgic3 virt-smash rpi4-smash pc-smash virt-heapsmash rpi4-heapsmash pc-heapsmash virt-kstack rpi4-kstack pc-kstack"}
+RUNS=${RUNS:-"virt virt-el2 rpi4 virt-fault rpi4-fault virt-abort rpi4-abort virt-irq rpi4-irq virt-timer rpi4-timer virt-pmm rpi4-pmm virt-rodata rpi4-rodata virt-nx rpi4-nx virt-null rpi4-null virt-heap rpi4-heap virt-thread rpi4-thread virt-sched rpi4-sched virt-user rpi4-user virt-disk rpi4-disk virt-keyboard virt-keyburst virt-shell virt-settings virt-badsettings virt-desktop virt-appwin virt-fonts virt-pci virt-nvme virt-usbkbd virt-usbtablet virt-sata virt-vconsole virt-xhciacpi pc pc-basecpu pc-fullhd pc-pci pc-fault pc-stack pc-pmm pc-rodata pc-nx pc-null pc-guard pc-irq pc-timer pc-ioapic pc-keyboard pc-disk pc-user pc-shell pc-desktop pc-appearance pc-daytime pc-windows pc-appwin pc-permission pc-fonts pc-appinput pc-terminal pc-dock pc-dockset pc-poweroff pc-reboot pc-nvme pc-usb pc-usbkbd pc-usbmouse pc-usbtablet pc-usbstick pc-usbboot pc-virtio pc-virtkbd pc-image pc-vhd pc-badsig pc-nosig pc-otherkey virt-uefi virt-uefiimage virt-uefidt virt-uefibad virt-uefigic3 virt-uefipci virt-uefiboot virt-uefihvf virt-uefisata virt-gic3 virt-irqgic3 virt-smash rpi4-smash pc-smash virt-heapsmash rpi4-heapsmash pc-heapsmash virt-kstack rpi4-kstack pc-kstack"}
 LOG_DIR=build/test
 MAKE=${MAKE:-make}
 QEMU_X86=${QEMU_X86:-qemu-system-x86_64}
@@ -1513,8 +1516,9 @@ for run in $RUNS; do
         timeout=$((timeout + 15))
         ;;
     appwin)
-        # desktop, then WINDOW.BIN three times. Without -w it is refused (exit code 1,
-        # SYS_EPERM, and the refusal reported). With -w it opens a 360x140 window, draws
+        # desktop, then WINDOW.BIN three times. Without -w it does not hold the windows
+        # permission: the kernel asks in a permission request, and Escape denies it (exit
+        # code 1, SYS_EPERM, and the refusal reported). With -w it opens a 360x140 window, draws
         # a blue bar and text, and ends; the kernel must close the window. With -w and a
         # long wait its window stays for the screen dump: the first program window is
         # centred, its top at 120 (frame 362x173, content 32 below its top), so a window
@@ -1526,14 +1530,15 @@ for run in $RUNS; do
         # typed all at once while a program runs can overflow the keyboard's queue
         # (seen on the CI's slower machine).
         type_when="$SHELL_PROMPT"
-        pointer_steps="key:desktop%0a wait:2 key:run%20WINDOW.BIN%0a wait:3
+        pointer_steps="key:desktop%0a wait:2 key:run%20WINDOW.BIN%0a wait:2 key:%1b wait:2
             key:run%20-w%20WINDOW.BIN%0a wait:3 key:run%20-w%20WINDOW.BIN%20100000000%0a"
         sw=$SCREEN_W sh_=$SCREEN_H chars=66x30
         [ "$board" = pc ] && sw=1280 sh_=800 chars=66x32
         wx=$(((sw - 362) / 2)) cx=$(((sw - 362) / 2 + 1)) cy=152
         expect=$(printf '%s\n' "$expect" "$(first_program_expect "$board")" \
             "${SHELL_PROMPT}desktop" "Desktop: the console is in a window, $chars characters" \
-            "${SHELL_PROMPT}run WINDOW.BIN" "denied windows" "[WINDOW.BIN exited with code 1]" \
+            "${SHELL_PROMPT}run WINDOW.BIN" "(WINDOW.BIN) denied windows by the user" \
+            "[WINDOW.BIN exited with code 1]" \
             "${SHELL_PROMPT}run -w WINDOW.BIN" "WINDOW.BIN: window open" \
             "[WINDOW.BIN exited with code 0]" "${SHELL_PROMPT}run -w WINDOW.BIN 100000000" \
             "WINDOW.BIN: waiting")
@@ -1543,6 +1548,35 @@ for run in $RUNS; do
             $((cx + 300)),$((cy + 30))=e5484d $((cx + 301)),$((cy + 30))=3fb06b
             $((cx + 300)),$((cy + 31))=3fb06b $((cx + 308)),$((cy + 30))=ffffff"
         timeout=$((timeout + 15))
+        ;;
+    permission)
+        # pc only, with the tablet: WINDOW.BIN without the windows permission, three
+        # times. The permission request (420x136 in the middle, at 430,332; Deny at
+        # 570,414 and Allow once at 706,414, each 124x34) takes the keys typed while it
+        # is open ("echo leak" must never reach the shell), and a click on Allow once
+        # lets the program open its window until it ends. A click on Deny refuses it.
+        # The third request stays open for the screen dump: the panel's glass, Allow
+        # once on the accent colour, and no program window (its title bar would cover
+        # the console's background at 640,125).
+        type_when="$SHELL_PROMPT"
+        pointer_steps="key:desktop%0a wait:2 key:run%20WINDOW.BIN%0a wait:2
+            key:echo%20leak%0a wait:1 abs:18942,17612 click:left wait:3
+            key:run%20WINDOW.BIN%20100000000%0a wait:2 abs:15359,17612 click:left wait:3
+            key:run%20WINDOW.BIN%20100000000%0a wait:3"
+        pc_extra="-device qemu-xhci,id=xhci -device usb-kbd,bus=xhci.0
+              -device usb-tablet,bus=xhci.0"
+        forbid="leak"
+        expect=$(printf '%s\n' "$expect" "$(first_program_expect pc)" \
+            "${SHELL_PROMPT}desktop" "Desktop: the console is in a window, 66x32 characters" \
+            "(WINDOW.BIN) allowed windows by the user, until it ends" "WINDOW.BIN: window open" \
+            "[WINDOW.BIN exited with code 0]" "(WINDOW.BIN) denied windows by the user" \
+            "[WINDOW.BIN exited with code 1]" "${SHELL_PROMPT}run WINDOW.BIN 100000000")
+        after_mark="${SHELL_PROMPT}run WINDOW.BIN 100000000"
+        after_lines=$(printf '%s\n' "(WINDOW.BIN) denied windows by the user" \
+            "[WINDOW.BIN exited with code 1]" "${SHELL_PROMPT}run WINDOW.BIN 100000000")
+        screen_pixels="440,400=$(glass 1280 800 light 440 400 fill) 712,431=2f6fde
+            712,445=2f6fde 640,125=$CONSOLE_BG"
+        timeout=$((timeout + 25))
         ;;
     fonts)
         # fonts added from the disk: SANS.TTF (Wyrm Sans) is read by FONTRD.BIN with no

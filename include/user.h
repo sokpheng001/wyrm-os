@@ -70,6 +70,9 @@ struct user_proc {
 	void *out_dst; /* where the output goes when the program ends */
 	u64 arg;       /* passed to the program in x0 */
 	u32 perms;     /* PERM_* bits the program holds (perm.h) */
+	/* Never asked for again while it runs: given up (SYS_PERM_DROP), or refused by the
+	 * user in a permission request. */
+	u32 no_asking;
 	struct thread *thread;
 	int exit_code;
 	bool exited;

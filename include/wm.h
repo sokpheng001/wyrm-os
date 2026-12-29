@@ -69,6 +69,8 @@
 #define WM_BAR_ABOUT	   3u /* the menu's items */
 #define WM_BAR_CLOSE	   4u
 #define WM_BAR_ASK	   5u /* the dock's ask field */
+#define WM_BAR_DENY	   6u /* the permission request's buttons */
+#define WM_BAR_ALLOW	   7u
 /* A click on the ask field's result k is told as WM_BAR_RESULT + k. */
 #define WM_BAR_RESULT	   8u
 /*
@@ -137,6 +139,22 @@ struct wm_window {
 	char title[WM_TITLE_MAX + 1];
 };
 
+/*
+ * A permission request (docs/DESIGN.md): "HELLO.BIN" over "wants to open windows", with
+ * Deny and Allow once, on a panel in the middle of the surface above every window, the
+ * bar and the dock. While it is open it takes every press: nothing under it can be
+ * clicked or dragged, and only its buttons are told (WM_BAR_DENY, WM_BAR_ALLOW).
+ */
+#define WM_REQ_WHO_MAX	  12u /* an 8.3 file name */
+#define WM_REQ_WHAT_MAX	  32u
+#define WM_REQ_W	  420
+#define WM_REQ_H	  136
+#define WM_REQ_PAD	  20
+#define WM_REQ_LINE	  30 /* from one line of text to the next */
+#define WM_REQ_BUTTON_W	  124
+#define WM_REQ_BUTTON_H	  34
+#define WM_REQ_BUTTON_GAP 12
+
 struct wm {
 	struct gfx_surface *surface; /* drawn onto */
 	u32 desktop;		     /* colour where no window is */
@@ -193,6 +211,10 @@ struct wm {
 	char ask_names[WM_ASK_ROWS][WM_ASK_NAME_MAX + 1];
 	u32 ask_icons[WM_ASK_ROWS];
 	u32 ask_count;
+	/* The permission request, while one is open. */
+	bool req_open;
+	char req_who[WM_REQ_WHO_MAX + 1];
+	char req_what[WM_REQ_WHAT_MAX + 1];
 };
 
 /* Start with no windows on surface, the desktop in colour desktop, windows in the
@@ -311,6 +333,14 @@ void wm_set_ask_results(struct wm *wm, const char *const *names, const u32 *icon
 /* Where the results panel and its row k are (empty when not shown). */
 struct gfx_rect wm_ask_results(const struct wm *wm);
 struct gfx_rect wm_ask_row(const struct wm *wm, u32 k);
+
+/* Open the permission request for who (cut to WM_REQ_WHO_MAX characters) asking what
+ * (cut to WM_REQ_WHAT_MAX), or close it (who NULL). Reported as damage. */
+void wm_set_request(struct wm *wm, const char *who, const char *what);
+/* Where the request and its button (WM_BAR_DENY or WM_BAR_ALLOW) are; empty when it is
+ * not open. */
+struct gfx_rect wm_request_rect(const struct wm *wm);
+struct gfx_rect wm_request_button(const struct wm *wm, u32 which);
 
 /* The highest a window's top may be dragged: below the top bar when it is on, else 0. */
 s32 wm_top(const struct wm *wm);

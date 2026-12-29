@@ -815,8 +815,8 @@ static void run_command(char *line)
 	} else if (equal(argv[0], "cat") && argc == 2) {
 		cmd_cat(argv[1]);
 	} else if (equal(argv[0], "run") && argc >= 2) {
-		/* -w: the user lets this program open windows (until permission requests
-		 * appear as windows of their own). */
+		/* -w: the user lets this program open windows from the start; without it, a
+		 * program that tries is asked about in a permission request. */
 		u32 first = equal(argv[1], "-w") ? 2 : 1;
 		u32 perms = PERM_CONSOLE | (first == 2 ? PERM_WINDOWS : 0);
 

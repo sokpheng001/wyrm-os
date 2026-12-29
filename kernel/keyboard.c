@@ -11,20 +11,21 @@
 #include "arch.h"
 
 /* Characters for key codes 0..KEYMAP_SIZE-1, without and with Shift; 0: no character. */
-#define KEYMAP_SIZE 58u
+#define KEYMAP_SIZE  58u
+#define KEY_CHAR_ESC 0x1b /* Escape (key code 1): the ASCII escape character */
 
 static const char keymap[KEYMAP_SIZE] = {
-    0,	  0,   '1', '2', '3', '4', '5', '6', '7', '8', '9',  '0', '-', '=',  '\b',
-    '\t', 'q', 'w', 'e', 'r', 't', 'y', 'u', 'i', 'o', 'p',  '[', ']', '\n', 0,
-    'a',  's', 'd', 'f', 'g', 'h', 'j', 'k', 'l', ';', '\'', '`', 0,   '\\', 'z',
-    'x',  'c', 'v', 'b', 'n', 'm', ',', '.', '/', 0,   '*',  0,	  ' ',
+    0,	  KEY_CHAR_ESC, '1', '2', '3', '4', '5', '6', '7', '8', '9',  '0', '-', '=',  '\b',
+    '\t', 'q',		'w', 'e', 'r', 't', 'y', 'u', 'i', 'o', 'p',  '[', ']', '\n', 0,
+    'a',  's',		'd', 'f', 'g', 'h', 'j', 'k', 'l', ';', '\'', '`', 0,	'\\', 'z',
+    'x',  'c',		'v', 'b', 'n', 'm', ',', '.', '/', 0,	'*',  0,   ' ',
 };
 
 static const char keymap_shift[KEYMAP_SIZE] = {
-    0,	  0,   '!', '@', '#', '$', '%', '^', '&', '*', '(', ')', '_', '+',  '\b',
-    '\t', 'Q', 'W', 'E', 'R', 'T', 'Y', 'U', 'I', 'O', 'P', '{', '}', '\n', 0,
-    'A',  'S', 'D', 'F', 'G', 'H', 'J', 'K', 'L', ':', '"', '~', 0,   '|',  'Z',
-    'X',  'C', 'V', 'B', 'N', 'M', '<', '>', '?', 0,   '*', 0,	 ' ',
+    0,	  KEY_CHAR_ESC, '!', '@', '#', '$', '%', '^', '&', '*', '(', ')', '_', '+',  '\b',
+    '\t', 'Q',		'W', 'E', 'R', 'T', 'Y', 'U', 'I', 'O', 'P', '{', '}', '\n', 0,
+    'A',  'S',		'D', 'F', 'G', 'H', 'J', 'K', 'L', ':', '"', '~', 0,   '|',  'Z',
+    'X',  'C',		'V', 'B', 'N', 'M', '<', '>', '?', 0,	'*', 0,	  ' ',
 };
 
 /* ASCII control characters are the letter's code with the top bits cleared. */

@@ -105,6 +105,12 @@ bool console_term_closing(void);
  * on the screen), or close it.
  */
 long console_win_open(s32 w, s32 h, const char *title);
+
+/* Ask the user, in a permission request on the desktop (wm_set_request), whether who
+ * may do what ("wants to open windows"); the calling thread waits for the answer, and
+ * requests from several threads are asked one after another. Returns 1 (Allow once), 0
+ * (Deny), or -1 when there is no desktop to ask on. */
+int console_request(const char *who, const char *what);
 void console_win_fill(u32 id, struct gfx_rect r, u32 color);
 void console_win_text(u32 id, s32 x, s32 y, const char *s, usize len, u32 scale, u32 color);
 void console_win_close(u32 id);

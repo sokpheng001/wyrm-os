@@ -21,6 +21,7 @@
 #include "syscall.h"
 #include "thread.h"
 #include "user.h"
+#include "wm.h"
 #include "lib/gfx.h"
 
 /* ASIDs in use; index 0 stands for ASID 1. */
@@ -158,6 +159,7 @@ struct user_proc *user_spawn_io(const char *name, const void *code, usize size, 
 	p->asid = a + 1;
 	p->arg = arg;
 	p->perms = perms & PERM_ALL;
+	p->no_asking = 0;
 	p->space = arch_mmu_space_create(p->asid);
 
 	const u8 *src = code;
@@ -455,16 +457,64 @@ static void user_console_write(const u8 *s, usize len)
 	}
 }
 
+/* What a program asks for, as a permission request says it ("wants to open windows"). */
+static const char *perm_request_text(u32 perm)
+{
+	switch (perm) {
+	case PERM_CONSOLE:
+		return "wants to write on the console";
+	case PERM_FILES:
+		return "wants to read your files";
+	case PERM_NETWORK:
+		return "wants to use the network";
+	case PERM_CAMERA:
+		return "wants to use the camera";
+	case PERM_MICROPHONE:
+		return "wants to use the microphone";
+	case PERM_WINDOWS:
+		return "wants to open windows";
+	default:
+		return NULL;
+	}
+}
+
 /*
- * True if the running program p holds perm. A refusal is reported on the console, so
- * the user can see what a program tried to reach.
+ * True if the running program p holds perm. If not, and the desktop is on, the user is
+ * asked in a permission request (console_request) while the program waits: Allow once
+ * gives it perm until it ends; Deny refuses, and it is not asked again while it runs
+ * (nor for a permission it gave up), so a program cannot nag. A refusal is reported on
+ * the console, so the user can see what a program tried to reach.
  */
-static bool user_may(const struct user_proc *p, u32 perm)
+static bool user_may(struct user_proc *p, u32 perm)
 {
 	if (perm_has(p->perms, perm))
 		return true;
 	struct thread *t = thread_current();
+	const char *what = perm_request_text(perm);
 
+	if (what && !(p->no_asking & perm)) {
+		char who[WM_REQ_WHO_MAX + 1];
+		usize n = 0;
+
+		for (; t->name[n] && n < WM_REQ_WHO_MAX; n++)
+			who[n] = t->name[n] >= 'a' && t->name[n] <= 'z' ? (char)(t->name[n] - 32)
+									: t->name[n];
+		who[n] = '\0';
+		int r = console_request(who, what);
+
+		if (r == 1) {
+			p->perms |= perm;
+			kprintf("perm: thread %u (%s) allowed %s by the user, until it ends\n",
+				t->id, t->name, perm_name(perm));
+			return true;
+		}
+		if (r == 0) {
+			p->no_asking |= perm;
+			kprintf("perm: thread %u (%s) denied %s by the user\n", t->id, t->name,
+				perm_name(perm));
+			return false;
+		}
+	}
 	kprintf("perm: thread %u (%s) denied %s\n", t->id, t->name, perm_name(perm));
 	return false;
 }
@@ -617,8 +667,10 @@ static long syscall_dispatch(u64 nr, u64 *regs)
 	case SYS_PERM_GET:
 		return (long)p->perms;
 	case SYS_PERM_DROP:
-		/* Only ever clears bits: there is no call that sets one. */
+		/* Only ever clears bits: there is no call that sets one, and one given up is
+		 * never asked for again. */
 		p->perms &= ~(u32)a0;
+		p->no_asking |= (u32)a0 & PERM_ALL;
 		return (long)p->perms;
 	case SYS_SEND:
 		return ipc_send(p, a0, &regs[1]);

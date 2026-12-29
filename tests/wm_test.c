@@ -1763,6 +1763,91 @@ static void test_dock_hide(void)
  * reader's answer, as the kernel keeps it): cut and centred like the stroke fonts', the
  * title bar's pixels exactly the reference's, a long title cut to what fits, and the
  * theme's own font again once the added one is dropped. */
+/* The permission request: in the middle above every window, its buttons told, and every
+ * press taken while it is open. */
+static void test_request(void)
+{
+	enum { BW = 640, BH = 240 };
+	static u32 px[BW * BH];
+	static struct gfx_surface big = {px, BW, BH, BW};
+	static struct wm wm;
+	struct gfx_rect whole = {0, 0, BW, BH}, f0 = {40, 20, 200, 150}, f1 = {250, 40, 200, 150};
+
+	wm_init(&wm, &big, DESK);
+	fill_content(0, f0);
+	fill_content(1, f1);
+	u32 back = wm_open(&wm, f0, "Back", content[0]);
+	u32 top = wm_open(&wm, f1, "Top", content[1]);
+
+	wm.damage = on_damage;
+	wm.damage_ctx = &wm;
+	check(gfx_rect_empty(wm_request_rect(&wm)) &&
+		  gfx_rect_empty(wm_request_button(&wm, WM_BAR_ALLOW)),
+	      "request: shown before it is open");
+
+	forget_damage();
+	wm_set_request(&wm, "WINDOW.BIN", "wants to open windows");
+	struct gfx_rect p = wm_request_rect(&wm), deny = wm_request_button(&wm, WM_BAR_DENY),
+			allow = wm_request_button(&wm, WM_BAR_ALLOW);
+
+	check(p.x == (BW - WM_REQ_W) / 2 && p.y == (BH - WM_REQ_H) / 2 && p.w == WM_REQ_W &&
+		  p.h == WM_REQ_H && covers(damage_all, p),
+	      "request: not in the middle, or not reported");
+	check(covers(p, deny) && covers(p, allow) && deny.x + deny.w < allow.x &&
+		  gfx_rect_empty(wm_request_button(&wm, WM_BAR_ASK)),
+	      "request: buttons not inside it, side by side");
+	forget_damage();
+	wm_set_request(&wm, "WINDOW.BIN", "wants to open windows");
+	check(damage_calls == 0, "request: the same request again reported");
+
+	/* Drawn over the windows: Allow once on the accent colour, Deny not. */
+	wm_draw(&wm, whole);
+	s32 ay = allow.y + allow.h / 2, py = 120, qx = 440;
+
+	check(px[ay * BW + allow.x + 6] == wm.theme.accent &&
+		  px[ay * BW + deny.x + 6] != wm.theme.accent,
+	      "request: buttons not drawn");
+	check(!is_content(px[py * BW + qx]) && !is_content(px[(p.y + 4) * BW + 200]),
+	      "request: the windows show through it");
+
+	/* A press on the window behind (outside the request) neither raises nor drags it;
+	 * a press on the top window's title bar does not drag it. */
+	wm_pointer(&wm, f0.x + 20, f0.y + 5, POINTER_LEFT);
+	wm_pointer(&wm, f0.x + 30, f0.y + 15, POINTER_LEFT);
+	wm_pointer(&wm, f0.x + 30, f0.y + 15, 0);
+	check(wm_focused(&wm) == top && wm_find(&wm, back)->frame.x == f0.x &&
+		  wm_bar_clicked(&wm) == WM_BAR_NONE,
+	      "request: a window behind it was pressed");
+	wm_pointer(&wm, f1.x + 20, f1.y + 5, POINTER_LEFT);
+	wm_pointer(&wm, f1.x + 60, f1.y + 8, POINTER_LEFT);
+	wm_pointer(&wm, f1.x + 60, f1.y + 8, 0);
+	check(wm_find(&wm, top)->frame.x == f1.x && wm_find(&wm, top)->frame.y == f1.y,
+	      "request: a window was dragged while it was open");
+
+	/* Its buttons are told; a press let go elsewhere is not a click. */
+	wm_pointer(&wm, deny.x + 5, deny.y + 5, POINTER_LEFT);
+	wm_pointer(&wm, deny.x + 5, deny.y + 5, 0);
+	check(wm_bar_clicked(&wm) == WM_BAR_DENY, "request: Deny not told");
+	wm_pointer(&wm, allow.x + 5, allow.y + 5, POINTER_LEFT);
+	wm_pointer(&wm, allow.x + 5, allow.y + 5, 0);
+	check(wm_bar_clicked(&wm) == WM_BAR_ALLOW, "request: Allow once not told");
+	wm_pointer(&wm, allow.x + 5, allow.y + 5, POINTER_LEFT);
+	wm_pointer(&wm, deny.x + 5, deny.y + 5, 0);
+	check(wm_bar_clicked(&wm) == WM_BAR_NONE, "request: a press moved off Allow told");
+
+	/* Closed: the windows show again and answer presses. */
+	forget_damage();
+	wm_set_request(&wm, NULL, NULL);
+	check(gfx_rect_empty(wm_request_rect(&wm)) && covers(damage_all, p),
+	      "request: closing not reported");
+	wm_draw(&wm, whole);
+	check(is_content(px[py * BW + qx]) && is_content(px[(p.y + 4) * BW + 200]),
+	      "request: still drawn after closing");
+	wm_pointer(&wm, deny.x + 5, deny.y + 5, POINTER_LEFT);
+	wm_pointer(&wm, deny.x + 5, deny.y + 5, 0);
+	check(wm_bar_clicked(&wm) == WM_BAR_NONE, "request: a button told after closing");
+}
+
 static void test_added_titles(const char *path)
 {
 	static unsigned char file[1 << 20];
@@ -1829,6 +1914,7 @@ int main(int argc, char **argv)
 	test_ask_results();
 	test_dock_look();
 	test_dock_hide();
+	test_request();
 	if (argc == 2)
 		test_added_titles(argv[1]);
 	else

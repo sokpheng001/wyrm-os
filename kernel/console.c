@@ -330,10 +330,74 @@ static void ask_key(char c)
 	show();
 }
 
+/*
+ * Permission requests (console_request): one open at a time. req_answer is 0 while it
+ * waits, then WM_BAR_DENY or WM_BAR_ALLOW, set only from the real mouse and keyboard
+ * (pointer_moved, route_key): a program cannot answer it, and a window a program draws
+ * to look like it grants nothing. Allow once is not taken for REQ_ARM_MS after the
+ * request appears, so a click meant for what was there before cannot allow it.
+ */
+#define REQ_ARM_MS 500u
+
+static bool req_busy;
+static u32 req_answer;
+static u64 req_since;
+static struct thread *req_waiter;
+
+static void req_answered(u32 answer)
+{
+	if (!req_busy || req_answer)
+		return;
+	if (answer == WM_BAR_ALLOW && time_uptime_ms() - req_since < REQ_ARM_MS)
+		return;
+	req_answer = answer;
+	if (req_waiter)
+		thread_wake(req_waiter);
+}
+
+int console_request(const char *who, const char *what)
+{
+	unsigned long flags = arch_irq_save();
+
+	/* One request at a time: a second waits its turn. */
+	while (req_busy && desktop_on) {
+		arch_irq_restore(flags);
+		thread_yield();
+		flags = arch_irq_save();
+	}
+	if (!desktop_on) {
+		arch_irq_restore(flags);
+		return -1;
+	}
+	req_busy = true;
+	req_answer = 0;
+	req_since = time_uptime_ms();
+	wm_set_request(&wm, who, what);
+	show();
+	while (!req_answer) {
+		req_waiter = thread_current();
+		thread_block();
+	}
+	req_waiter = NULL;
+	u32 answer = req_answer;
+
+	wm_set_request(&wm, NULL, NULL);
+	show();
+	req_busy = false;
+	arch_irq_restore(flags);
+	return answer == WM_BAR_ALLOW;
+}
+
 /* A key typed on the desktop: the open ask field takes it; else the focused window's
  * program, if it is one; else Space opens the ask field when no shell would read it. */
 static bool route_key(char c)
 {
+	/* An open permission request takes every key: Escape denies, Allow needs a click. */
+	if (desktop_on && req_busy) {
+		if (c == 0x1b)
+			req_answered(WM_BAR_DENY);
+		return true;
+	}
 	if (desktop_on && ask_open) {
 		ask_key(c);
 		return true;
@@ -457,6 +521,8 @@ static void pointer_moved(u32 x, u32 y, u32 buttons)
 		u32 bar = wm_bar_clicked(&wm);
 
 		close_clicked(clicked);
+		if (bar == WM_BAR_DENY || bar == WM_BAR_ALLOW)
+			req_answered(bar);
 		/* The ask field: a click opens it, a press anywhere else closes it. */
 		if (bar == WM_BAR_ASK && !ask_open)
 			ask_set(true);
