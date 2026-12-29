@@ -1362,6 +1362,9 @@ for run in $RUNS; do
             "[user] input and output areas work; writing the input or past the output is refused" \
             "[user] a program that never calls the kernel is stopped from outside")
         expect=$(printf '%s\n' "$expect" "Self-test: user mode OK")
+        # The self-test runs about 7 s on a fast machine; the CI's slower one ran past
+        # 10 s on rpi4 (only the waiting time changes: every check stays the same).
+        timeout=$((timeout + 10))
         ;;
     shell)
         # The normal kernel: commands typed at its shell must give these answers. The

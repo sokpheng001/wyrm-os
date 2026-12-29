@@ -12,6 +12,7 @@
 #include "drivers/virtio.h"
 #include "lib/kprintf.h"
 #include "mmio.h"
+#include "time.h"
 #include "virtio_mmio.h"
 
 /* Block request (5.2.6): header, data, then one status byte the device writes. */
@@ -31,8 +32,14 @@ struct virtio_blk_req {
 /* Largest transfer one descriptor can describe: its length is 32 bits. */
 #define VIRTIO_BLK_MAX_SECTORS (0xffffffffu / VIRTIO_BLK_SECTOR_SIZE)
 
-/* Polls of the used ring before a request is declared lost (QEMU answers in far fewer). */
-#define VIRTIO_BLK_POLL_LIMIT 100000000u
+/*
+ * How long a request may take before it is declared lost, measured on the hardware
+ * counter (time_uptime_ms runs with interrupts masked). A count of polls was used
+ * before, but how long a poll takes depends on the machine: on the CI's slow emulated
+ * CPU 100 million polls ran out before QEMU had written a sector to the host's disk.
+ */
+#define VIRTIO_BLK_TIMEOUT_MS 10000u
+#define VIRTIO_BLK_POLL_STEP  1024u /* polls between looks at the clock */
 
 /*
  * One request at a time, polled: the chain is always descriptors 0-2, put in the
@@ -84,10 +91,14 @@ int virtio_blk_rw(struct virtio_blk *blk, u64 sector, void *buf, u32 count, bool
 	else
 		mmio_write32(blk->base + VIRTIO_MMIO_QUEUE_NOTIFY, VIRTQ_BLK_REQUESTQ);
 
+	u64 start = time_uptime_ms(), waited = 0;
 	u32 polls = 0;
 
-	while (used->idx == blk->used_idx && ++polls < VIRTIO_BLK_POLL_LIMIT)
-		;
+	while (used->idx == blk->used_idx) {
+		if (++polls % VIRTIO_BLK_POLL_STEP == 0 &&
+		    (waited = time_uptime_ms() - start) >= VIRTIO_BLK_TIMEOUT_MS)
+			break;
+	}
 	bool done = used->idx != blk->used_idx;
 
 	if (done)
@@ -109,9 +120,9 @@ int virtio_blk_rw(struct virtio_blk *blk, u64 sector, void *buf, u32 count, bool
 	/* Said, so a disk that stops working is not a mystery: a lost request switches the
 	 * device off for good (above), a refused one fails only itself. */
 	if (!done)
-		kprintf("Disk:   virtio block request lost (%s at sector %lu, no answer after %u "
-			"polls); the disk is off now\n",
-			write ? "write" : "read", (unsigned long)sector, polls);
+		kprintf("Disk:   virtio block request lost (%s at sector %lu, no answer after %lu "
+			"ms); the disk is off now\n",
+			write ? "write" : "read", (unsigned long)sector, (unsigned long)waited);
 	else if (r != 0)
 		kprintf("Disk:   virtio block %s at sector %lu (%u sectors) failed, status %u\n",
 			write ? "write" : "read", (unsigned long)sector, count, (u32)*status);
