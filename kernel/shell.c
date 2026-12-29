@@ -16,6 +16,7 @@
 #include "file.h"
 #include "fontload.h"
 #include "fonts.h"
+#include "fs/settings_file.h"
 #include "hal.h"
 #include "heap.h"
 #include "keyboard.h"
@@ -145,6 +146,87 @@ static bool need_fs(void)
 	return shell_fs != NULL;
 }
 
+/*
+ * The settings kept on the disk (fs/settings_file.c): read when the first shell starts,
+ * the look and time zone used at once and the dock's when the desktop comes; written
+ * again after every change the appearance, timezone and dock commands make. kept holds
+ * what was last read or written, so an unchanged setting writes nothing.
+ */
+_Static_assert(SETTINGS_DOCK_APPS == CONSOLE_DOCK_APPS, "the dock's apps differ");
+_Static_assert(SETTINGS_DOCK_ICON_MIN == WM_DOCK_ICON_MIN &&
+		   SETTINGS_DOCK_ICON_MAX == WM_DOCK_ICON_MAX &&
+		   SETTINGS_DOCK_ICON_STEP == WM_DOCK_ICON_STEP &&
+		   SETTINGS_DOCK_BOTTOM == WM_DOCK_BOTTOM && SETTINGS_DOCK_RIGHT == WM_DOCK_RIGHT,
+	       "the dock's settings differ");
+
+static struct settings kept;
+static bool kept_ready;
+
+static void settings_read(void)
+{
+	static const char *const from[] = {
+	    [SETTINGS_FROM_NONE] = "none on the disk, the defaults",
+	    [SETTINGS_FROM_FILE] = "read from " SETTINGS_FILE,
+	    [SETTINGS_FROM_NEW] = "read from " SETTINGS_FILE_NEW " (the last save was cut short)",
+	    [SETTINGS_FROM_BAD] =
+		SETTINGS_FILE " refused (damaged or changed by hand), the defaults",
+	};
+	unsigned long flags = arch_irq_save();
+	int r = settings_file_load(shell_fs, &kept);
+
+	arch_irq_restore(flags);
+	kept_ready = true;
+	kprintf("Settings: %s%s\n", from[r],
+		shell_fs->dev->read_only ? "; changes are not kept (read-only disk)" : "");
+	if (r == SETTINGS_FROM_FILE || r == SETTINGS_FROM_NEW) {
+		console_set_appearance(&kept.look);
+		console_set_zone(kept.zone);
+	}
+}
+
+/* The desktop is on: give the dock its kept settings. */
+static void settings_dock(void)
+{
+	if (kept_ready && (!console_set_dock(kept.dock_pos, kept.dock_icon) ||
+			   !console_set_dock_apps(kept.dock_apps, kept.dock_count) ||
+			   !console_set_dock_hide(kept.dock_hide)))
+		kprintf("Settings: the dock's not used\n");
+}
+
+/* After a change: write the settings as they are now, if they differ from kept. */
+static void settings_write(void)
+{
+	struct settings now = kept;
+	static char a[SETTINGS_MAX], b[SETTINGS_MAX];
+
+	if (!kept_ready)
+		return;
+	console_appearance(&now.look);
+	now.zone = console_zone();
+	if (console_desktop_on()) {
+		console_dock(&now.dock_pos, &now.dock_icon);
+		now.dock_count = console_dock_apps(now.dock_apps);
+		now.dock_hide = console_dock_hidden();
+	}
+	usize na = settings_format(&now, a, sizeof(a)), nb = settings_format(&kept, b, sizeof(b));
+
+	usize same = 0;
+
+	while (same < na && na == nb && a[same] == b[same])
+		same++;
+	if (!na || same == na)
+		return;
+	kept = now;
+	if (shell_fs->dev->read_only)
+		return; /* said when they were read */
+	unsigned long flags = arch_irq_save();
+	int r = settings_file_save(shell_fs, &now);
+
+	arch_irq_restore(flags);
+	if (r != 0)
+		kprintf("Settings: could not be written to the disk\n");
+}
+
 static void cmd_help(void)
 {
 	kprintf("Commands:\n"
@@ -269,6 +351,8 @@ static void cmd_appearance(char **argv, u32 argc)
 		return;
 	}
 	print_appearance();
+	if (argc > 1)
+		settings_write();
 }
 
 static const char *dock_position_name(u32 i)
@@ -372,8 +456,10 @@ static void cmd_dock(char **argv, u32 argc)
 	}
 	if (argc > 1 &&
 	    (equal(argv[1], "add") || equal(argv[1], "remove") || equal(argv[1], "move"))) {
-		if (dock_apps_change(argv, argc))
+		if (dock_apps_change(argv, argc)) {
 			print_dock();
+			settings_write();
+		}
 		return;
 	}
 	console_dock(&pos, &icon);
@@ -403,6 +489,8 @@ static void cmd_dock(char **argv, u32 argc)
 		return;
 	}
 	print_dock();
+	if (argc > 1)
+		settings_write();
 }
 
 /* log: the kernel log, copied first (printing it adds to it), from its first whole line. */
@@ -657,6 +745,8 @@ static void run_command(char *line)
 		} else {
 			clock_zone_text(console_zone(), zt);
 			kprintf("Time zone: %s\n", zt);
+			if (argc == 2)
+				settings_write();
 		}
 	} else if (equal(argv[0], "mem")) {
 		usize free = pmm_free_count(), total = pmm_total_count();
@@ -687,6 +777,8 @@ static void run_command(char *line)
 	} else if (equal(argv[0], "desktop") && argc == 1) {
 		if (!console_desktop())
 			kprintf("desktop: needs a screen with a back buffer\n");
+		else
+			settings_dock();
 	} else if (equal(argv[0], "about") && argc == 1) {
 		if (!console_about())
 			kprintf("about: only on the desktop\n");
@@ -742,6 +834,8 @@ void shell_run(struct fat32 *fs)
 
 	if (fs)
 		shell_fs = fs; /* a terminal's shell (NULL) uses the first shell's volume */
+	if (fs && !kept_ready)
+		settings_read();
 	kprintf("Shell:  type help for the commands\n");
 	for (;;) {
 		kprintf(SHELL_PROMPT);

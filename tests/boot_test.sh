@@ -130,6 +130,13 @@
 #   daytime (pc only) the clock starts at 21:59 UTC; in the time zone +09:00 it is 06:59,
 #          so the desktop following the time of day starts dark and must turn light by
 #          itself at 07:00 (the shell is told, and the screen dump shows the light look)
+#   settings (virt only) the disk (a copy) starts with a SETTINGS.TXT: the shell must
+#          say it read it and use its look, time zone and dock (the dock once the
+#          desktop is on); changes made with appearance, dock and timezone must be
+#          written back, and the file read from the copy afterwards must hold them
+#          exactly, with no SETTINGS.NEW left
+#   badsettings (virt only) the copy's SETTINGS.TXT is damaged: it must be refused, the
+#          defaults used, and the file left as it was
 #   windows (pc only) desktop and about, then the tablet drags the About window and
 #          clicks the console's: keys typed while About has the focus must not reach the
 #          shell, and the screen dump must show the windows where they were moved
@@ -180,7 +187,7 @@ after_missing() {
     done
 }
 
-RUNS=${RUNS:-"virt virt-el2 rpi4 virt-fault rpi4-fault virt-abort rpi4-abort virt-irq rpi4-irq virt-timer rpi4-timer virt-pmm rpi4-pmm virt-rodata rpi4-rodata virt-nx rpi4-nx virt-null rpi4-null virt-heap rpi4-heap virt-thread rpi4-thread virt-sched rpi4-sched virt-user rpi4-user virt-disk rpi4-disk virt-keyboard virt-keyburst virt-shell virt-desktop virt-appwin virt-fonts virt-pci virt-nvme virt-usbkbd virt-usbtablet virt-sata virt-vconsole virt-xhciacpi pc pc-basecpu pc-fullhd pc-pci pc-fault pc-stack pc-pmm pc-rodata pc-nx pc-null pc-guard pc-irq pc-timer pc-ioapic pc-keyboard pc-disk pc-user pc-shell pc-desktop pc-appearance pc-daytime pc-windows pc-appwin pc-fonts pc-appinput pc-terminal pc-dock pc-dockset pc-poweroff pc-reboot pc-nvme pc-usb pc-usbkbd pc-usbmouse pc-usbtablet pc-usbstick pc-usbboot pc-virtio pc-virtkbd pc-image pc-vhd pc-badsig pc-nosig pc-otherkey virt-uefi virt-uefiimage virt-uefidt virt-uefibad virt-uefigic3 virt-uefipci virt-uefiboot virt-uefihvf virt-uefisata virt-gic3 virt-irqgic3 virt-smash rpi4-smash pc-smash virt-heapsmash rpi4-heapsmash pc-heapsmash virt-kstack rpi4-kstack pc-kstack"}
+RUNS=${RUNS:-"virt virt-el2 rpi4 virt-fault rpi4-fault virt-abort rpi4-abort virt-irq rpi4-irq virt-timer rpi4-timer virt-pmm rpi4-pmm virt-rodata rpi4-rodata virt-nx rpi4-nx virt-null rpi4-null virt-heap rpi4-heap virt-thread rpi4-thread virt-sched rpi4-sched virt-user rpi4-user virt-disk rpi4-disk virt-keyboard virt-keyburst virt-shell virt-settings virt-badsettings virt-desktop virt-appwin virt-fonts virt-pci virt-nvme virt-usbkbd virt-usbtablet virt-sata virt-vconsole virt-xhciacpi pc pc-basecpu pc-fullhd pc-pci pc-fault pc-stack pc-pmm pc-rodata pc-nx pc-null pc-guard pc-irq pc-timer pc-ioapic pc-keyboard pc-disk pc-user pc-shell pc-desktop pc-appearance pc-daytime pc-windows pc-appwin pc-fonts pc-appinput pc-terminal pc-dock pc-dockset pc-poweroff pc-reboot pc-nvme pc-usb pc-usbkbd pc-usbmouse pc-usbtablet pc-usbstick pc-usbboot pc-virtio pc-virtkbd pc-image pc-vhd pc-badsig pc-nosig pc-otherkey virt-uefi virt-uefiimage virt-uefidt virt-uefibad virt-uefigic3 virt-uefipci virt-uefiboot virt-uefihvf virt-uefisata virt-gic3 virt-irqgic3 virt-smash rpi4-smash pc-smash virt-heapsmash rpi4-heapsmash pc-heapsmash virt-kstack rpi4-kstack pc-kstack"}
 LOG_DIR=build/test
 MAKE=${MAKE:-make}
 QEMU_X86=${QEMU_X86:-qemu-system-x86_64}
@@ -243,6 +250,8 @@ BANNER="$(sed -n 's/^#define WYRM_NAME *"\(.*\)"/\1/p' include/version.h) $(sed 
     's/^#define WYRM_VERSION *"\(.*\)"/\1/p' include/version.h)"
 
 mkdir -p "$LOG_DIR"
+# The host tool that puts files on and reads them from test disk images.
+sh tests/fatfile.sh > "$LOG_DIR/fatfile.log" 2>&1
 status=0
 
 # The desktop's wallpaper, worked out on the host by the same library code
@@ -496,6 +505,8 @@ for run in $RUNS; do
     virt_image_only=
     virt_sata= # virt-uefisata: the disk image on SATA
     vcon_expect= # lines the virtio console's output must hold (virt-vconsole)
+    virt_disk= # virt-settings, virt-badsettings: a copy of the test disk
+    settings_after= # the SETTINGS.TXT the copy must hold after the run
     expect=$(common_expect "$board")
     case "$variant" in
     "")
@@ -1742,6 +1753,63 @@ for run in $RUNS; do
             98,400=$(wall 1280 800 light 98 400)"
         timeout=$((timeout + 25))
         ;;
+    settings | badsettings)
+        # virt only: the test disk copied, with a SETTINGS.TXT of the run's own, put on
+        # it by the kernel's FAT32 code on the host (tests/fatfile.c).
+        virt_disk="$LOG_DIR/disk-$run.img"
+        cp "$build_dir/disk.img" "$virt_disk"
+        start="wyrm-settings 1
+mode dark
+accent green
+corners square
+font serif
+glass 30
+zone 540
+dock-position left
+dock-size 64
+dock-hide off
+dock-apps terminal notes"
+        if [ "$variant" = settings ]; then
+            printf '%s\n' "$start" > "$LOG_DIR/settings-$run.txt"
+            settings_after="$LOG_DIR/settings-after-$run.txt"
+            printf '%s\n' "$start" | sed 's/^accent green$/accent pink/; s/^zone 540$/zone -300/;
+                s/^dock-position left$/dock-position right/; s/^dock-size 64$/dock-size 40/;
+                s/^dock-apps terminal notes$/dock-apps terminal notes files/' > "$settings_after"
+        else
+            # One value not offered: the whole file refused.
+            printf '%s\n' "$start" | sed 's/^glass 30$/glass 300/' > "$LOG_DIR/settings-$run.txt"
+            settings_after="$LOG_DIR/settings-$run.txt"
+        fi
+        build/host/fatfile "$virt_disk" put SETTINGS.TXT "$LOG_DIR/settings-$run.txt" ||
+            echo "fatfile: SETTINGS.TXT not put" >> "$LOG_DIR/fatfile-$run.log"
+        type_when="$SHELL_PROMPT"
+        if [ "$variant" = settings ]; then
+            pointer_steps="key:timezone%0a wait:1 key:desktop%0a wait:2 key:dock%0a wait:1
+                key:appearance%0a wait:1 key:appearance%20accent%20pink%0a wait:2
+                key:dock%20position%20right%20size%2040%0a wait:2 key:dock%20add%20files%0a
+                wait:2 key:timezone%20-05:00%0a wait:2 key:echo%20done%0a"
+            expect=$(printf '%s\n' "$expect" "$(first_program_expect "$board")" \
+                "Settings: read from SETTINGS.TXT" "${SHELL_PROMPT}timezone" "Time zone: +09:00" \
+                "Desktop: the console is in a window" \
+                "Dock: left, icons 64 pixels, always shown; apps: terminal notes" \
+                "Appearance: mode dark, accent green, corners square, font serif, glass 30" \
+                "Appearance: mode dark, accent pink, corners square, font serif, glass 30" \
+                "Dock: right, icons 40 pixels, always shown; apps: terminal notes" \
+                "Dock: right, icons 40 pixels, always shown; apps: terminal notes files" \
+                "Time zone: -05:00" "${SHELL_PROMPT}echo done" "done")
+            forbid="Settings: could not be written to the disk"
+        else
+            pointer_steps="key:timezone%0a wait:1 key:desktop%0a wait:2 key:dock%0a wait:1
+                key:appearance%0a wait:1 key:echo%20done%0a"
+            expect=$(printf '%s\n' "$expect" "$(first_program_expect "$board")" \
+                "Settings: SETTINGS.TXT refused (damaged or changed by hand), the defaults" \
+                "${SHELL_PROMPT}timezone" "Time zone: UTC" \
+                "Dock: bottom, icons 48 pixels, always shown; apps: files terminal text notes ask settings" \
+                "Appearance: mode light, accent blue, corners round, font sans, glass 80" \
+                "${SHELL_PROMPT}echo done" "done")
+        fi
+        timeout=$((timeout + 25))
+        ;;
     poweroff)
         # pc only: poweroff at the shell must switch the machine off through ACPI (the
         # FADT's PM1 control block and the DSDT's \_S5): QEMU then exits by itself.
@@ -1865,7 +1933,7 @@ for run in $RUNS; do
         else
             qemu_args="-M virt$machine_opts -cpu cortex-a72 -m 1G -nic none -kernel $build_dir/kernel8.img
               -global virtio-mmio.force-legacy=false
-              -drive if=none,format=raw,file=$build_dir/disk.img,id=disk0
+              -drive if=none,format=raw,file=${virt_disk:-$build_dir/disk.img},id=disk0
               -device virtio-blk-device,drive=disk0 -device ramfb
               -device virtio-keyboard-device $virt_extra"
         fi ;;
@@ -2026,6 +2094,23 @@ f.seek(n); b = f.read(1); f.seek(n); f.write(bytes([b[0] ^ 1]))' "$refused/WYRM/
     # sector s holds (s * 31 + o * 7 + 1) mod 256, as in kernel/selftest.c.
     if [ -n "$disk_sum" ] && [ "$(cksum < "$build_dir/disk.img")" != "$disk_sum" ]; then
         missing=$(printf '%s\n' "$missing" "$build_dir/disk.img unchanged (the PC disk driver is read-only)")
+        missing=${missing#"${missing%%[![:space:]]*}"}
+    fi
+    # Settings: the run's copy must hold exactly the file expected, and no SETTINGS.NEW;
+    # every other run on virt and rpi4 shares the test disk and must write no settings.
+    if [ -n "$settings_after" ]; then
+        if ! build/host/fatfile "$virt_disk" get SETTINGS.TXT > "$LOG_DIR/settings-got-$run.txt" ||
+            ! cmp -s "$LOG_DIR/settings-got-$run.txt" "$settings_after"; then
+            missing=$(printf '%s\n' "$missing" "SETTINGS.TXT on the disk as in $settings_after")
+            missing=${missing#"${missing%%[![:space:]]*}"}
+        fi
+        if build/host/fatfile "$virt_disk" get SETTINGS.NEW > /dev/null; then
+            missing=$(printf '%s\n' "$missing" "no SETTINGS.NEW left on the disk")
+            missing=${missing#"${missing%%[![:space:]]*}"}
+        fi
+    elif [ "$board" != pc ] && [ -x build/host/fatfile ] && [ -f "$build_dir/disk.img" ] &&
+        build/host/fatfile "$build_dir/disk.img" get SETTINGS.TXT > /dev/null; then
+        missing=$(printf '%s\n' "$missing" "no SETTINGS.TXT written to the shared test disk")
         missing=${missing#"${missing%%[![:space:]]*}"}
     fi
     if [ -n "$image_sum" ] && [ "$(cksum < "${uefi_drive:-$pc_boot}")" != "$image_sum" ]; then

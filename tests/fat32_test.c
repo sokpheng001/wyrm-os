@@ -14,6 +14,7 @@
 
 #include "compiler.h"
 #include "fs/fat32.h"
+#include "fs/settings_file.h"
 #include "lib/string.h"
 
 /* The few host libc/POSIX functions used, declared by hand so no host headers clash with ours. */
@@ -1176,6 +1177,141 @@ static void test_fsinfo(void)
 	check(mounts() && writes == w, "fsinfo: a read-only mount wrote");
 }
 
+/* Settings text: s as the file's text, for comparing settings. */
+static bool same_settings(const struct settings *a, const struct settings *b)
+{
+	static char ta[SETTINGS_MAX], tb[SETTINGS_MAX];
+	usize na = settings_format(a, ta, sizeof(ta)), nb = settings_format(b, tb, sizeof(tb));
+
+	return na && na == nb && bytes_equal((const u8 *)ta, (const u8 *)tb, na);
+}
+
+static bool make_settings(const char *text, struct settings *out)
+{
+	return settings_parse(text, strlen(text), out);
+}
+
+/* The settings file (fs/settings_file.c): saved through SETTINGS.NEW, read back
+ * strictly, and one whole file left after a power cut at any write. */
+static void test_settings(void)
+{
+	static const char one[] = "wyrm-settings 1\nmode dark\naccent green\ncorners soft\n"
+				  "font serif\nglass 40\nzone -300\ndock-position left\n"
+				  "dock-size 64\ndock-hide on\ndock-apps terminal notes\n";
+	static const char two[] = "wyrm-settings 1\nmode time\naccent pink\ncorners square\n"
+				  "font simple\nglass 100\nzone 540\ndock-position right\n"
+				  "dock-size 32\ndock-hide off\ndock-apps ask files terminal\n";
+	static u8 big[SETTINGS_MAX + 1];
+	struct settings s1, s2, def, got;
+	struct fat32_file f;
+
+	check(make_settings(one, &s1) && make_settings(two, &s2), "settings: test texts refused");
+	settings_defaults(&def);
+	check(!same_settings(&s1, &def) && !same_settings(&s2, &def) && !same_settings(&s1, &s2),
+	      "settings: test settings not different");
+
+	disk.read_only = false;
+	check(mounts(), "settings: mount");
+	check(settings_file_load(NULL, &got) == SETTINGS_FROM_NONE && same_settings(&got, &def),
+	      "settings: no volume is not the defaults");
+	check(settings_file_load(&fs, &got) == SETTINGS_FROM_NONE && same_settings(&got, &def),
+	      "settings: no file is not the defaults");
+
+	/* Saved and read back; the second save replaces the first; no SETTINGS.NEW left. */
+	check(settings_file_save(&fs, &s1) == 0, "settings: save failed");
+	check(mounts() && settings_file_load(&fs, &got) == SETTINGS_FROM_FILE &&
+		  same_settings(&got, &s1),
+	      "settings: not read back");
+	check(settings_file_save(&fs, &s2) == 0 && mounts() &&
+		  settings_file_load(&fs, &got) == SETTINGS_FROM_FILE && same_settings(&got, &s2),
+	      "settings: second save not read back");
+	check(fat32_find(&fs, SETTINGS_FILE_NEW, &f) != 0, "settings: SETTINGS.NEW left");
+
+	/* Settings not valid are not saved. */
+	struct settings bad = s1;
+
+	bad.dock_icon = 33;
+	u64 w = writes;
+
+	check(settings_file_save(&fs, &bad) != 0 && writes == w, "settings: bad settings saved");
+	check(settings_file_save(NULL, &s1) != 0, "settings: saved without a volume");
+
+	/* A damaged file is refused: the defaults, even with a good SETTINGS.NEW. */
+	check(fat32_write(&fs, SETTINGS_FILE, 16, "mode dork", 9, NULL) == 0,
+	      "settings: damage setup");
+	check(settings_file_load(&fs, &got) == SETTINGS_FROM_BAD && same_settings(&got, &def),
+	      "settings: a damaged file taken");
+	check(fat32_create(&fs, SETTINGS_FILE_NEW, one, sizeof(one) - 1, NULL) == 0 &&
+		  settings_file_load(&fs, &got) == SETTINGS_FROM_BAD && same_settings(&got, &def),
+	      "settings: SETTINGS.NEW taken over a damaged SETTINGS.TXT");
+
+	/* SETTINGS.NEW alone (a save cut short) is read. */
+	check(fat32_delete(&fs, SETTINGS_FILE) == 0 &&
+		  settings_file_load(&fs, &got) == SETTINGS_FROM_NEW && same_settings(&got, &s1),
+	      "settings: SETTINGS.NEW alone not read");
+	check(fat32_write(&fs, SETTINGS_FILE_NEW, 0, "W", 1, NULL) == 0 &&
+		  settings_file_load(&fs, &got) == SETTINGS_FROM_BAD && same_settings(&got, &def),
+	      "settings: a damaged SETTINGS.NEW taken");
+
+	/* A save puts a good file back and removes the stale SETTINGS.NEW. */
+	check(settings_file_save(&fs, &s2) == 0 && mounts() &&
+		  settings_file_load(&fs, &got) == SETTINGS_FROM_FILE && same_settings(&got, &s2) &&
+		  fat32_find(&fs, SETTINGS_FILE_NEW, &f) != 0,
+	      "settings: save over damaged files");
+
+	/* Too long, a directory, an empty file: refused. */
+	memcpy(big, two, sizeof(two) - 1);
+	memset(big + sizeof(two) - 1, '\n', sizeof(big) - (sizeof(two) - 1));
+	check(fat32_delete(&fs, SETTINGS_FILE) == 0 &&
+		  fat32_create(&fs, SETTINGS_FILE, big, sizeof(big), NULL) == 0 &&
+		  settings_file_load(&fs, &got) == SETTINGS_FROM_BAD && same_settings(&got, &def),
+	      "settings: a file too long taken");
+	check(fat32_delete(&fs, SETTINGS_FILE) == 0 &&
+		  fat32_create(&fs, SETTINGS_FILE, NULL, 0, NULL) == 0 &&
+		  settings_file_load(&fs, &got) == SETTINGS_FROM_BAD,
+	      "settings: an empty file taken");
+	check(fat32_delete(&fs, SETTINGS_FILE) == 0 && fat32_mkdir(&fs, SETTINGS_FILE, NULL) == 0 &&
+		  settings_file_load(&fs, &got) == SETTINGS_FROM_BAD,
+	      "settings: a directory taken");
+	check(settings_file_save(&fs, &s1) != 0, "settings: saved over a directory");
+	check(fat32_rmdir(&fs, SETTINGS_FILE) == 0 && fat32_delete(&fs, SETTINGS_FILE_NEW) == 0 &&
+		  settings_file_save(&fs, &s1) == 0,
+	      "settings: save after the directory");
+
+	/* A power cut at every write of a save: one whole file, the old settings or the
+	 * new, and the next save finishes. */
+	bool finished = false;
+
+	for (long cut = 0; cut < 64 && !finished; cut++) {
+		const struct settings *from = cut % 2 ? &s2 : &s1, *to = cut % 2 ? &s1 : &s2;
+
+		check(mounts() && settings_file_save(&fs, from) == 0, "settings cut: setup");
+		writes_left = cut;
+		int r = settings_file_save(&fs, to);
+
+		writes_left = -1;
+		check(mounts(), "settings cut: remount");
+		int where = settings_file_load(&fs, &got);
+
+		check(where == SETTINGS_FROM_FILE || where == SETTINGS_FROM_NEW,
+		      "settings cut: no whole file left");
+		check(same_settings(&got, to) || (r != 0 && same_settings(&got, from)),
+		      "settings cut: settings neither old nor new");
+		check(r != 0 || (where == SETTINGS_FROM_FILE &&
+				 fat32_find(&fs, SETTINGS_FILE_NEW, &f) != 0),
+		      "settings cut: a finished save left SETTINGS.NEW");
+		finished = r == 0;
+	}
+	check(finished, "settings cut: save never finished");
+
+	/* A read-only device: nothing written, the file still read. */
+	disk.read_only = true;
+	check(mounts(), "settings: remount read-only");
+	w = writes;
+	check(settings_file_save(&fs, &s1) != 0 && writes == w, "settings: saved read-only");
+	check(settings_file_load(&fs, &got) == SETTINGS_FROM_FILE, "settings: not read read-only");
+}
+
 int main(int argc, char **argv)
 {
 	if (argc != 3) {
@@ -1210,6 +1346,7 @@ int main(int argc, char **argv)
 	test_delete();
 	test_dirs();
 	test_fsinfo();
+	test_settings();
 
 	if (failures) {
 		printf("fat32_test: %d failure(s)\n", failures);

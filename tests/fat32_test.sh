@@ -23,6 +23,7 @@ $HOSTCC -std=c17 -O2 -Wall -Wextra -Werror tests/mkfat32.c -o "$OUT/mkfat32"
 $HOSTCC -std=c17 -O2 -Wall -Wextra -Werror -ffreestanding -fno-builtin \
     -Dmemset=lib_memset -Dmemcpy=lib_memcpy -Dstrlen=lib_strlen \
     -Iinclude \
-    tests/fat32_test.c fs/fat32.c kernel/block.c lib/string.c -o "$OUT/fat32_test"
+    tests/fat32_test.c fs/fat32.c fs/settings_file.c kernel/block.c lib/string.c \
+    lib/settings.c lib/theme.c lib/clock.c lib/stroke_font.c lib/stroke.c lib/gfx.c -o "$OUT/fat32_test"
 
 "$OUT/fat32_test" "$OUT/fat32_test.img" tests/disk
