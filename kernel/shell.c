@@ -166,8 +166,9 @@ static void cmd_help(void)
 		"     [corners square|soft|round|extra] [font sans|rounded|serif|simple]\n"
 		"     [glass 0-100]  (0 frosted, 100 clearest)\n"
 		"                   show or change the look of the desktop\n"
-		"  dock [position bottom|left|right] [size 32|40|48|56|64]\n"
-		"                   on the desktop: show or change the dock\n"
+		"  dock [position bottom|left|right] [size 32|40|48|56|64] [hide on|off]\n"
+		"  dock add|remove APP, dock move APP PLACE  (APP: files terminal text\n"
+		"     notes ask settings)  on the desktop: show or change the dock\n"
 		"  ls               files on the disk\n"
 		"  cat FILE         print a file\n"
 		"  font FILE [C]    read a font file (no permissions) and check it\n"
@@ -277,17 +278,106 @@ static const char *dock_position_name(u32 i)
 	return i < 3 ? names[i] : NULL;
 }
 
-/* dock [position P] [size S]: every pair is checked before any is used. */
+/* The dock's apps by number (console_dock_apps), as the dock command names them. */
+static const char *dock_app_name(u32 i)
+{
+	static const char *const names[] = {"files", "terminal", "text",
+					    "notes", "ask",	 "settings"};
+
+	return i < CONSOLE_DOCK_APPS ? names[i] : NULL;
+}
+
+static const char *on_off_name(u32 i)
+{
+	return i == 0 ? "off" : i == 1 ? "on" : NULL;
+}
+
+static void print_dock(void)
+{
+	u32 pos, apps[CONSOLE_DOCK_APPS], n = console_dock_apps(apps);
+	s32 icon;
+
+	console_dock(&pos, &icon);
+	kprintf("Dock: %s, icons %d pixels, %s; apps:", dock_position_name(pos), icon,
+		console_dock_hidden() ? "hidden until the pointer reaches it" : "always shown");
+	for (u32 k = 0; k < n; k++)
+		kprintf(" %s", dock_app_name(apps[k]));
+	kprintf("\n");
+}
+
+/* dock add|remove APP, dock move APP PLACE: the dock's apps; false (with the reason
+ * printed) if not possible. */
+static bool dock_apps_change(char **argv, u32 argc)
+{
+	u32 apps[CONSOLE_DOCK_APPS], n = console_dock_apps(apps), at = n;
+	int app = argc >= 3 ? choice(argv[2], dock_app_name) : -1;
+	u64 place = 0;
+
+	if (app < 0 || (equal(argv[1], "move") ? argc != 4 : argc != 3)) {
+		kprintf("dock: unknown setting or value (try help)\n");
+		return false;
+	}
+	for (u32 k = 0; k < n; k++)
+		if (apps[k] == (u32)app)
+			at = k;
+	if (equal(argv[1], "add")) {
+		if (at < n) {
+			kprintf("dock: %s is already in the dock\n", argv[2]);
+			return false;
+		}
+		apps[n++] = (u32)app;
+	} else if (at == n) {
+		kprintf("dock: %s is not in the dock\n", argv[2]);
+		return false;
+	} else if (equal(argv[1], "remove")) {
+		if (n == 1) {
+			kprintf("dock: it keeps at least one app\n");
+			return false;
+		}
+		for (u32 k = at; k + 1 < n; k++)
+			apps[k] = apps[k + 1];
+		n--;
+	} else {
+		if (!parse_u64(argv[3], &place) || place < 1 || place > n) {
+			kprintf("dock: give a place from 1 to %u\n", n);
+			return false;
+		}
+		for (u32 k = at; k + 1 < n; k++) /* out of its place... */
+			apps[k] = apps[k + 1];
+		for (u32 k = n - 1; k > place - 1; k--) /* ...and into the new one */
+			apps[k] = apps[k - 1];
+		apps[place - 1] = (u32)app;
+	}
+	if (!console_set_dock_apps(apps, n)) {
+		kprintf("dock: not changed\n");
+		return false;
+	}
+	return true;
+}
+
+/*
+ * dock: show the dock's settings. dock add|remove APP and dock move APP PLACE change its
+ * apps; dock [position P] [size S] [hide on|off] the rest, every pair checked before any
+ * is used.
+ */
 static void cmd_dock(char **argv, u32 argc)
 {
 	u32 pos;
 	s32 icon;
+	int hide;
 
-	console_dock(&pos, &icon);
 	if (!console_desktop_on()) {
 		kprintf("dock: only on the desktop (type desktop)\n");
 		return;
 	}
+	if (argc > 1 &&
+	    (equal(argv[1], "add") || equal(argv[1], "remove") || equal(argv[1], "move"))) {
+		if (dock_apps_change(argv, argc))
+			print_dock();
+		return;
+	}
+	console_dock(&pos, &icon);
+	hide = console_dock_hidden();
 	if (argc % 2 == 0) {
 		kprintf("dock: unknown setting or value (try help)\n");
 		return;
@@ -301,16 +391,18 @@ static void cmd_dock(char **argv, u32 argc)
 			   v >= WM_DOCK_ICON_MIN && v <= WM_DOCK_ICON_MAX &&
 			   (v - WM_DOCK_ICON_MIN) % WM_DOCK_ICON_STEP == 0) {
 			icon = (s32)v;
+		} else if (equal(argv[i], "hide") && choice(argv[i + 1], on_off_name) >= 0) {
+			hide = choice(argv[i + 1], on_off_name);
 		} else {
 			kprintf("dock: unknown setting or value (try help)\n");
 			return;
 		}
 	}
-	if (argc > 1 && !console_set_dock(pos, icon)) {
+	if (argc > 1 && (!console_set_dock(pos, icon) || !console_set_dock_hide(hide == 1))) {
 		kprintf("dock: not changed\n");
 		return;
 	}
-	kprintf("Dock: %s, icons %d pixels\n", dock_position_name(pos), icon);
+	print_dock();
 }
 
 /* log: the kernel log, copied first (printing it adds to it), from its first whole line. */

@@ -91,6 +91,8 @@
 #define WM_DOCK_ICON_MIN   32
 #define WM_DOCK_ICON_MAX   64
 #define WM_DOCK_ICON_STEP  8 /* the sizes offered: 32, 40, 48, 56, 64 */
+/* Hidden until the pointer reaches it: the strip along the dock's edge that shows it. */
+#define WM_DOCK_REVEAL	   2
 #define WM_DOCK_MAX	   8u
 #define WM_DOCK_ICON	   48 /* the icon size at first */
 #define WM_DOCK_GAP	   12 /* between icons, and from the dock's ends */
@@ -180,8 +182,10 @@ struct wm {
 	u32 dock_icons[WM_DOCK_MAX];
 	u32 dock_count;
 	u32 dock_open;
-	u32 dock_pos;  /* WM_DOCK_BOTTOM, _LEFT or _RIGHT */
-	s32 dock_icon; /* the icons' size */
+	u32 dock_pos;	 /* WM_DOCK_BOTTOM, _LEFT or _RIGHT */
+	s32 dock_icon;	 /* the icons' size */
+	bool dock_hide;	 /* hidden until the pointer reaches its edge */
+	bool dock_shown; /* hidden, but shown now (the pointer is at its edge or on it) */
 	/* The ask field: open (taking the keyboard) or not, and what is typed into it. */
 	bool ask_open;
 	char ask_text[WM_ASK_MAX + 1];
@@ -284,6 +288,13 @@ struct gfx_rect wm_dock_item(const struct wm *wm, u32 k);
  * place and the new); windows under the new place move beside it (right of it, left of
  * it, or above it) where they fit. False, changing nothing, if either is not offered. */
 bool wm_set_dock_look(struct wm *wm, u32 pos, s32 icon);
+
+/* Hide the dock until the pointer reaches its edge (on) or always show it (off). Hidden,
+ * it shows while the pointer is within WM_DOCK_REVEAL pixels of that edge, or on it (or
+ * between it and the edge) once shown, and while the ask field is open; wm_dock_rect is
+ * empty while it is not shown, so it covers nothing and takes no clicks. Reported as
+ * damage. */
+void wm_set_dock_hide(struct wm *wm, bool on);
 
 /* The dock's ask field (empty with no dock), and from now on whether it is open (an
  * accent ring and a caret after the text) and its text (at most WM_ASK_MAX characters;

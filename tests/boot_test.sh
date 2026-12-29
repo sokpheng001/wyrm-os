@@ -1689,32 +1689,58 @@ for run in $RUNS; do
         timeout=$((timeout + 30))
         ;;
     dockset)
-        # pc only: dock before the desktop is refused; on it, dock shows the place and
-        # size, a place or size not offered is refused, and "position left size 64"
-        # moves the dock to the left with 64-pixel icons: 88 wide, 468 tall, centred
-        # below the top bar (at 6,186). The screen must show its glass (50,268, between
-        # the first two icons), the Terminal's icon (20,274) and its mark between it and
-        # the edge (13,306), the wallpaper where the dock was at the bottom, and the
-        # console's window moved right of the dock (from 20 to 100): 896,600, right of
-        # its 66 columns, is its background, and 98,400, between it and the dock, the
-        # wallpaper.
+        # pc only: dock before the desktop is refused; on it, dock shows the place, size,
+        # hiding and apps, a place or size not offered is refused, and "position left
+        # size 64" moves the dock to the left with 64-pixel icons: 88 wide, 468 tall,
+        # centred below the top bar (at 6,186). Then its apps change: notes removed, the
+        # terminal moved to the first place, notes added at the end; adding it again, an
+        # app not known and a place not there are refused; hiding goes on and off. A
+        # click on the Terminal, now first (52,230), opens a terminal (the console's
+        # window has the focus). The
+        # screen must show the dock's glass (50,268, between the first two icons), the
+        # Terminal's icon first (20,198; checked at 40,250, away from the pointer) with
+        # its mark between it and the edge (13,230),
+        # Files' icon second (20,274) with no mark (13,306 is glass), the wallpaper where
+        # the dock was at the bottom, and the console's window moved right of the dock
+        # (from 20 to 100): 896,600, right of its 66 columns, is its background, and
+        # 98,400, between it and the dock, the wallpaper.
         type_when="$SHELL_PROMPT"
-        type_text='dock\ndesktop\ndock\ndock position up\ndock size 50\ndock position left size 64\n'
+        pointer_steps="key:dock%0a wait:1 key:desktop%0a wait:2 key:dock%0a wait:1
+            key:dock%20position%20up%0a wait:1 key:dock%20size%2050%0a wait:1
+            key:dock%20position%20left%20size%2064%0a wait:1 key:dock%20remove%20notes%0a
+            wait:1 key:dock%20move%20terminal%201%0a wait:1 key:dock%20add%20notes%0a
+            wait:1 key:dock%20add%20notes%0a wait:1 key:dock%20remove%20zzz%0a wait:1
+            key:dock%20move%20files%209%0a wait:1 key:dock%20hide%20on%0a wait:1
+            key:dock%20hide%20off%0a wait:1 abs:1331,9420 click:left wait:3"
+        pc_extra="-device qemu-xhci,id=xhci -device usb-kbd,bus=xhci.0
+              -device usb-tablet,bus=xhci.0"
         expect=$(printf '%s\n' "$expect" "$(first_program_expect pc)" \
             "${SHELL_PROMPT}dock" "dock: only on the desktop (type desktop)" \
             "${SHELL_PROMPT}desktop" "Desktop: the console is in a window, 66x32 characters" \
-            "Dock: bottom, icons 48 pixels" "${SHELL_PROMPT}dock position up" \
+            "Dock: bottom, icons 48 pixels, always shown; apps: files terminal text notes ask settings" \
+            "${SHELL_PROMPT}dock position up" \
             "dock: unknown setting or value (try help)" "${SHELL_PROMPT}dock size 50" \
-            "${SHELL_PROMPT}dock position left size 64" "Dock: left, icons 64 pixels")
-        # The size not offered is refused on its own (in order after its line).
+            "${SHELL_PROMPT}dock position left size 64" "Dock: left, icons 64 pixels" \
+            "apps: files terminal text ask settings" "apps: terminal files text ask settings" \
+            "apps: terminal files text ask settings notes" "dock: notes is already in the dock" \
+            "dock: give a place from 1 to 6" \
+            "Dock: left, icons 64 pixels, hidden until the pointer reaches it; apps: terminal" \
+            "${SHELL_PROMPT}dock hide off" "Terminal: opened from the dock")
+        # Each refusal on its own, in order after its line.
         after_mark="${SHELL_PROMPT}dock size 50"
         after_lines=$(printf '%s\n' "dock: unknown setting or value (try help)" \
-            "${SHELL_PROMPT}dock position left size 64" "Dock: left, icons 64 pixels")
+            "${SHELL_PROMPT}dock position left size 64" "Dock: left, icons 64 pixels" \
+            "${SHELL_PROMPT}dock add notes" "${SHELL_PROMPT}dock add notes" \
+            "dock: notes is already in the dock" "${SHELL_PROMPT}dock remove zzz" \
+            "dock: unknown setting or value (try help)" "${SHELL_PROMPT}dock move files 9" \
+            "dock: give a place from 1 to 6" "${SHELL_PROMPT}dock hide off" \
+            "Dock: left, icons 64 pixels, always shown; apps: terminal files text ask settings notes")
         screen_pixels="50,268=$(glass 1280 800 light 50 268 fill)
-            52,306=$(icon 1 64 32 32 000000) 13,306=1c1c24
+            40,250=$(icon 1 64 20 52 000000) 13,230=1c1c24
+            52,306=$(icon 0 64 32 32 000000) 13,306=$(glass 1280 800 light 13 306 fill)
             640,780=$(wall 1280 800 light 640 780) 896,600=$CONSOLE_BG
             98,400=$(wall 1280 800 light 98 400)"
-        timeout=$((timeout + 10))
+        timeout=$((timeout + 25))
         ;;
     poweroff)
         # pc only: poweroff at the shell must switch the machine off through ACPI (the

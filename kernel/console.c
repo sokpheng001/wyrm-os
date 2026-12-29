@@ -90,10 +90,13 @@ static u32 ask_found_n;
 static int ask_pick = -1; /* the app's place in the dock, or ASK_APPS for a file */
 static char ask_pick_name[FAT32_NAME_SIZE];
 
-/* The dock's apps, left to right; only the Terminal can be started yet. */
-static const u32 dock_apps[] = {ICON_FILES, ICON_TERMINAL, ICON_TEXT,
-				ICON_NOTES, ICON_ASK,	   ICON_SETTINGS};
-#define DOCK_TERMINAL 1u /* its place in dock_apps */
+/* The apps (each one's icon, by its number, CONSOLE_DOCK_APPS of them); only the Terminal
+ * can be started yet. dock_list: the ones in the dock, in its order (console_set_dock_apps). */
+static const u32 dock_apps[CONSOLE_DOCK_APPS] = {ICON_FILES, ICON_TERMINAL, ICON_TEXT,
+						 ICON_NOTES, ICON_ASK,	    ICON_SETTINGS};
+#define DOCK_TERMINAL 1u /* the Terminal's number */
+static u32 dock_list[CONSOLE_DOCK_APPS] = {0, 1, 2, 3, 4, 5};
+static u32 dock_n = CONSOLE_DOCK_APPS;
 static struct gfx_surface desk;
 /* The wallpaper (lib/wallpaper.c), the screen's size, drawn once in the look it shows
  * (wall_dark) and again only when light or dark changes. */
@@ -471,7 +474,8 @@ static void pointer_moved(u32 x, u32 y, u32 buttons)
 		}
 		if (bar == WM_BAR_CLOSE)
 			close_clicked(wm_focused(&wm));
-		if (bar == WM_BAR_DOCK + DOCK_TERMINAL)
+		if (bar >= WM_BAR_DOCK && bar < WM_BAR_DOCK + dock_n &&
+		    dock_list[bar - WM_BAR_DOCK] == DOCK_TERMINAL)
 			dock_terminal();
 		/* The light/dark switch and About: the look thread changes the look (the
 		 * wallpaper takes a while to draw) or opens About (which needs memory), never
@@ -773,6 +777,76 @@ void console_dock(u32 *pos, s32 *icon)
 	*pos = wm.dock_pos;
 	*icon = wm.dock_icon;
 	arch_irq_restore(flags);
+}
+
+/* The dock's apps to the window manager, in dock_list's order; the Terminal, if there,
+ * is always open (the console's window is one). Interrupts off. */
+static void dock_show(void)
+{
+	u32 icons[CONSOLE_DOCK_APPS], open = 0;
+
+	for (u32 k = 0; k < dock_n; k++) {
+		icons[k] = dock_apps[dock_list[k]];
+		if (dock_list[k] == DOCK_TERMINAL)
+			open |= 1u << k;
+	}
+	wm_set_dock(&wm, icons, dock_n);
+	wm_set_dock_open(&wm, open);
+}
+
+u32 console_dock_apps(u32 *out)
+{
+	unsigned long flags = arch_irq_save();
+	u32 n = dock_n;
+
+	for (u32 k = 0; k < n; k++)
+		out[k] = dock_list[k];
+	arch_irq_restore(flags);
+	return n;
+}
+
+bool console_set_dock_apps(const u32 *apps, u32 n)
+{
+	u32 seen = 0;
+
+	if (n < 1 || n > CONSOLE_DOCK_APPS)
+		return false;
+	for (u32 k = 0; k < n; k++) {
+		if (apps[k] >= CONSOLE_DOCK_APPS || (seen & (1u << apps[k])))
+			return false;
+		seen |= 1u << apps[k];
+	}
+
+	unsigned long flags = arch_irq_save();
+	bool ok = desktop_on;
+
+	if (ok) {
+		for (u32 k = 0; k < n; k++)
+			dock_list[k] = apps[k];
+		dock_n = n;
+		dock_show();
+		show();
+	}
+	arch_irq_restore(flags);
+	return ok;
+}
+
+bool console_dock_hidden(void)
+{
+	return wm.dock_hide;
+}
+
+bool console_set_dock_hide(bool on)
+{
+	unsigned long flags = arch_irq_save();
+	bool ok = desktop_on;
+
+	if (ok) {
+		wm_set_dock_hide(&wm, on);
+		show();
+	}
+	arch_irq_restore(flags);
+	return ok;
 }
 
 bool console_desktop_on(void)
@@ -1089,9 +1163,7 @@ bool console_desktop(void)
 	bar_clock(text);
 	wm_set_bar(&wm, true);
 	(void)wm_set_bar_text(&wm, text);
-	/* The dock: the Terminal is always open (the console's window is one). */
-	wm_set_dock(&wm, dock_apps, sizeof(dock_apps) / sizeof(dock_apps[0]));
-	wm_set_dock_open(&wm, 1u << DOCK_TERMINAL);
+	dock_show();
 	if (!fbcon_init(&screen, &win_fb, cells, ncells) ||
 	    !(win_id = wm_open(&wm, frame, "Terminal", pixels))) {
 		screen = old;

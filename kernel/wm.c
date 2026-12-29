@@ -51,6 +51,8 @@ void wm_init(struct wm *wm, struct gfx_surface *surface, u32 desktop)
 	wm->dock_open = 0;
 	wm->dock_pos = WM_DOCK_BOTTOM;
 	wm->dock_icon = WM_DOCK_ICON;
+	wm->dock_hide = false;
+	wm->dock_shown = false;
 	wm->ask_open = false;
 	wm->ask_text[0] = '\0';
 	wm->ask_count = 0;
@@ -403,7 +405,8 @@ static s32 dock_lead(const struct wm *wm)
 	return wm->dock_pos == WM_DOCK_BOTTOM ? 2 * WM_DOCK_GAP + WM_DOCK_FIELD_W : WM_DOCK_GAP;
 }
 
-struct gfx_rect wm_dock_rect(const struct wm *wm)
+/* Where the dock is, shown or not. */
+static struct gfx_rect dock_place(const struct wm *wm)
 {
 	s32 len = dock_lead(wm) + (s32)wm->dock_count * (wm->dock_icon + WM_DOCK_GAP);
 	s32 thick = dock_thick(wm), top = wm_top(wm);
@@ -421,6 +424,53 @@ struct gfx_rect wm_dock_rect(const struct wm *wm)
 	return (struct gfx_rect){wm->dock_pos == WM_DOCK_LEFT ? WM_DOCK_INSET
 							      : sw - WM_DOCK_INSET - thick,
 				 top + (sh - top - len) / 2, thick, len};
+}
+
+struct gfx_rect wm_dock_rect(const struct wm *wm)
+{
+	if (wm->dock_hide && !wm->dock_shown && !wm->ask_open)
+		return (struct gfx_rect){0, 0, 0, 0};
+	return dock_place(wm);
+}
+
+/* The dock's place and the strip between it and its edge: once shown, a hidden dock
+ * stays while the pointer is in here. */
+static struct gfx_rect dock_zone(const struct wm *wm)
+{
+	struct gfx_rect d = dock_place(wm);
+	s32 sw = (s32)wm->surface->width, sh = (s32)wm->surface->height;
+
+	if (gfx_rect_empty(d))
+		return d;
+	if (wm->dock_pos == WM_DOCK_LEFT)
+		return (struct gfx_rect){0, d.y, d.x + d.w, d.h};
+	if (wm->dock_pos == WM_DOCK_RIGHT)
+		return (struct gfx_rect){d.x, d.y, sw - d.x, d.h};
+	return (struct gfx_rect){d.x, d.y, d.w, sh - d.y};
+}
+
+/* A hidden dock follows the pointer at x, y: shown at its edge, kept while on it. */
+static void dock_follow(struct wm *wm, s32 x, s32 y)
+{
+	s32 sw = (s32)wm->surface->width, sh = (s32)wm->surface->height;
+	bool edge = wm->dock_pos == WM_DOCK_LEFT    ? x < WM_DOCK_REVEAL
+		    : wm->dock_pos == WM_DOCK_RIGHT ? x >= sw - WM_DOCK_REVEAL
+						    : y >= sh - WM_DOCK_REVEAL;
+	bool now = edge || (wm->dock_shown && in_rect(dock_zone(wm), x, y));
+
+	if (!wm->dock_hide || now == wm->dock_shown)
+		return;
+	wm->dock_shown = now;
+	tell(wm, dock_place(wm));
+}
+
+void wm_set_dock_hide(struct wm *wm, bool on)
+{
+	if (on == wm->dock_hide)
+		return;
+	wm->dock_hide = on;
+	wm->dock_shown = false;
+	tell(wm, dock_place(wm));
 }
 
 struct gfx_rect wm_dock_item(const struct wm *wm, u32 k)
@@ -544,6 +594,8 @@ void wm_set_ask(struct wm *wm, bool open, const char *text)
 	char now[WM_ASK_MAX + 1];
 	usize n = 0;
 	bool same = open == wm->ask_open;
+	/* A hidden dock shows while the field is open. */
+	bool reveal = open != wm->ask_open && wm->dock_hide && !wm->dock_shown;
 	struct gfx_rect was = wm_ask_results(wm);
 
 	while (text && text[n] && n < WM_ASK_MAX) {
@@ -556,6 +608,8 @@ void wm_set_ask(struct wm *wm, bool open, const char *text)
 		wm->ask_text[i] = now[i];
 	}
 	wm->ask_open = open;
+	if (reveal)
+		tell(wm, dock_place(wm));
 	if (!same)
 		tell(wm, wm_dock_field(wm));
 	if (open != (was.w > 0))
@@ -1183,6 +1237,7 @@ u32 wm_pointer(struct wm *wm, s32 x, s32 y, u32 buttons)
 	u32 clicked = 0;
 
 	wm->buttons = buttons;
+	dock_follow(wm, x, y);
 	if (now && !was) {
 		/* Pressed: the window under the pointer comes to the top. */
 		u32 id = wm_window_at(wm, x, y);

@@ -1679,6 +1679,86 @@ static void test_dock_look(void)
 	check(gfx_rect_empty(wm_dock_rect(&wm)), "dock look: longer than the height");
 }
 
+/* A hidden dock: not there (the window under it answers, nothing drawn) until the pointer
+ * reaches the edge (anywhere along it), then kept while the pointer is on it or between
+ * it and the edge, hidden again once it leaves; at the left, the left edge shows it;
+ * shown while the ask field is open; always shown again once hiding is off; each change
+ * reported. */
+static void test_dock_hide(void)
+{
+	enum { BW = 640, BH = 240 };
+	static u32 px[BW * BH];
+	static struct gfx_surface big = {px, BW, BH, BW};
+	static struct wm wm;
+	struct gfx_rect whole = {0, 0, BW, BH}, f = {300, 60, 200, 150};
+	const u32 apps[3] = {ICON_FILES, ICON_TERMINAL, ICON_SETTINGS};
+
+	wm_init(&wm, &big, DESK);
+	fill_content(0, f);
+	u32 id = wm_open(&wm, f, "Under", content[0]);
+
+	wm_set_dock(&wm, apps, 3);
+	wm.damage = on_damage;
+	wm.damage_ctx = &wm;
+
+	struct gfx_rect d = wm_dock_rect(&wm), i1 = wm_dock_item(&wm, 1);
+	s32 cx = i1.x + 10, cy = i1.y + 10;
+
+	forget_damage();
+	wm_set_dock_hide(&wm, true);
+	wm_draw(&wm, whole);
+	check(gfx_rect_empty(wm_dock_rect(&wm)) && damage_calls > 0 && covers(damage_all, d),
+	      "dock hide: still there, or hiding it not reported");
+	check(wm_window_at(&wm, cx, cy) == id && is_content(px[cy * BW + cx]),
+	      "dock hide: hidden, the window under it does not answer or show");
+
+	/* The pointer reaches the bottom edge, away from the dock's span too. */
+	forget_damage();
+	wm_pointer(&wm, 5, BH - 1, 0);
+	check(!gfx_rect_empty(wm_dock_rect(&wm)) && damage_calls > 0 && covers(damage_all, d),
+	      "dock hide: the edge does not show it");
+	wm_draw(&wm, whole);
+	check(!is_content(px[cy * BW + cx]) && wm_window_at(&wm, cx, cy) == 0,
+	      "dock hide: shown, not drawn over the window");
+
+	/* On it and between it and the edge: kept; above it: hidden. */
+	wm_pointer(&wm, cx, cy, 0);
+	wm_pointer(&wm, cx, BH - 3, 0);
+	check(!gfx_rect_empty(wm_dock_rect(&wm)), "dock hide: hidden while the pointer is on it");
+	wm_pointer(&wm, cx, cy, POINTER_LEFT);
+	wm_pointer(&wm, cx, cy, 0);
+	check(wm_bar_clicked(&wm) == WM_BAR_DOCK + 1, "dock hide: shown, a click not told");
+	forget_damage();
+	wm_pointer(&wm, cx, d.y - 5, 0);
+	check(gfx_rect_empty(wm_dock_rect(&wm)) && damage_calls > 0,
+	      "dock hide: still shown after the pointer left");
+	wm_pointer(&wm, cx, cy, 0);
+	check(gfx_rect_empty(wm_dock_rect(&wm)),
+	      "dock hide: shown by the pointer away from the edge");
+
+	/* The ask field keeps it shown. */
+	wm_set_ask(&wm, true, "");
+	check(!gfx_rect_empty(wm_dock_rect(&wm)) && !gfx_rect_empty(wm_dock_field(&wm)),
+	      "dock hide: hidden while the ask field is open");
+	forget_damage();
+	wm_set_ask(&wm, false, "");
+	check(gfx_rect_empty(wm_dock_rect(&wm)) && covers(damage_all, d),
+	      "dock hide: closing the field does not hide it again");
+
+	/* At the left: the left edge. */
+	wm_set_dock_look(&wm, WM_DOCK_LEFT, WM_DOCK_ICON);
+	wm_pointer(&wm, 5, BH - 1, 0);
+	check(gfx_rect_empty(wm_dock_rect(&wm)),
+	      "dock hide: at the left, the bottom edge shows it");
+	wm_pointer(&wm, 0, BH / 2, 0);
+	check(!gfx_rect_empty(wm_dock_rect(&wm)), "dock hide: at the left, the left edge does not");
+
+	/* Off: always shown. */
+	wm_pointer(&wm, BW / 2, BH / 2, 0);
+	wm_set_dock_hide(&wm, false);
+	check(!gfx_rect_empty(wm_dock_rect(&wm)), "dock hide: off, not shown");
+}
+
 /* Titles in an added font (Wyrm Sans read as a TrueType file and passed through the font
  * reader's answer, as the kernel keeps it): cut and centred like the stroke fonts', the
  * title bar's pixels exactly the reference's, a long title cut to what fits, and the
@@ -1748,6 +1828,7 @@ int main(int argc, char **argv)
 	test_ask();
 	test_ask_results();
 	test_dock_look();
+	test_dock_hide();
 	if (argc == 2)
 		test_added_titles(argv[1]);
 	else

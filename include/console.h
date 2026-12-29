@@ -153,6 +153,18 @@ bool console_set_zone(s32 minutes);
  * moves the dock at once. console_desktop_on: whether the desktop is shown. */
 void console_dock(u32 *pos, s32 *icon);
 bool console_desktop_on(void);
+
+/* The apps that can be in the dock, by number: 0 Files, 1 Terminal, 2 Text editor,
+ * 3 Notes, 4 Ask the AI, 5 Settings. console_dock_apps copies the dock's ones, in its
+ * order, to out (CONSOLE_DOCK_APPS of room) and returns how many; console_set_dock_apps
+ * makes them apps[0..n) (false, changing nothing, unless 1 to CONSOLE_DOCK_APPS
+ * different apps on the desktop). Hidden: the dock waits for the pointer at its edge
+ * (wm_set_dock_hide). */
+#define CONSOLE_DOCK_APPS 6u
+u32 console_dock_apps(u32 *out);
+bool console_set_dock_apps(const u32 *apps, u32 n);
+bool console_dock_hidden(void);
+bool console_set_dock_hide(bool on);
 bool console_set_dock(u32 pos, s32 icon);
 
 /* Bytes of output kept until a screen is attached. */
