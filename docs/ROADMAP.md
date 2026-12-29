@@ -251,7 +251,7 @@ Each step is checked by boot runs with screen dumps.
 - [ ] Settings window: Appearance with the mouse (mode, accent colour, corners, font and the glass slider), the time zone and the dock settings, all kept on the disk
 - [ ] Wallpapers, part 1: photos from the disk, scaled to the screen
   - [x] Part 1: DEFLATE and zlib decompression (RFC 1951, RFC 1950), as PNG images use it, checked strictly and tested against the host's zlib
-  - [ ] Part 2: PNG decoding (the PNG specification, third edition): the chunks, the filters, 8-bit RGB and RGBA, every length and size checked
+  - [x] Part 2: PNG decoding (the PNG specification, third edition): the chunks, the filters, 8-bit RGB and RGBA, every length and size checked
   - [ ] Part 3: a photo from the disk as the wallpaper, decoded by a separate program with no other permissions (as fonts are), scaled to the screen and blurred once for the glass
 - [ ] Wallpapers, part 2: living scenes drawn by Wyrm OS itself, at a low frame rate, paused on battery, when covered or when "Reduce motion" is on, and following the time of day
 - [ ] File browser: list the boot volume and open text files in a viewer window
