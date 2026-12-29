@@ -1233,7 +1233,11 @@ static void test_settings(void)
 	bad.dock_icon = 33;
 	u64 w = writes;
 
-	check(settings_file_save(&fs, &bad) != 0 && writes == w, "settings: bad settings saved");
+	check(settings_file_save(&fs, &bad) == -SETTINGS_SAVE_BAD && writes == w,
+	      "settings: bad settings saved");
+	check(settings_file_step(SETTINGS_SAVE_NEW) && settings_file_step(SETTINGS_SAVE_DONE_NEW) &&
+		  !settings_file_step(0) && !settings_file_step(SETTINGS_SAVE_DONE_NEW + 1),
+	      "settings: step names");
 	check(settings_file_save(NULL, &s1) != 0, "settings: saved without a volume");
 
 	/* A damaged file is refused: the defaults, even with a good SETTINGS.NEW. */
@@ -1273,7 +1277,8 @@ static void test_settings(void)
 	check(fat32_delete(&fs, SETTINGS_FILE) == 0 && fat32_mkdir(&fs, SETTINGS_FILE, NULL) == 0 &&
 		  settings_file_load(&fs, &got) == SETTINGS_FROM_BAD,
 	      "settings: a directory taken");
-	check(settings_file_save(&fs, &s1) != 0, "settings: saved over a directory");
+	check(settings_file_save(&fs, &s1) == -SETTINGS_SAVE_OLD,
+	      "settings: saved over a directory");
 	check(fat32_rmdir(&fs, SETTINGS_FILE) == 0 && fat32_delete(&fs, SETTINGS_FILE_NEW) == 0 &&
 		  settings_file_save(&fs, &s1) == 0,
 	      "settings: save after the directory");
@@ -1308,7 +1313,8 @@ static void test_settings(void)
 	disk.read_only = true;
 	check(mounts(), "settings: remount read-only");
 	w = writes;
-	check(settings_file_save(&fs, &s1) != 0 && writes == w, "settings: saved read-only");
+	check(settings_file_save(&fs, &s1) == -SETTINGS_SAVE_NEW && writes == w,
+	      "settings: saved read-only");
 	check(settings_file_load(&fs, &got) == SETTINGS_FROM_FILE, "settings: not read read-only");
 }
 

@@ -224,7 +224,8 @@ static void settings_write(void)
 
 	arch_irq_restore(flags);
 	if (r != 0)
-		kprintf("Settings: could not be written to the disk\n");
+		kprintf("Settings: could not be written to the disk (stopped at %s)\n",
+			settings_file_step(-r));
 }
 
 static void cmd_help(void)

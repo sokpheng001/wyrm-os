@@ -34,9 +34,21 @@
  * returns SETTINGS_FROM_*. */
 int settings_file_load(struct fat32 *fs, struct settings *out);
 
-/* Save s to fs as above; 0, or -1 (s not valid, read-only device, volume full, write
- * error: what is on the disk is then one of the whole files above). */
+/* The step a save stopped at, as settings_file_save returns it (negated). */
+#define SETTINGS_SAVE_BAD      1 /* no volume, or s not valid: nothing written */
+#define SETTINGS_SAVE_OLD_NEW  2 /* deleting a SETTINGS.NEW left before */
+#define SETTINGS_SAVE_NEW      3 /* creating SETTINGS.NEW */
+#define SETTINGS_SAVE_OLD      4 /* deleting SETTINGS.TXT */
+#define SETTINGS_SAVE_FILE     5 /* creating SETTINGS.TXT */
+#define SETTINGS_SAVE_DONE_NEW 6 /* deleting SETTINGS.NEW */
+
+/* Save s to fs as above; 0, or minus the SETTINGS_SAVE_* step it stopped at (read-only
+ * device, volume full, write error: what is on the disk is then one of the whole files
+ * above). */
 int settings_file_save(struct fat32 *fs, const struct settings *s);
+
+/* What a step is, for messages ("creating SETTINGS.NEW"); NULL for one not known. */
+const char *settings_file_step(int step);
 
 #endif /* __ASSEMBLY__ */
 

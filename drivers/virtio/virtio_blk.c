@@ -10,6 +10,7 @@
 
 #include "arch.h"
 #include "drivers/virtio.h"
+#include "lib/kprintf.h"
 #include "mmio.h"
 #include "virtio_mmio.h"
 
@@ -105,5 +106,14 @@ int virtio_blk_rw(struct virtio_blk *blk, u64 sector, void *buf, u32 count, bool
 		mmio_write32(blk->base + VIRTIO_MMIO_INTERRUPT_ACK,
 			     mmio_read32(blk->base + VIRTIO_MMIO_INTERRUPT_STATUS));
 	arch_irq_restore(flags);
+	/* Said, so a disk that stops working is not a mystery: a lost request switches the
+	 * device off for good (above), a refused one fails only itself. */
+	if (!done)
+		kprintf("Disk:   virtio block request lost (%s at sector %lu, no answer after %u "
+			"polls); the disk is off now\n",
+			write ? "write" : "read", (unsigned long)sector, polls);
+	else if (r != 0)
+		kprintf("Disk:   virtio block %s at sector %lu (%u sectors) failed, status %u\n",
+			write ? "write" : "read", (unsigned long)sector, count, (u32)*status);
 	return r;
 }

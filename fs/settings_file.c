@@ -45,15 +45,29 @@ int settings_file_save(struct fat32 *fs, const struct settings *s)
 	usize len = settings_format(s, text, sizeof(text));
 
 	if (!fs || !len)
-		return -1;
+		return -SETTINGS_SAVE_BAD;
 	/* A SETTINGS.NEW left by a save cut short goes first. */
 	if (fat32_find(fs, SETTINGS_FILE_NEW, &f) == 0 && fat32_delete(fs, SETTINGS_FILE_NEW) != 0)
-		return -1;
+		return -SETTINGS_SAVE_OLD_NEW;
 	if (fat32_create(fs, SETTINGS_FILE_NEW, text, (u32)len, NULL) != 0)
-		return -1;
+		return -SETTINGS_SAVE_NEW;
 	if (fat32_find(fs, SETTINGS_FILE, &f) == 0 && fat32_delete(fs, SETTINGS_FILE) != 0)
-		return -1;
+		return -SETTINGS_SAVE_OLD;
 	if (fat32_create(fs, SETTINGS_FILE, text, (u32)len, NULL) != 0)
-		return -1;
-	return fat32_delete(fs, SETTINGS_FILE_NEW) == 0 ? 0 : -1;
+		return -SETTINGS_SAVE_FILE;
+	return fat32_delete(fs, SETTINGS_FILE_NEW) == 0 ? 0 : -SETTINGS_SAVE_DONE_NEW;
+}
+
+const char *settings_file_step(int step)
+{
+	static const char *const steps[] = {
+	    [SETTINGS_SAVE_BAD] = "checking the settings",
+	    [SETTINGS_SAVE_OLD_NEW] = "deleting the " SETTINGS_FILE_NEW " left before",
+	    [SETTINGS_SAVE_NEW] = "creating " SETTINGS_FILE_NEW,
+	    [SETTINGS_SAVE_OLD] = "deleting " SETTINGS_FILE,
+	    [SETTINGS_SAVE_FILE] = "creating " SETTINGS_FILE,
+	    [SETTINGS_SAVE_DONE_NEW] = "deleting " SETTINGS_FILE_NEW,
+	};
+
+	return step >= SETTINGS_SAVE_BAD && step <= SETTINGS_SAVE_DONE_NEW ? steps[step] : NULL;
 }
