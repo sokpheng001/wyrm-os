@@ -1905,6 +1905,9 @@ dock-apps terminal notes"
             "$HELLO_BIN_LINE" "(hello.bin) denied console" \
             "Self-test: exec OK (HELLO.BIN loaded from $(board_disk "$board") ran twice, exit code 42)")
         fi
+        # The SD card is slow in QEMU: on the CI's slower machine rpi4-disk ran past 10 s
+        # twice while it loaded HELLO.BIN (only the waiting time changes).
+        timeout=$((timeout + 10))
         ;;
     heap)
         make_args="$make_args KERNEL_TEST=heap"

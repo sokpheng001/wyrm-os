@@ -14,6 +14,7 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ## [Unreleased]
 
 ### Fixed
+- The `disk` self-test boot runs get 10 more seconds: QEMU's SD card is slow, and on the CI's slower machine `rpi4-disk` ran out of its 10 seconds twice (on 2026-12-28 and 2026-12-29) while loading HELLO.BIN, after the disk and FAT32 checks had passed. Only the waiting time changes; every check stays the same
 - `tests/png_test.c` leaked the pixels of one decode in each good case (two decodes in one check, the first one's pixels never freed); the CI's Linux leak checker failed the test, macOS has none. Each decode's pixels are now freed before the next; macOS `leaks` finds 7 leaks before and none after
 - On the CI's slow machine a virtio disk write could be declared lost before QEMU had finished it, after which the disk was switched off for good: the driver gave up after 100 million polls of the device, and how long that takes depends on the machine. The new message showed it ("request lost (write at sector 32, no answer after 100000000 polls)") in `virt-settings`, whose saves then all failed. A request now has 10 seconds, measured on the hardware counter (which runs with interrupts masked), and the message gives the time waited
 - The `user` self-test boot runs get 10 more seconds: the self-test takes about 7 s on a fast machine, and on the CI's slower one `rpi4-user` ran out of its 10. Only the waiting time changes; every check stays the same
