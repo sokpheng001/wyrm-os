@@ -100,11 +100,17 @@ static void test_cases(const char *path)
 			at += (usize)w * h * 4;
 			free(px);
 			px = NULL;
-			check(decode(f, n, &px, &info, 1, 0) == PNG_TOO_BIG &&
-				  decode(f, n, &px, &info, 0, 1) == PNG_TOO_BIG,
-			      "room one short not refused");
+			/* Each call allocates its own pixels: freed before the next. */
+			int short_work = decode(f, n, &px, &info, 1, 0);
+
 			free(px);
 			px = NULL;
+			int short_px = decode(f, n, &px, &info, 0, 1);
+
+			free(px);
+			px = NULL;
+			check(short_work == PNG_TOO_BIG && short_px == PNG_TOO_BIG,
+			      "room one short not refused");
 			for (u32 cut = 0; cut < n; cut += n / 30 + 1) {
 				check(decode(f, cut, &px, &info, 0, 0) != PNG_OK,
 				      "a file cut short taken");
