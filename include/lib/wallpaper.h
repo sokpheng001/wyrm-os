@@ -30,6 +30,28 @@ bool wallpaper_draw(struct gfx_surface *s, bool dark);
  * size wallpaper_draw refuses). For tests and for checking a screen. */
 u32 wallpaper_pixel(u32 w, u32 h, bool dark, u32 x, u32 y);
 
+/*
+ * The night look's twinkling stars, the first living part of the wallpaper: a few
+ * brighter stars that slowly brighten and fade, each in turn, over the wallpaper drawn
+ * once. Each lies in a small square (wallpaper_twinkle_rect) of the sky, away from the
+ * moon and the hills; drawing it changes nothing else, so a screen redraws only these
+ * squares, and the glass keeps the blur of the still picture.
+ */
+#define WALLPAPER_TWINKLES	 12u
+#define WALLPAPER_TWINKLE_SIDE	 7   /* pixels: the square around each star */
+#define WALLPAPER_TWINKLE_FRAMES 32u /* frames from dark to bright and back */
+
+/* Star k's square in a w x h picture, inside it (empty for k past the last). */
+struct gfx_rect wallpaper_twinkle_rect(u32 w, u32 h, u32 k);
+
+/*
+ * Draw star k's square of s at frame (any count; the star's look repeats every
+ * WALLPAPER_TWINKLE_FRAMES): the still wallpaper there with the star over it, from
+ * unseen to its brightest and back. False, drawing nothing, for the day look (it has no
+ * stars), for k past the last or for a surface wallpaper_draw refuses.
+ */
+bool wallpaper_twinkle(struct gfx_surface *s, bool dark, u32 k, u32 frame);
+
 #endif /* !__ASSEMBLY__ */
 
 #endif /* WYRM_LIB_WALLPAPER_H */

@@ -27,6 +27,12 @@ void time_set_poll(void (*poll)(void));
  * wake a thread). NULL stops it. */
 void time_set_second(void (*each_second)(void));
 
+/* Call each_frame TIME_FRAME_HZ times a second, in the tick's interrupt (one function:
+ * the desktop's moving wallpaper; it should only wake a thread). NULL stops it. */
+#define TIME_FRAME_HZ 4u
+_Static_assert(TIME_TICK_HZ % TIME_FRAME_HZ == 0, "frames fall on ticks");
+void time_set_frame(void (*each_frame)(void));
+
 /* Ticks since time_init(). */
 u64 time_ticks(void);
 

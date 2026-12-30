@@ -107,6 +107,12 @@ static bool wall_busy; /* wall_follow is drawing */
  * drawn wallpaper in both looks; wall_stale asks wall_follow to show a new choice. */
 static u32 *photo;
 static bool wall_stale;
+/* The living wallpaper (lib/wallpaper.c's twinkling stars), drawn by its own thread
+ * TIME_FRAME_HZ times a second into small squares of wall; the blurred copy for the
+ * glass stays as it was drawn. */
+static struct thread *scene_thread;
+static volatile bool scene_due;
+static u32 scene_frame;
 /* The wallpaper blurred once for glass (lib/glass.c), redrawn with it; and the blur's
  * working space. */
 #define DESKTOP_BLUR 16 /* blur radius in pixels: close to a Gaussian of sigma 16.5 */
@@ -874,6 +880,56 @@ bool console_set_zone(s32 minutes)
 	return true;
 }
 
+/* The night's drawn wallpaper is on the screen: something to move. Lock held. */
+static bool scene_on(void)
+{
+	return desktop_on && !photo && !wall_busy && wm.wallpaper == &wall && wall_dark;
+}
+
+/* Each frame (in the tick's interrupt): wake the scene thread, only when it has work. */
+static void scene_tick(void)
+{
+	if (scene_on() && !scene_due) {
+		scene_due = true;
+		thread_wake(scene_thread);
+	}
+}
+
+/*
+ * The scene thread: each frame, the stars that no window covers are drawn again into the
+ * wallpaper and their squares onto the screen, with the lock held (a frame is a few small
+ * squares). A star under a window is skipped: nothing moves where nobody sees it.
+ */
+static void scene_main(void *arg)
+{
+	(void)arg;
+	thread_current()->term = NULL;
+	for (;;) {
+		unsigned long flags = arch_irq_save();
+
+		while (!scene_due)
+			thread_block();
+		scene_due = false;
+
+		u32 frame = scene_frame++;
+		bool drawn = false;
+
+		for (u32 k = 0; scene_on() && k < WALLPAPER_TWINKLES; k++) {
+			struct gfx_rect r = wallpaper_twinkle_rect(wall.width, wall.height, k);
+
+			if (wm_window_at(&wm, r.x + r.w / 2, r.y + r.h / 2))
+				continue;
+			if (wallpaper_twinkle(&wall, true, k, frame)) {
+				wm_damaged(NULL, r);
+				drawn = true;
+			}
+		}
+		if (drawn)
+			show();
+		arch_irq_restore(flags);
+	}
+}
+
 void console_dock(u32 *pos, s32 *icon)
 {
 	unsigned long flags = arch_irq_save();
@@ -1296,6 +1352,8 @@ bool console_desktop(void)
 	thread_current()->term = &console_mark;
 	if (!look_thread && (look_thread = thread_create("look", follow_time, NULL)))
 		time_set_second(look_second);
+	if (!scene_thread && (scene_thread = thread_create("scene", scene_main, NULL)))
+		time_set_frame(scene_tick);
 	return true;
 }
 

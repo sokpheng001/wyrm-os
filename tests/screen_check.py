@@ -3,8 +3,10 @@
 # Authors: kwan, oda, sokpheng001
 #
 # Takes a screen dump of a running QEMU through its QMP socket and checks pixel colors.
-# Usage: screen_check.py SOCKET DUMP.ppm WIDTH HEIGHT [--ref REF.ppm Y0 Y1] X,Y=RRGGBB...
-# Exits 0 if the screen has that size, every listed pixel has that color and, with
+# Usage: screen_check.py SOCKET DUMP.ppm WIDTH HEIGHT [--ref REF.ppm Y0 Y1] SPEC...
+# where a SPEC is X,Y=RRGGBB (the pixel has that color), X,Y!=RRGGBB (it has another), or
+# any:SPEC;SPEC... (at least one of them holds: for things that move).
+# Exits 0 if the screen has that size, every SPEC holds and, with
 # --ref, rows Y0 up to Y1 are exactly those of REF.ppm; otherwise prints what differs
 # and exits 1. Used by tests/boot_test.sh.
 
@@ -53,6 +55,20 @@ def read_ppm(path):
     return int(fields[1]), int(fields[2]), data[pos + 1:]
 
 
+def pixel(w, rgb, spec):
+    """What is wrong with one pixel's SPEC (X,Y=RRGGBB or X,Y!=RRGGBB), or ""."""
+    other = "!=" in spec
+    xy, want = spec.split("!=" if other else "=")
+    x, y = (int(v) for v in xy.split(","))
+    i = (y * w + x) * 3
+    got = "%02x%02x%02x" % (rgb[i], rgb[i + 1], rgb[i + 2])
+    if other and got == want.lower():
+        return "pixel %d,%d is %s, expected another color" % (x, y, got)
+    if not other and got != want.lower():
+        return "pixel %d,%d is %s, expected %s" % (x, y, got, want)
+    return ""
+
+
 def main():
     sock_path, dump_path, width, height = sys.argv[1:5]
     args = sys.argv[5:]
@@ -79,12 +95,14 @@ def main():
                         bad.append("row %d differs from %s from x=%d" % (y, ref[0], x))
                         break
         for spec in args:
-            xy, want = spec.split("=")
-            x, y = (int(v) for v in xy.split(","))
-            i = (y * w + x) * 3
-            got = "%02x%02x%02x" % (rgb[i], rgb[i + 1], rgb[i + 2])
-            if got != want.lower():
-                bad.append("pixel %d,%d is %s, expected %s" % (x, y, got, want))
+            if spec.startswith("any:"):
+                fails = [pixel(w, rgb, one) for one in spec[4:].split(";")]
+                if all(fails):
+                    bad.append("none of: " + "; ".join(fails))
+            else:
+                fail = pixel(w, rgb, spec)
+                if fail:
+                    bad.append(fail)
     for line in bad:
         print(line)
     sys.exit(1 if bad else 0)

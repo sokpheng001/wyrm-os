@@ -239,3 +239,70 @@ bool wallpaper_draw(struct gfx_surface *s, bool dark)
 	}
 	return true;
 }
+
+/* The twinkling stars' places (thousandths, as the light's), in the night sky clear of
+ * the moon's glow and above the far hills. */
+static const u16 twinkle_at[WALLPAPER_TWINKLES][2] = {
+    {90, 120},	{380, 90},  {520, 160}, {640, 70},  {760, 140}, {880, 100},
+    {450, 300}, {600, 380}, {720, 260}, {840, 330}, {120, 400}, {330, 420},
+};
+
+#define TWINKLE_ARM  3	 /* pixels from the centre to an arm's end */
+#define TWINKLE_STEP 11u /* frames between one star's brightest and the next one's */
+
+/* Star k's centre in a w x h picture. */
+static void twinkle_centre(u32 w, u32 h, u32 k, s32 *cx, s32 *cy)
+{
+	*cx = (s32)((u64)w * twinkle_at[k][0] / PERMILLE);
+	*cy = (s32)((u64)h * twinkle_at[k][1] / PERMILLE);
+}
+
+struct gfx_rect wallpaper_twinkle_rect(u32 w, u32 h, u32 k)
+{
+	if (k >= WALLPAPER_TWINKLES || !size_ok(w, h))
+		return (struct gfx_rect){0, 0, 0, 0};
+
+	s32 cx, cy;
+
+	twinkle_centre(w, h, k, &cx, &cy);
+
+	struct gfx_rect r = {cx - TWINKLE_ARM, cy - TWINKLE_ARM, WALLPAPER_TWINKLE_SIDE,
+			     WALLPAPER_TWINKLE_SIDE};
+
+	return gfx_rect_intersect(r, (struct gfx_rect){0, 0, (s32)w, (s32)h});
+}
+
+bool wallpaper_twinkle(struct gfx_surface *s, bool dark, u32 k, u32 frame)
+{
+	if (!dark || k >= WALLPAPER_TWINKLES || !s || !s->pixels || s->stride < s->width ||
+	    !size_ok(s->width, s->height))
+		return false;
+
+	struct gfx_rect r = wallpaper_twinkle_rect(s->width, s->height, k);
+	s32 cx, cy;
+
+	twinkle_centre(s->width, s->height, k, &cx, &cy);
+
+	/* Up and down in a straight line: 0 at the ends of the cycle, SUB in its middle. */
+	u32 half = WALLPAPER_TWINKLE_FRAMES / 2;
+	u32 t = (frame % WALLPAPER_TWINKLE_FRAMES + k * TWINKLE_STEP) % WALLPAPER_TWINKLE_FRAMES;
+	u32 strength = (t < half ? t : WALLPAPER_TWINKLE_FRAMES - t) * SUB / half;
+	/* Along the arms the light falls off: the centre, then 3/4, 1/3, 1/6. */
+	static const u32 fall[TWINKLE_ARM + 1] = {12, 9, 4, 2};
+
+	for (s32 x = r.x; x < r.x + r.w; x++) {
+		s64 top[3];
+
+		tops(s->width, s->height, (u32)x, top);
+		for (s32 y = r.y; y < r.y + r.h; y++) {
+			u32 c = pixel(&night, s->width, s->height, (u32)x, (u32)y, top);
+			s32 dx = x - cx, dy = y - cy;
+			s32 d = (dx < 0 ? -dx : dx) + (dy < 0 ? -dy : dy);
+
+			if ((dx == 0 || dy == 0) && d <= TWINKLE_ARM)
+				c = mix(c, 0xffffffu, strength * fall[d] / 12u);
+			s->pixels[(usize)y * s->stride + (u32)x] = c;
+		}
+	}
+	return true;
+}

@@ -16,6 +16,7 @@
 static volatile u64 tick_count;
 static void (*volatile tick_poll)(void);
 static void (*volatile tick_second)(void);
+static void (*volatile tick_frame)(void);
 
 static void time_tick(u32 irq, void *ctx)
 {
@@ -31,6 +32,10 @@ static void time_tick(u32 irq, void *ctx)
 
 	if (second && tick_count % TIME_TICK_HZ == 0)
 		second();
+	void (*frame)(void) = tick_frame;
+
+	if (frame && tick_count % (TIME_TICK_HZ / TIME_FRAME_HZ) == 0)
+		frame();
 	thread_tick();
 }
 
@@ -62,4 +67,9 @@ u64 time_uptime_ms(void)
 
 	/* Split the division so count * 1000 cannot overflow. */
 	return (count / freq) * MS_PER_S + (count % freq) * MS_PER_S / freq;
+}
+
+void time_set_frame(void (*each_frame)(void))
+{
+	tick_frame = each_frame;
 }

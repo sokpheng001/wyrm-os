@@ -214,6 +214,115 @@ static void test_refusals(void)
 			      WALLPAPER_MAX_SIDE / 3);
 }
 
+/* The twinkling stars: each draws only inside its square, in the night sky's upper part,
+ * apart from the others; unseen at the cycle's ends it leaves the still picture there,
+ * and brightest in its middle it lights its centre; the cycle repeats; the day look and
+ * stars past the last draw nothing. */
+static u32 still[(MAXW + 3) * (MAXH + 2)];
+
+static void twinkles_at(u32 w, u32 h)
+{
+	u32 stride = w + 3;
+	struct gfx_surface s = {pix, w, h, stride};
+	bool inside = true, apart = true, sky = true, unseen = true, lit = true, repeat = true;
+
+	for (usize i = 0; i < (usize)stride * (h + 1); i++)
+		pix[i] = GUARD;
+	(void)wallpaper_draw(&s, true);
+	for (usize i = 0; i < (usize)stride * (h + 1); i++)
+		still[i] = pix[i];
+	for (u32 k = 0; k < WALLPAPER_TWINKLES; k++) {
+		struct gfx_rect r = wallpaper_twinkle_rect(w, h, k);
+
+		sky &= w < 64 || ((u64)(r.y + r.h) * 1000 < (u64)h * 450 && r.w == 7 && r.h == 7);
+		for (u32 j = 0; j < k; j++)
+			apart &=
+			    w < 64 ||
+			    gfx_rect_empty(gfx_rect_intersect(r, wallpaper_twinkle_rect(w, h, j)));
+		for (u32 f = 0; f < WALLPAPER_TWINKLE_FRAMES; f++) {
+			/* The ring around the square is marked: drawing the still picture's own
+			 * colours there would otherwise go unseen. */
+			for (s32 y = r.y - 1; y <= r.y + r.h; y++)
+				for (s32 x = r.x - 1; x <= r.x + r.w; x++)
+					if (x >= 0 && y >= 0 && (u32)x < w && (u32)y < h &&
+					    (x < r.x || y < r.y || x >= r.x + r.w ||
+					     y >= r.y + r.h))
+						pix[(usize)y * stride + (u32)x] = GUARD;
+			check(wallpaper_twinkle(&s, true, k, f), "a twinkle refused");
+			for (s32 y = r.y - 1; y <= r.y + r.h; y++)
+				for (s32 x = r.x - 1; x <= r.x + r.w; x++)
+					if (x >= 0 && y >= 0 && (u32)x < w && (u32)y < h &&
+					    (x < r.x || y < r.y || x >= r.x + r.w ||
+					     y >= r.y + r.h)) {
+						usize i = (usize)y * stride + (u32)x;
+
+						inside &= pix[i] == GUARD;
+						pix[i] = still[i];
+					}
+			u32 mid_x = (u32)(r.x + r.w / 2), mid_y = (u32)(r.y + r.h / 2);
+			u32 c = pix[(usize)mid_y * stride + mid_x];
+			u32 t = (f + k * 11u) % WALLPAPER_TWINKLE_FRAMES;
+
+			for (u32 y = 0; y <= h; y++)
+				for (u32 x = 0; x < stride; x++) {
+					usize i = (usize)y * stride + x;
+					bool in = (s32)x >= r.x && (s32)x < r.x + r.w &&
+						  (s32)y >= r.y && (s32)y < r.y + r.h;
+
+					if (!in)
+						inside &= pix[i] == still[i];
+					else if (t == 0)
+						unseen &= pix[i] == still[i];
+				}
+			if (t == WALLPAPER_TWINKLE_FRAMES / 2 && w >= 64)
+				lit &= lum(c) > lum(still[(usize)mid_y * stride + mid_x]) + 1500;
+			u32 keep = c;
+
+			(void)wallpaper_twinkle(&s, true, k, f + WALLPAPER_TWINKLE_FRAMES * 1000u);
+			repeat &= pix[(usize)mid_y * stride + mid_x] == keep;
+		}
+		(void)wallpaper_twinkle(&s, true, k, 0xffffffffu); /* no overflow */
+		for (usize i = 0; i < (usize)stride * (h + 1); i++)
+			pix[i] = still[i]; /* the next star is checked against the still picture */
+	}
+	if (!inside || !apart || !sky || !unseen || !lit || !repeat)
+		printf("wallpaper_test: %ux%u twinkles:%s%s%s%s%s%s\n", w, h,
+		       inside ? "" : " drew outside their squares", apart ? "" : " overlap",
+		       sky ? "" : " not in the upper sky", unseen ? "" : " not still when unseen",
+		       lit ? "" : " not bright at their brightest", repeat ? "" : " do not repeat");
+	failures += !inside + !apart + !sky + !unseen + !lit + !repeat;
+}
+
+static void test_twinkles(void)
+{
+	twinkles_at(1280, 800);
+	twinkles_at(1024, 768);
+	twinkles_at(641, 399);
+	twinkles_at(7, 5);
+	twinkles_at(1, 1);
+
+	struct gfx_surface s = {pix, 320, 200, 320};
+
+	(void)wallpaper_draw(&s, false);
+	u32 keep = pix[0];
+
+	check(!wallpaper_twinkle(&s, false, 0, 16), "the day look twinkled");
+	check(!wallpaper_twinkle(&s, true, WALLPAPER_TWINKLES, 16),
+	      "a star past the last twinkled");
+	check(!wallpaper_twinkle(NULL, true, 0, 16), "no surface taken");
+	check(gfx_rect_empty(wallpaper_twinkle_rect(320, 200, WALLPAPER_TWINKLES)),
+	      "a square for a star past the last");
+	check(gfx_rect_empty(wallpaper_twinkle_rect(0, 200, 0)), "a square for a refused size");
+	for (u32 k = 0; k < WALLPAPER_TWINKLES; k++) {
+		struct gfx_rect r = wallpaper_twinkle_rect(320, 200, k);
+
+		check(pix[(usize)r.y * 320 + (u32)r.x] ==
+			  wallpaper_pixel(320, 200, false, (u32)r.x, (u32)r.y),
+		      "the day look changed");
+	}
+	check(pix[0] == keep, "a refused twinkle wrote");
+}
+
 static void picture(const char *path, bool dark)
 {
 	const u32 w = 640, h = 400;
@@ -276,6 +385,7 @@ int main(int argc, char **argv)
 	test_sizes();
 	test_scene();
 	test_refusals();
+	test_twinkles();
 	if (argc == 3) {
 		picture(argv[1], false);
 		picture(argv[2], true);
