@@ -263,6 +263,8 @@ Each step is checked by boot runs with screen dumps.
       - [x] Part 3b-2: the curtains' own slow movement, light enough for a Pi 4: a brighter surge runs along them, redrawing only a narrow strip each frame
       - [x] Part 3b-3: the chosen wallpaper (scene or photo file) kept in the settings file (done before 3b-2, which needs more care to stay light)
     - [ ] Part 3c: the slow sea, by day and by night
+      - [x] Part 3c-1: the sea's still picture (`wallpaper sea`): a calm sea under a low sun by day and a moon by night, long swells in perspective, the light's path on the water; host-tested and checked on the pc's screen
+      - [ ] Part 3c-2: the sea's own slow movement (the path of light shimmering), light enough for a Pi 4
     - [ ] Part 3d: the night city (with its day look)
   - [ ] Part 4: paused on battery, once a laptop's battery can be read
 - [ ] File browser: list the boot volume and open text files in a viewer window

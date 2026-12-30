@@ -7,8 +7,9 @@
  * look: the dusk hills (a warm sky, a low sun with a soft glow, three hill ranges fading
  * into the distance; at night a navy sky, a moon and a few stars) and the northern
  * lights (high mountains under a cold clear sky; at night green and violet curtains of
- * light over them, a small moon and stars). Worked out with integers only, for any
- * screen size, with smooth (anti-aliased) edges.
+ * light over them, a small moon and stars) and the slow sea (a calm sea under a low sun,
+ * its light a path on the water; at night under a moon and stars). Worked out with integers only,
+ * for any screen size, with smooth (anti-aliased) edges.
  */
 
 #ifndef WYRM_LIB_WALLPAPER_H
@@ -26,10 +27,11 @@
  * hills' night or day look. */
 #define WALLPAPER_HILLS		    0u
 #define WALLPAPER_AURORA	    1u
-#define WALLPAPER_SCENES	    2u
+#define WALLPAPER_SEA		    2u
+#define WALLPAPER_SCENES	    3u
 #define WALLPAPER_LOOK(scene, dark) ((u32)(scene) * 2u + ((dark) ? 1u : 0u))
 
-/* A scene's name for the shell ("hills", "aurora"); NULL past the last. */
+/* A scene's name for the shell ("hills", "aurora", "sea"); NULL past the last. */
 const char *wallpaper_scene_name(u32 scene);
 
 /*

@@ -271,8 +271,8 @@ static void cmd_help(void)
 		"  cat FILE         print a file\n"
 		"  font FILE [C]    read a font file (no permissions) and check it\n"
 		"  fonts [add|show FILE]  list, add or show added fonts\n"
-		"  wallpaper FILE|hills|aurora|default  a PNG photo (read with no\n"
-		"                   permissions) or a drawn scene (default: hills)\n"
+		"  wallpaper FILE|hills|aurora|sea|default  a PNG photo (read with\n"
+		"                   no permissions) or a drawn scene (default: hills)\n"
 		"  run PROGRAM [N]  run a program from the disk with argument N\n"
 		"  run -w PROGRAM [N]  the same, and let it open windows\n"
 		"  poweroff         switch the machine off\n"
@@ -681,7 +681,7 @@ static void cmd_font(const char *name, const char *ch)
 #define PHOTO_BG 0x000000u /* behind a photo's transparent pixels */
 
 /* wallpaper FILE: show a PNG photo as the wallpaper, decoded and scaled by the photo
- * reader (no permissions); wallpaper SCENE: one of our drawn scenes (hills, aurora);
+ * reader (no permissions); wallpaper SCENE: one of our drawn scenes (hills, aurora, sea);
  * wallpaper default: the dusk hills again. */
 static void cmd_wallpaper(const char *name)
 {

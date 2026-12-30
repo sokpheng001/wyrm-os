@@ -9,8 +9,8 @@
  * towards the horizon, the near hills must cover the bottom row, the sun and moon must sit
  * where they belong with smooth edges, the night must be darker and have stars; bad sizes
  * are refused. Usage: wallpaper_test [day.ppm night.ppm] (pictures to look at), or
- * wallpaper_test --pixel W H light|dark X Y [aurora] (prints one pixel as rrggbb, for the
- * boot test; the hills unless aurora is given),
+ * wallpaper_test --pixel W H light|dark X Y [SCENE] (prints one pixel as rrggbb, for the
+ * boot test; the hills unless a scene's name, aurora or sea, is given),
  * or wallpaper_test --glass W H light|dark X Y fill|edge [CLEAR] (the same for the desktop's
  * glass, at a clearness, by default the default).
  */
@@ -31,6 +31,8 @@
 #define NIGHT_HASH	  0x7c97bf6fu
 #define AURORA_DAY_HASH	  0x2e0a649fu
 #define AURORA_NIGHT_HASH 0x2248c77du
+#define SEA_DAY_HASH	  0x5ae65c07u
+#define SEA_NIGHT_HASH	  0xb9b78c7eu
 
 static int failures;
 static u32 pix[(MAXW + 3) * (MAXH + 2)];
@@ -171,8 +173,8 @@ static void test_scene(void)
 
 	/* The exact picture (FNV-1a over a small picture of each look): a change to the
 	 * scene must be meant, and these numbers updated with it. */
-	static const u32 hashes[WALLPAPER_SCENES * 2] = {DAY_HASH, NIGHT_HASH, AURORA_DAY_HASH,
-							 AURORA_NIGHT_HASH};
+	static const u32 hashes[WALLPAPER_SCENES * 2] = {
+	    DAY_HASH, NIGHT_HASH, AURORA_DAY_HASH, AURORA_NIGHT_HASH, SEA_DAY_HASH, SEA_NIGHT_HASH};
 
 	for (u32 look = 0; look < WALLPAPER_SCENES * 2; look++) {
 		u32 hash = 2166136261u;
@@ -203,7 +205,10 @@ static void test_scene(void)
 				green[look] += g > r + 40 && g > b;
 			}
 	check(green[WALLPAPER_LOOK(WALLPAPER_AURORA, true)] > 2000, "no northern lights at night");
-	check(green[0] == 0 && green[1] == 0 && green[WALLPAPER_LOOK(WALLPAPER_AURORA, false)] == 0,
+	check(green[0] == 0 && green[1] == 0 &&
+		  green[WALLPAPER_LOOK(WALLPAPER_AURORA, false)] == 0 &&
+		  green[WALLPAPER_LOOK(WALLPAPER_SEA, false)] == 0 &&
+		  green[WALLPAPER_LOOK(WALLPAPER_SEA, true)] == 0,
 	      "green curtains where there should be none");
 	check(wallpaper_pixel(w, h, WALLPAPER_LOOK(WALLPAPER_AURORA, true), 9, h - 1) ==
 		      0x080e1cu &&
@@ -211,8 +216,61 @@ static void test_scene(void)
 		      0x3c5575u,
 	      "the mountains do not cover the bottom row");
 	check(wallpaper_scene_name(WALLPAPER_HILLS) && wallpaper_scene_name(WALLPAPER_AURORA) &&
-		  !wallpaper_scene_name(WALLPAPER_SCENES),
+		  wallpaper_scene_name(WALLPAPER_SEA) && !wallpaper_scene_name(WALLPAPER_SCENES),
 	      "the scenes' names");
+
+	/* The slow sea: blue water from the horizon (at 60% of the height) to the bottom,
+	 * a warm sky just above it by day; a path of light below the sun (by day, x at 70%) and the
+	 * moon (by night, x at 25%), brighter than the water away from it; and no moire
+	 * near the horizon, where the crests come closer than a pixel (rows next to each
+	 * other differ little there). */
+	u32 hz = h * 600 / 1000;
+	bool water = true, edge = true;
+	u32 jumps = 0;
+
+	for (int dark = 0; dark < 2; dark++) {
+		u32 look = WALLPAPER_LOOK(WALLPAPER_SEA, dark),
+		    path_x = w * (dark ? 250 : 700) / 1000;
+		u32 away = w * (dark ? 800 : 200) / 1000, in = 0, out = 0;
+
+		for (u32 y = hz + 1; y < h; y++) {
+			u32 c = wallpaper_pixel(w, h, look, 9, y);
+
+			water &= (c & 0xffu) > (c >> 16) && (c & 0xffu) > (c >> 8 & 0xffu);
+			if (y >= h * 80 / 100) {
+				in += lum(wallpaper_pixel(w, h, look, path_x, y));
+				out += lum(wallpaper_pixel(w, h, look, away, y));
+			}
+		}
+		if (!dark) {
+			/* By day a warm haze just above the horizon, blue water just below. */
+			u32 sky_c = wallpaper_pixel(w, h, look, 9, hz - 2);
+			u32 sea_c = wallpaper_pixel(w, h, look, 9, hz + 1);
+
+			edge = (sky_c >> 16) > (sky_c & 0xffu) && (sea_c & 0xffu) > (sea_c >> 16);
+		}
+		check(in > out + out / 4,
+		      dark ? "no moon's path on the sea" : "no sun's path on the sea");
+		for (u32 y = hz + 1; y < h * 680 / 1000; y++)
+			for (u32 x = 0; x < w; x += 7) {
+				s32 a = (s32)lum(wallpaper_pixel(w, h, look, x, y));
+				s32 b = (s32)lum(wallpaper_pixel(w, h, look, x, y + 1));
+
+				jumps += a - b > 120 || b - a > 120;
+			}
+	}
+	check(water, "the sea is not blue below the horizon");
+	check(edge, "the sea's horizon is not where it should be");
+
+	/* Its edge is smooth: 399 high, the horizon cuts row 239 (at 239.4), which is a blend
+	 * of the warm sky above and the water below (its red between theirs). */
+	u32 sea_day = WALLPAPER_LOOK(WALLPAPER_SEA, false);
+	u32 r238 = wallpaper_pixel(641, 399, sea_day, 9, 238) >> 16;
+	u32 r239 = wallpaper_pixel(641, 399, sea_day, 9, 239) >> 16;
+	u32 r240 = wallpaper_pixel(641, 399, sea_day, 9, 240) >> 16;
+
+	check(r238 > r239 && r239 > r240, "the sea's horizon is not blended");
+	check(jumps == 0, "moire on the sea near the horizon");
 }
 
 static void test_refusals(void)
@@ -543,8 +601,11 @@ int main(int argc, char **argv)
 	if ((argc == 8 || argc == 9) && strcmp(argv[1], "--glass") == 0)
 		return glass_pixel(argv);
 	if ((argc == 7 || argc == 8) && strcmp(argv[1], "--pixel") == 0) {
-		u32 scene = argc == 8 && strcmp(argv[7], "aurora") == 0 ? WALLPAPER_AURORA
-									: WALLPAPER_HILLS;
+		u32 scene = WALLPAPER_HILLS;
+
+		for (u32 k = 0; argc == 8 && wallpaper_scene_name(k); k++)
+			if (strcmp(argv[7], wallpaper_scene_name(k)) == 0)
+				scene = k;
 
 		printf("%06x\n",
 		       wallpaper_pixel((u32)atoi(argv[2]), (u32)atoi(argv[3]),

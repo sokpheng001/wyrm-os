@@ -36,13 +36,19 @@ struct light {
 	u32 color, glow;
 };
 
+/* The sea: its colour at the horizon and at the picture's bottom, and its waves' crests. */
+struct sea {
+	u32 far, near, crest;
+};
+
 struct look {
 	struct stop sky[3];
-	const struct hill *ranges; /* the three hill ranges' shapes, far to near */
+	const struct hill *ranges; /* the three hill ranges' shapes, far to near; NULL: none */
 	u32 hills[3];		   /* their colours */
 	struct light light;
 	bool stars;
-	bool aurora; /* the northern lights' curtains over the sky */
+	bool aurora;	       /* the northern lights' curtains over the sky */
+	const struct sea *sea; /* the sea below the horizon, or NULL */
 };
 
 #define HORIZON	  620	/* the sky's last stop, in thousandths of the height */
@@ -65,6 +71,10 @@ static const struct hill peaks[3] = {
     {820, 60, 1, 300, 6, 800}, /* near */
 };
 
+/* The slow sea by day (a clear blue, pale towards a hazy horizon) and by night. */
+static const struct sea sea_day = {0x7aa6c8u, 0x1d4c78u, 0xdcedf8u};
+static const struct sea sea_night = {0x1e2e52u, 0x050a18u, 0x3c5684u};
+
 /* Each scene's day and night (WALLPAPER_LOOK: scene * 2 + dark). */
 static const struct look looks[WALLPAPER_SCENES * 2] = {
     /* Dusk hills by day. */
@@ -73,28 +83,48 @@ static const struct look looks[WALLPAPER_SCENES * 2] = {
      {0x9a92b8u, 0x6a6f9eu, 0x3b4470u},
      {700, 560, 45, 4, 110, 0xfff1d6u, 0xffd9a8u},
      false,
-     false},
+     false,
+     NULL},
     /* The same hills at night, with a moon and stars. */
     {{{0, 0x070b18u}, {550, 0x111a36u}, {PERMILLE, 0x2a3a6au}},
      hills,
      {0x232c4cu, 0x182038u, 0x0e1426u},
      {230, 200, 30, 3, 60, 0xe6eaf5u, 0x9fb0dau},
      true,
-     false},
+     false,
+     NULL},
     /* The northern mountains by day: a cold clear sky and a low pale sun. */
     {{{0, 0x5f97cdu}, {550, 0xa9cbe8u}, {PERMILLE, 0xe9f1f6u}},
      peaks,
      {0x9fb2c8u, 0x6c84a3u, 0x3c5575u},
      {250, 490, 28, 3, 90, 0xfffbe8u, 0xfff0c8u},
      false,
-     false},
+     false,
+     NULL},
     /* The same mountains at night under the northern lights, with a small moon. */
     {{{0, 0x040814u}, {550, 0x0a1a2cu}, {PERMILLE, 0x123a48u}},
      peaks,
      {0x1a2540u, 0x111a30u, 0x080e1cu},
      {280, 220, 18, 3, 50, 0xdfe6f0u, 0x8fa8c8u},
      true,
-     true},
+     true,
+     NULL},
+    /* The slow sea by day: a low warm sun over a calm sea, its light a path on the water. */
+    {{{0, 0x4a86c8u}, {550, 0x9cc4e4u}, {PERMILLE, 0xf2e2c4u}},
+     NULL,
+     {0, 0, 0},
+     {700, 520, 34, 4, 110, 0xfff4dcu, 0xffe0b0u},
+     false,
+     false,
+     &sea_day},
+    /* The same sea at night under a moon and stars. */
+    {{{0, 0x060a18u}, {550, 0x0f1a38u}, {PERMILLE, 0x24365eu}},
+     NULL,
+     {0, 0, 0},
+     {250, 300, 20, 3, 55, 0xe6eaf5u, 0x9fb0dau},
+     true,
+     false,
+     &sea_night},
 };
 
 /* a with b over it at strength alpha (0..SUB), each channel rounded. */
@@ -230,14 +260,26 @@ struct column {
 	s64 top[3];
 	s64 edge, rays, across;
 	u32 gain;
+	s64 ripple, fine, from_light; /* the sea's: its waves' bends, and the light's distance */
 };
 
 /* Column x of look l in a w x h picture, the curtains at gain. */
 static void column_of(const struct look *l, u32 w, u32 h, u32 x, u32 gain, struct column *k)
 {
-	for (u32 i = 0; i < 3; i++)
+	for (u32 i = 0; i < 3 && l->ranges; i++)
 		k->top[i] = hill_top(&l->ranges[i], w, h, x);
 	k->gain = gain;
+	if (l->sea) {
+		/* The crests bend gently along the width, and glints break up finely; the
+		 * light's distance is in half pixels from its centre column. */
+		k->ripple = isin(wave_at(w, x, 3, 250)) * (TURN / 6) / SIN_ONE +
+			    isin(wave_at(w, x, 11, 600)) * (TURN / 12) / SIN_ONE;
+		k->fine = isin(wave_at(w, x, 61, 100)) * (TURN / 4) / SIN_ONE;
+
+		s64 lx = (s64)w * l->light.x / PERMILLE, d = 2 * (s64)x + 1 - 2 * lx;
+
+		k->from_light = d < 0 ? -d : d;
+	}
 	if (!l->aurora)
 		return;
 
@@ -275,6 +317,87 @@ static u32 aurora(u32 h, u32 y, const struct column *k, u32 c)
 	return mix(c, mix(AURORA_GREEN, AURORA_VIOLET, (u32)v), alpha > 0 ? (u32)alpha : 0);
 }
 
+/*
+ * The slow sea: from a flat horizon down to the picture's bottom, its colour deepening
+ * towards the viewer, with long swells whose crests catch the sky's light. Seen in
+ * perspective, a swell's distance below the horizon goes as one over its distance from
+ * the viewer, so the crests' phase is SEA_SWELL over the depth below the horizon: wide
+ * apart near the viewer, ever closer towards the horizon, where they fade into the haze.
+ * Below the light (the sun or the moon) a path of light widens towards the viewer: a
+ * soft glow and bright glints on the crests.
+ */
+#define SEA_HORIZON   600  /* the horizon, thousandths of the height */
+#define SEA_SWELL     3200 /* the crests' phase scale: thousandths of turns times the height */
+#define SEA_CREST     90u  /* the crests' most light (of 256), nearest the viewer */
+#define SEA_PATH_FAR  14   /* the light's path: half its width at the horizon, */
+#define SEA_PATH_NEAR 130  /* and at the bottom (thousandths of the height) */
+#define SEA_PATH_SOFT 70u  /* its glow's strength, and its glints' (of 256) */
+#define SEA_GLINT     230u
+
+#define SEA_SHARP (TURN / 8) /* the most a pattern's phase may move from row to row */
+
+/* How sharply a pattern whose phase moves step (1/TURN of a turn) a row is drawn: SUB
+ * up to SEA_SHARP, then less as it moves faster. */
+static u32 sharpness(s64 step)
+{
+	return step <= SEA_SHARP ? SUB : (u32)(SEA_SHARP * SUB / step);
+}
+
+static u32 sea(const struct look *l, u32 h, u32 y, const struct column *k, u32 c)
+{
+	const struct sea *m = l->sea;
+	s64 top = (s64)h * SEA_HORIZON * SUB / PERMILLE;
+	s64 cover = ((s64)y + 1) * SUB - top;
+
+	if (cover <= 0)
+		return c;
+
+	s64 py = ((s64)2 * y + 1) * SUB / 2, depth = py - top, all = (s64)h * SUB - top;
+
+	if (depth < SUB / 4)
+		depth = SUB / 4; /* the horizon's own row */
+
+	s64 near = depth * SUB / all; /* 0 at the horizon, SUB at the bottom */
+
+	if (near > SUB)
+		near = SUB;
+
+	u32 v = mix(m->far, m->near, (u32)near);
+
+	/*
+	 * The swells: their crests' light fades with the square of the distance. Where the
+	 * phase moves more than SEA_SHARP from one row to the next, a pattern would break
+	 * into moire: it fades into its average instead (the positive part of a sine
+	 * averages 1/pi, about 81 of 256; its fourth power 3/(16 pi)... about 15 of 256).
+	 */
+	s64 swell = (s64)SEA_SWELL * TURN * h * SUB / PERMILLE;
+	s64 phase = swell / depth + k->ripple, step = swell * SUB / depth / depth + 1;
+	u32 sharp = sharpness(step), crest_sharp = sharpness(3 * step);
+	s64 crest = isin(phase), lit = crest > 0 ? crest * SUB / SIN_ONE : 0;
+
+	lit = (lit * sharp + 81 * (SUB - sharp)) / SUB;
+	v = mix(v, m->crest, (u32)(lit * SEA_CREST / SUB * near / SUB * near / SUB));
+
+	/* The light's path, in half pixels each side of the light's column. */
+	s64 half = 2 * (s64)h * (SEA_PATH_FAR * (SUB - near) + SEA_PATH_NEAR * near) /
+		       ((s64)PERMILLE * SUB) +
+		   1;
+
+	if (k->from_light < half) {
+		s64 t = k->from_light * SUB / half, path = SUB - t * t / SUB;
+		s64 glint = isin(3 * phase + k->fine);
+
+		s64 q = glint > 0 ? glint * SUB / SIN_ONE : 0;
+
+		/* Only the brightest part of a crest glints: its fourth power. */
+		q = q * q / SUB * q / SUB * q / SUB;
+		q = (q * crest_sharp + 15 * (SUB - crest_sharp)) / SUB;
+		v = mix(v, l->light.glow, (u32)(path * SEA_PATH_SOFT / SUB));
+		v = mix(v, l->light.color, (u32)(path * q / SUB * SEA_GLINT / SUB));
+	}
+	return cover >= SUB ? v : mix(c, v, (u32)cover);
+}
+
 /* Pixel x, y, with its column already worked out. */
 static u32 pixel(const struct look *l, u32 w, u32 h, u32 x, u32 y, const struct column *k)
 {
@@ -289,9 +412,11 @@ static u32 pixel(const struct look *l, u32 w, u32 h, u32 x, u32 y, const struct 
 	if (l->aurora)
 		c = aurora(h, y, k, c);
 	c = light(&l->light, w, h, x, y, c);
+	if (l->sea)
+		c = sea(l, h, y, k, c);
 
 	/* Each range covers the part of the pixel's row below its top. */
-	for (u32 i = 0; i < 3; i++) {
+	for (u32 i = 0; i < 3 && l->ranges; i++) {
 		s64 cover = ((s64)y + 1) * SUB - k->top[i];
 
 		if (cover > 0)
@@ -326,7 +451,7 @@ u32 wallpaper_pixel(u32 w, u32 h, u32 look, u32 x, u32 y)
 
 const char *wallpaper_scene_name(u32 scene)
 {
-	static const char *const names[WALLPAPER_SCENES] = {"hills", "aurora"};
+	static const char *const names[WALLPAPER_SCENES] = {"hills", "aurora", "sea"};
 
 	return scene < WALLPAPER_SCENES ? names[scene] : NULL;
 }
