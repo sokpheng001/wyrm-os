@@ -1196,11 +1196,12 @@ static bool make_settings(const char *text, struct settings *out)
 static void test_settings(void)
 {
 	static const char one[] = "wyrm-settings 1\nmode dark\naccent green\ncorners soft\n"
-				  "font serif\nglass 40\nzone -300\ndock-position left\n"
+				  "font serif\nglass 40\nmotion on\nzone -300\ndock-position left\n"
 				  "dock-size 64\ndock-hide on\ndock-apps terminal notes\n";
-	static const char two[] = "wyrm-settings 1\nmode time\naccent pink\ncorners square\n"
-				  "font simple\nglass 100\nzone 540\ndock-position right\n"
-				  "dock-size 32\ndock-hide off\ndock-apps ask files terminal\n";
+	static const char two[] =
+	    "wyrm-settings 1\nmode time\naccent pink\ncorners square\n"
+	    "font simple\nglass 100\nmotion off\nzone 540\ndock-position right\n"
+	    "dock-size 32\ndock-hide off\ndock-apps ask files terminal\n";
 	static u8 big[SETTINGS_MAX + 1];
 	struct settings s1, s2, def, got;
 	struct fat32_file f;

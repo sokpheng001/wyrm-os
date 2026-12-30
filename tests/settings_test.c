@@ -31,9 +31,9 @@ static bool same(const struct settings *a, const struct settings *b)
 {
 	if (a->look.mode != b->look.mode || a->look.accent != b->look.accent ||
 	    a->look.corners != b->look.corners || a->look.font != b->look.font ||
-	    a->look.glass != b->look.glass || a->zone != b->zone || a->dock_pos != b->dock_pos ||
-	    a->dock_icon != b->dock_icon || a->dock_hide != b->dock_hide ||
-	    a->dock_count != b->dock_count)
+	    a->look.glass != b->look.glass || a->look.motion != b->look.motion ||
+	    a->zone != b->zone || a->dock_pos != b->dock_pos || a->dock_icon != b->dock_icon ||
+	    a->dock_hide != b->dock_hide || a->dock_count != b->dock_count)
 		return false;
 	for (u32 k = 0; k < a->dock_count; k++)
 		if (a->dock_apps[k] != b->dock_apps[k])
@@ -47,6 +47,7 @@ static const char good[] = "wyrm-settings 1\n"
 			   "corners square\n"
 			   "font serif\n"
 			   "glass 0\n"
+			   "motion off\n"
 			   "zone -330\n"
 			   "dock-position left\n"
 			   "dock-size 64\n"
@@ -79,6 +80,10 @@ int main(void)
 	/* The defaults, written and read back. */
 	settings_defaults(&d);
 	check(settings_valid(&d), "the defaults are not valid");
+	check(d.look.motion == 1, "motion is not on by default");
+	s = d;
+	s.look.motion = 2;
+	check(!settings_valid(&s) && settings_format(&s, buf, sizeof(buf)) == 0, "motion 2 taken");
 	n = settings_format(&d, buf, sizeof(buf));
 	check(n > 0 && n == strlen(buf) && settings_parse(buf, n, &back) && same(&d, &back),
 	      "the defaults do not come back");
@@ -87,8 +92,9 @@ int main(void)
 	check(settings_parse(good, strlen(good), &s), "a good file refused");
 	check(s.look.mode == THEME_DARK && s.look.accent == THEME_GREEN &&
 		  s.look.corners == THEME_SQUARE && s.look.font == THEME_SERIF &&
-		  s.look.glass == 0 && s.zone == -330 && s.dock_pos == 1 && s.dock_icon == 64 &&
-		  s.dock_hide && s.dock_count == 2 && s.dock_apps[0] == 1 && s.dock_apps[1] == 3,
+		  s.look.glass == 0 && !s.look.motion && s.zone == -330 && s.dock_pos == 1 &&
+		  s.dock_icon == 64 && s.dock_hide && s.dock_count == 2 && s.dock_apps[0] == 1 &&
+		  s.dock_apps[1] == 3,
 	      "a good file read wrong");
 	n = settings_format(&s, buf, sizeof(buf));
 	check(n == strlen(good) && memcmp(buf, good, n) == 0, "not written as the file was");
@@ -106,6 +112,8 @@ int main(void)
 	refused("glass 0", "glass 101", "glass over 100 taken");
 	refused("glass 0", "glass -1", "glass below 0 taken");
 	refused("glass 0", "glass 0x10", "glass not a number taken");
+	refused("motion off", "motion maybe", "motion not on or off taken");
+	refused("motion off\n", "", "no motion setting taken");
 	refused("zone -330", "zone 841", "a zone past +14:00 taken");
 	refused("zone -330", "zone -721", "a zone before -12:00 taken");
 	refused("zone -330", "zone 99999", "a long number taken");

@@ -883,7 +883,8 @@ bool console_set_zone(s32 minutes)
 /* The night's drawn wallpaper is on the screen: something to move. Lock held. */
 static bool scene_on(void)
 {
-	return desktop_on && !photo && !wall_busy && wm.wallpaper == &wall && wall_dark;
+	return desktop_on && look.motion && !photo && !wall_busy && wm.wallpaper == &wall &&
+	       wall_dark;
 }
 
 /* Each frame (in the tick's interrupt): wake the scene thread, only when it has work. */
@@ -1222,6 +1223,11 @@ bool console_set_appearance(const struct theme_settings *s)
 
 	unsigned long flags = arch_irq_save();
 
+	/* Reduce motion: the stars go back to the still picture before it is drawn. */
+	if (!s->motion && scene_on())
+		for (u32 k = 0; k < WALLPAPER_TWINKLES; k++)
+			(void)wallpaper_draw_rect(
+			    &wall, true, wallpaper_twinkle_rect(wall.width, wall.height, k));
 	look = *s;
 	if (desktop_on) {
 		apply_look(); /* reports the whole screen, drawn at once */

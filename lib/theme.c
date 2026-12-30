@@ -47,7 +47,8 @@ static const char *const font_names[THEME_FONTS] = {"sans", "rounded", "serif", 
 bool theme_settings_valid(const struct theme_settings *s)
 {
 	return s && s->mode < THEME_MODES && s->accent < THEME_ACCENTS &&
-	       s->corners < THEME_CORNERS && s->font < THEME_FONTS && s->glass <= THEME_GLASS_MAX;
+	       s->corners < THEME_CORNERS && s->font < THEME_FONTS && s->glass <= THEME_GLASS_MAX &&
+	       s->motion <= 1;
 }
 
 void theme_resolve(const struct theme_settings *s, u32 minute, struct theme *out)

@@ -16,6 +16,7 @@
  *   corners round         square, soft, round or extra
  *   font sans             sans, rounded, serif or simple
  *   glass 80              0 to 100
+ *   motion on             on or off (off: "Reduce motion", the wallpaper keeps still)
  *   zone 540              minutes east of UTC, -720 to 840
  *   dock-position bottom  bottom, left or right
  *   dock-size 48          32, 40, 48, 56 or 64

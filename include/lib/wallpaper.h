@@ -26,6 +26,10 @@
  */
 bool wallpaper_draw(struct gfx_surface *s, bool dark);
 
+/* Draw only r of s (clipped to it) as wallpaper_draw would: what a moving part covered,
+ * put back. False, drawing nothing, as wallpaper_draw refuses. */
+bool wallpaper_draw_rect(struct gfx_surface *s, bool dark, struct gfx_rect r);
+
 /* The colour wallpaper_draw gives pixel x, y of a w x h picture (0 outside it or for a
  * size wallpaper_draw refuses). For tests and for checking a screen. */
 u32 wallpaper_pixel(u32 w, u32 h, bool dark, u32 x, u32 y);

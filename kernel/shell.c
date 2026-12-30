@@ -249,7 +249,7 @@ static void cmd_help(void)
 	    "  log              the kernel's messages (also those of no terminal)\n"
 	    "  appearance [mode light|dark|time] [accent blue|green|orange|violet|pink]\n"
 	    "     [corners square|soft|round|extra] [font sans|rounded|serif|simple]\n"
-	    "     [glass 0-100]  (0 frosted, 100 clearest)\n"
+	    "     [glass 0-100]  (0 frosted, 100 clearest) [motion on|off]\n"
 	    "                   show or change the look of the desktop\n"
 	    "  dock [position bottom|left|right] [size 32|40|48|56|64] [hide on|off]\n"
 	    "  dock add|remove APP, dock move APP PLACE  (APP: files terminal text\n"
@@ -289,6 +289,11 @@ static int glass_value(const char *word)
 	return v <= THEME_GLASS_MAX ? (int)v : -1;
 }
 
+static const char *on_off_name(u32 i)
+{
+	return i == 0 ? "off" : i == 1 ? "on" : NULL;
+}
+
 static void print_appearance(void)
 {
 	struct theme_settings s;
@@ -296,13 +301,14 @@ static void print_appearance(void)
 	console_appearance(&s);
 	const char *added = console_added_font();
 
-	kprintf("Appearance: mode %s%s, accent %s, corners %s, font %s%s, glass %u\n",
+	kprintf("Appearance: mode %s%s, accent %s, corners %s, font %s%s, glass %u, motion %s\n",
 		theme_mode_name(s.mode),
 		s.mode != THEME_BY_TIME ? ""
 		: console_look_dark()	? " (dark now)"
 					: " (light now)",
 		theme_accent_name(s.accent), theme_corners_name(s.corners),
-		added ? added : theme_font_name(s.font), added ? " (added)" : "", (u32)s.glass);
+		added ? added : theme_font_name(s.font), added ? " (added)" : "", (u32)s.glass,
+		s.motion ? "on" : "off");
 }
 
 /* appearance [KEY VALUE]...: every pair is checked before any is used. */
@@ -330,6 +336,9 @@ static void cmd_appearance(char **argv, u32 argc)
 		} else if (equal(argv[i], "corners")) {
 			v = choice(argv[i + 1], theme_corners_name);
 			field = &s.corners;
+		} else if (equal(argv[i], "motion")) {
+			v = choice(argv[i + 1], on_off_name);
+			field = &s.motion;
 		} else if (equal(argv[i], "glass")) {
 			v = glass_value(argv[i + 1]);
 			field = &s.glass;
@@ -373,11 +382,6 @@ static const char *dock_app_name(u32 i)
 					    "notes", "ask",	 "settings"};
 
 	return i < CONSOLE_DOCK_APPS ? names[i] : NULL;
-}
-
-static const char *on_off_name(u32 i)
-{
-	return i == 0 ? "off" : i == 1 ? "on" : NULL;
 }
 
 static void print_dock(void)

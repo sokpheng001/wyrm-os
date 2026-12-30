@@ -153,6 +153,8 @@
 #          window covers, at least one must differ from the still wallpaper (each is
 #          unseen for one frame of its cycle, never two at once), and pixels just outside
 #          their squares must be the still wallpaper
+#   still  (pc only) the same with "appearance motion off" (Reduce motion) after the stars
+#          have moved: the three stars must be the still wallpaper again, and stay so
 #   appwin the normal kernel (virt, pc): on the desktop, WINDOW.BIN without -w must be
 #          refused the windows permission; with -w it opens a window and draws in it,
 #          the kernel closes the window when the program ends, and the screen dump
@@ -198,7 +200,7 @@ after_missing() {
     done
 }
 
-RUNS=${RUNS:-"virt virt-el2 rpi4 virt-fault rpi4-fault virt-abort rpi4-abort virt-irq rpi4-irq virt-timer rpi4-timer virt-pmm rpi4-pmm virt-rodata rpi4-rodata virt-nx rpi4-nx virt-null rpi4-null virt-heap rpi4-heap virt-thread rpi4-thread virt-sched rpi4-sched virt-user rpi4-user virt-disk rpi4-disk virt-keyboard virt-keyburst virt-shell virt-settings virt-badsettings virt-desktop virt-appwin virt-fonts virt-pci virt-nvme virt-usbkbd virt-usbtablet virt-sata virt-vconsole virt-xhciacpi pc pc-basecpu pc-fullhd pc-pci pc-fault pc-stack pc-pmm pc-rodata pc-nx pc-null pc-guard pc-irq pc-timer pc-ioapic pc-keyboard pc-disk pc-user pc-shell pc-desktop pc-appearance pc-daytime pc-windows pc-appwin pc-permission pc-photo pc-scene pc-fonts pc-appinput pc-terminal pc-dock pc-dockset pc-poweroff pc-reboot pc-nvme pc-usb pc-usbkbd pc-usbmouse pc-usbtablet pc-usbstick pc-usbboot pc-virtio pc-virtkbd pc-image pc-vhd pc-badsig pc-nosig pc-otherkey virt-uefi virt-uefiimage virt-uefidt virt-uefibad virt-uefigic3 virt-uefipci virt-uefiboot virt-uefihvf virt-uefisata virt-gic3 virt-irqgic3 virt-smash rpi4-smash pc-smash virt-heapsmash rpi4-heapsmash pc-heapsmash virt-kstack rpi4-kstack pc-kstack"}
+RUNS=${RUNS:-"virt virt-el2 rpi4 virt-fault rpi4-fault virt-abort rpi4-abort virt-irq rpi4-irq virt-timer rpi4-timer virt-pmm rpi4-pmm virt-rodata rpi4-rodata virt-nx rpi4-nx virt-null rpi4-null virt-heap rpi4-heap virt-thread rpi4-thread virt-sched rpi4-sched virt-user rpi4-user virt-disk rpi4-disk virt-keyboard virt-keyburst virt-shell virt-settings virt-badsettings virt-desktop virt-appwin virt-fonts virt-pci virt-nvme virt-usbkbd virt-usbtablet virt-sata virt-vconsole virt-xhciacpi pc pc-basecpu pc-fullhd pc-pci pc-fault pc-stack pc-pmm pc-rodata pc-nx pc-null pc-guard pc-irq pc-timer pc-ioapic pc-keyboard pc-disk pc-user pc-shell pc-desktop pc-appearance pc-daytime pc-windows pc-appwin pc-permission pc-photo pc-scene pc-still pc-fonts pc-appinput pc-terminal pc-dock pc-dockset pc-poweroff pc-reboot pc-nvme pc-usb pc-usbkbd pc-usbmouse pc-usbtablet pc-usbstick pc-usbboot pc-virtio pc-virtkbd pc-image pc-vhd pc-badsig pc-nosig pc-otherkey virt-uefi virt-uefiimage virt-uefidt virt-uefibad virt-uefigic3 virt-uefipci virt-uefiboot virt-uefihvf virt-uefisata virt-gic3 virt-irqgic3 virt-smash rpi4-smash pc-smash virt-heapsmash rpi4-heapsmash pc-heapsmash virt-kstack rpi4-kstack pc-kstack"}
 LOG_DIR=build/test
 MAKE=${MAKE:-make}
 QEMU_X86=${QEMU_X86:-qemu-system-x86_64}
@@ -1664,6 +1666,20 @@ for run in $RUNS; do
             1071,264=$(wall 1280 800 dark 1071 264) 1075,260=$(wall 1280 800 dark 1075 260)"
         timeout=$((timeout + 10))
         ;;
+    still)
+        # pc only: the stars of the scene run, two seconds after motion is turned off.
+        type_when="$SHELL_PROMPT"
+        pointer_steps="key:desktop%0a wait:2 key:appearance%20mode%20dark%0a wait:2
+            key:appearance%20motion%20off%0a wait:2"
+        expect=$(printf '%s\n' "$expect" "$(first_program_expect pc)" \
+            "Desktop: the console is in a window, 66x32 characters" \
+            "Appearance: mode dark, accent blue, corners round, font sans, glass 80, motion on" \
+            "Appearance: mode dark, accent blue, corners round, font sans, glass 80, motion off")
+        screen_pixels="972,112=$(wall 1280 800 dark 972 112) 1126,80=$(wall 1280 800 dark 1126 80)
+            1075,264=$(wall 1280 800 dark 1075 264) 1126,81=$(wall 1280 800 dark 1126 81)
+            973,112=$(wall 1280 800 dark 973 112)"
+        timeout=$((timeout + 10))
+        ;;
     appinput)
         # pc only: the normal kernel with a USB tablet and keyboard. desktop, then
         # WINDOW.BIN with -w and a long wait: its window (frame at 459,120, content at
@@ -1847,6 +1863,7 @@ accent green
 corners square
 font serif
 glass 30
+motion off
 zone 540
 dock-position left
 dock-size 64

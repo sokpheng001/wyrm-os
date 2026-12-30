@@ -293,6 +293,40 @@ static void twinkles_at(u32 w, u32 h)
 	failures += !inside + !apart + !sky + !unseen + !lit + !repeat;
 }
 
+/* Part of the picture drawn again: exactly wallpaper_pixel inside the part (clipped to
+ * the picture), nothing outside it. */
+static void test_rect(void)
+{
+	const struct gfx_rect parts[] = {{0, 0, 1, 1},	     {10, 20, 30, 7},  {-5, -5, 12, 9},
+					 {600, 380, 99, 99}, {0, 0, 640, 400}, {700, 10, 5, 5},
+					 {5, 5, 0, 3}};
+	const u32 w = 640, h = 400, stride = w + 3;
+	struct gfx_surface s = {pix, w, h, stride};
+	bool exact = true;
+
+	for (usize p = 0; p < sizeof(parts) / sizeof(parts[0]); p++)
+		for (int dark = 0; dark < 2; dark++) {
+			struct gfx_rect r = parts[p];
+
+			for (usize i = 0; i < (usize)stride * (h + 1); i++)
+				pix[i] = GUARD;
+			check(wallpaper_draw_rect(&s, dark, r), "a part refused");
+			for (u32 y = 0; y <= h; y++)
+				for (u32 x = 0; x < stride; x++) {
+					bool in = x < w && y < h && (s32)x >= r.x &&
+						  (s32)x < r.x + r.w && (s32)y >= r.y &&
+						  (s32)y < r.y + r.h;
+					u32 want = in ? wallpaper_pixel(w, h, dark, x, y) : GUARD;
+
+					exact &= pix[(usize)y * stride + x] == want;
+				}
+		}
+	check(exact, "a part drawn again differs or reached outside it");
+	s.stride = w - 1;
+	check(!wallpaper_draw_rect(&s, false, parts[1]), "a part of a bad surface drawn");
+	check(!wallpaper_draw_rect(NULL, false, parts[1]), "a part of no surface drawn");
+}
+
 static void test_twinkles(void)
 {
 	twinkles_at(1280, 800);
@@ -386,6 +420,7 @@ int main(int argc, char **argv)
 	test_scene();
 	test_refusals();
 	test_twinkles();
+	test_rect();
 	if (argc == 3) {
 		picture(argv[1], false);
 		picture(argv[2], true);

@@ -20,6 +20,7 @@ enum {
 	K_CORNERS,
 	K_FONT,
 	K_GLASS,
+	K_MOTION,
 	K_ZONE,
 	K_DPOS,
 	K_DSIZE,
@@ -28,9 +29,9 @@ enum {
 	K_COUNT
 };
 
-static const char *const keys[K_COUNT] = {"mode",      "accent",   "corners",	    "font",
-					  "glass",     "zone",	   "dock-position", "dock-size",
-					  "dock-hide", "dock-apps"};
+static const char *const keys[K_COUNT] = {"mode",      "accent",    "corners",	"font",
+					  "glass",     "motion",    "zone",	"dock-position",
+					  "dock-size", "dock-hide", "dock-apps"};
 
 const char *settings_dock_position_name(u32 i)
 {
@@ -135,7 +136,9 @@ usize settings_format(const struct settings *s, char *buf, usize cap)
 	put_line(&o, K_FONT, theme_font_name(s->look.font));
 	put(&o, "glass ");
 	put_int(&o, s->look.glass);
-	put(&o, "\nzone ");
+	put(&o, "\n");
+	put_line(&o, K_MOTION, s->look.motion ? "on" : "off");
+	put(&o, "zone ");
 	put_int(&o, s->zone);
 	put(&o, "\n");
 	put_line(&o, K_DPOS, settings_dock_position_name(s->dock_pos));
@@ -224,6 +227,10 @@ static bool take(u32 key, const char *v, usize len, struct settings *s)
 		if (!number(v, len, &n) || n < 0 || n > (s32)THEME_GLASS_MAX)
 			return false;
 		s->look.glass = (u8)n;
+		break;
+	case K_MOTION:
+		c = pick(v, len, on_off);
+		s->look.motion = c == 1;
 		break;
 	case K_ZONE:
 		if (!number(v, len, &n))

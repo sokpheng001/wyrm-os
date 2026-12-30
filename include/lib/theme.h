@@ -58,12 +58,13 @@ struct fonttext_font; /* lib/fonttext.h */
 struct theme_settings {
 	u8 mode, accent, corners, font;
 	u8 glass;
+	u8 motion; /* 1: the wallpaper may move; 0: "Reduce motion", nothing moves */
 };
 
-/* The defaults: light, blue, round corners, Wyrm Sans, mostly clear glass. */
+/* The defaults: light, blue, round corners, Wyrm Sans, mostly clear glass, motion on. */
 #define THEME_DEFAULTS                                                                             \
 	((struct theme_settings){THEME_LIGHT, THEME_BLUE, THEME_ROUND, THEME_SANS,                 \
-				 THEME_GLASS_DEFAULT})
+				 THEME_GLASS_DEFAULT, 1})
 
 struct theme {
 	bool dark; /* the mode in effect */

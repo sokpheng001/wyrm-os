@@ -255,7 +255,7 @@ Each step is checked by boot runs with screen dumps.
   - [x] Part 3: a photo from the disk as the wallpaper, decoded by a separate program with no other permissions (as fonts are), scaled to the screen and blurred once for the glass
 - [ ] Wallpapers, part 2: living scenes drawn by Wyrm OS itself, at a low frame rate, paused on battery, when covered or when "Reduce motion" is on, and following the time of day
   - [x] Part 1: the first moving part, twinkling stars in the night hills: four frames a second, each only a few small squares of the screen (the glass keeps the blur of the still picture), stars under a window skipped; host-tested and checked on a screen dump
-  - [ ] Part 2: "Reduce motion" in Appearance, kept in the settings file, stops all movement
+  - [x] Part 2: "Reduce motion" in Appearance, kept in the settings file, stops all movement
   - [ ] Part 3: more of our own scenes (northern lights, slow sea, night city) and movement by day, following the time of day
   - [ ] Part 4: paused on battery, once a laptop's battery can be read
 - [ ] File browser: list the boot volume and open text files in a viewer window

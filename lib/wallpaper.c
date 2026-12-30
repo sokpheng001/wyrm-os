@@ -221,6 +221,25 @@ u32 wallpaper_pixel(u32 w, u32 h, bool dark, u32 x, u32 y)
 	return pixel(dark ? &night : &day, w, h, x, y, top);
 }
 
+bool wallpaper_draw_rect(struct gfx_surface *s, bool dark, struct gfx_rect r)
+{
+	if (!s || !s->pixels || s->stride < s->width || !size_ok(s->width, s->height))
+		return false;
+
+	const struct look *l = dark ? &night : &day;
+
+	r = gfx_rect_intersect(r, (struct gfx_rect){0, 0, (s32)s->width, (s32)s->height});
+	for (s32 x = r.x; x < r.x + r.w; x++) {
+		s64 top[3];
+
+		tops(s->width, s->height, (u32)x, top);
+		for (s32 y = r.y; y < r.y + r.h; y++)
+			s->pixels[(usize)y * s->stride + (u32)x] =
+			    pixel(l, s->width, s->height, (u32)x, (u32)y, top);
+	}
+	return true;
+}
+
 bool wallpaper_draw(struct gfx_surface *s, bool dark)
 {
 	if (!s || !s->pixels || s->stride < s->width || !size_ok(s->width, s->height))
