@@ -153,8 +153,14 @@
 #          window covers, at least one must differ from the still wallpaper (each is
 #          unseen for one frame of its cycle, never two at once), and pixels just outside
 #          their squares must be the still wallpaper
+#   clouds (pc only) the light desktop's living wallpaper: on the clouds' rows right of
+#          the console's window, some point must differ from the still sky (the host test
+#          checks that this holds at every frame), and the sky above the clouds' band
+#          and the hills below it must be the still wallpaper
 #   still  (pc only) the same with "appearance motion off" (Reduce motion) after the stars
 #          have moved: the three stars must be the still wallpaper again, and stay so
+#   stillday (pc only) the same by day: after the clouds have moved, motion off must leave
+#          every point of the clouds run as the still sky
 #   appwin the normal kernel (virt, pc): on the desktop, WINDOW.BIN without -w must be
 #          refused the windows permission; with -w it opens a window and draws in it,
 #          the kernel closes the window when the program ends, and the screen dump
@@ -200,7 +206,7 @@ after_missing() {
     done
 }
 
-RUNS=${RUNS:-"virt virt-el2 rpi4 virt-fault rpi4-fault virt-abort rpi4-abort virt-irq rpi4-irq virt-timer rpi4-timer virt-pmm rpi4-pmm virt-rodata rpi4-rodata virt-nx rpi4-nx virt-null rpi4-null virt-heap rpi4-heap virt-thread rpi4-thread virt-sched rpi4-sched virt-user rpi4-user virt-disk rpi4-disk virt-keyboard virt-keyburst virt-shell virt-settings virt-badsettings virt-desktop virt-appwin virt-fonts virt-pci virt-nvme virt-usbkbd virt-usbtablet virt-sata virt-vconsole virt-xhciacpi pc pc-basecpu pc-fullhd pc-pci pc-fault pc-stack pc-pmm pc-rodata pc-nx pc-null pc-guard pc-irq pc-timer pc-ioapic pc-keyboard pc-disk pc-user pc-shell pc-desktop pc-appearance pc-daytime pc-windows pc-appwin pc-permission pc-photo pc-scene pc-still pc-fonts pc-appinput pc-terminal pc-dock pc-dockset pc-poweroff pc-reboot pc-nvme pc-usb pc-usbkbd pc-usbmouse pc-usbtablet pc-usbstick pc-usbboot pc-virtio pc-virtkbd pc-image pc-vhd pc-badsig pc-nosig pc-otherkey virt-uefi virt-uefiimage virt-uefidt virt-uefibad virt-uefigic3 virt-uefipci virt-uefiboot virt-uefihvf virt-uefisata virt-gic3 virt-irqgic3 virt-smash rpi4-smash pc-smash virt-heapsmash rpi4-heapsmash pc-heapsmash virt-kstack rpi4-kstack pc-kstack"}
+RUNS=${RUNS:-"virt virt-el2 rpi4 virt-fault rpi4-fault virt-abort rpi4-abort virt-irq rpi4-irq virt-timer rpi4-timer virt-pmm rpi4-pmm virt-rodata rpi4-rodata virt-nx rpi4-nx virt-null rpi4-null virt-heap rpi4-heap virt-thread rpi4-thread virt-sched rpi4-sched virt-user rpi4-user virt-disk rpi4-disk virt-keyboard virt-keyburst virt-shell virt-settings virt-badsettings virt-desktop virt-appwin virt-fonts virt-pci virt-nvme virt-usbkbd virt-usbtablet virt-sata virt-vconsole virt-xhciacpi pc pc-basecpu pc-fullhd pc-pci pc-fault pc-stack pc-pmm pc-rodata pc-nx pc-null pc-guard pc-irq pc-timer pc-ioapic pc-keyboard pc-disk pc-user pc-shell pc-desktop pc-appearance pc-daytime pc-windows pc-appwin pc-permission pc-photo pc-scene pc-clouds pc-still pc-stillday pc-fonts pc-appinput pc-terminal pc-dock pc-dockset pc-poweroff pc-reboot pc-nvme pc-usb pc-usbkbd pc-usbmouse pc-usbtablet pc-usbstick pc-usbboot pc-virtio pc-virtkbd pc-image pc-vhd pc-badsig pc-nosig pc-otherkey virt-uefi virt-uefiimage virt-uefidt virt-uefibad virt-uefigic3 virt-uefipci virt-uefiboot virt-uefihvf virt-uefisata virt-gic3 virt-irqgic3 virt-smash rpi4-smash pc-smash virt-heapsmash rpi4-heapsmash pc-heapsmash virt-kstack rpi4-kstack pc-kstack"}
 LOG_DIR=build/test
 MAKE=${MAKE:-make}
 QEMU_X86=${QEMU_X86:-qemu-system-x86_64}
@@ -1664,6 +1670,42 @@ for run in $RUNS; do
         screen_pixels="any:972,112!=$(wall 1280 800 dark 972 112);1126,80!=$(wall 1280 800 dark 1126 80);1075,264!=$(wall 1280 800 dark 1075 264)
             976,112=$(wall 1280 800 dark 976 112) 1126,84=$(wall 1280 800 dark 1126 84)
             1071,264=$(wall 1280 800 dark 1071 264) 1075,260=$(wall 1280 800 dark 1075 260)"
+        timeout=$((timeout + 10))
+        ;;
+    clouds)
+        # pc only: rows 250, 320 and 390 thousandths of the height (200, 256 and 312),
+        # x from 840 to 1270 every 20 pixels: the points tests/wallpaper_test.c checks.
+        type_when="$SHELL_PROMPT"
+        type_text='desktop\n'
+        expect=$(printf '%s\n' "$expect" "$(first_program_expect pc)" \
+            "Desktop: the console is in a window, 66x32 characters")
+        cloud_points=
+        for y in 200 256 312; do
+            x=840
+            while [ $x -le 1270 ]; do
+                cloud_points="$cloud_points;$x,$y!=$(wall 1280 800 light $x $y)"
+                x=$((x + 20))
+            done
+        done
+        screen_pixels="any:${cloud_points#;} 1000,150=$(wall 1280 800 light 1000 150)
+            1100,360=$(wall 1280 800 light 1100 360) 1100,600=$(wall 1280 800 light 1100 600)"
+        timeout=$((timeout + 10))
+        ;;
+    stillday)
+        # pc only: the clouds run's points, two seconds after motion is turned off.
+        type_when="$SHELL_PROMPT"
+        pointer_steps="key:desktop%0a wait:3 key:appearance%20motion%20off%0a wait:2"
+        expect=$(printf '%s\n' "$expect" "$(first_program_expect pc)" \
+            "Desktop: the console is in a window, 66x32 characters" \
+            "Appearance: mode light, accent blue, corners round, font sans, glass 80, motion off")
+        screen_pixels=
+        for y in 200 256 312; do
+            x=840
+            while [ $x -le 1270 ]; do
+                screen_pixels="$screen_pixels $x,$y=$(wall 1280 800 light $x $y)"
+                x=$((x + 20))
+            done
+        done
         timeout=$((timeout + 10))
         ;;
     still)

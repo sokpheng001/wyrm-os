@@ -214,83 +214,181 @@ static void test_refusals(void)
 			      WALLPAPER_MAX_SIDE / 3);
 }
 
-/* The twinkling stars: each draws only inside its square, in the night sky's upper part,
- * apart from the others; unseen at the cycle's ends it leaves the still picture there,
- * and brightest in its middle it lights its centre; the cycle repeats; the day look and
- * stars past the last draw nothing. */
-static u32 still[(MAXW + 3) * (MAXH + 2)];
+/*
+ * The living wallpaper (stars by night, clouds by day). Over frames one after another,
+ * the wrap from the last frame to 0 included: the parts wallpaper_changes names lie
+ * inside the picture, and drawing them at the new frame over the last frame's picture
+ * changes nothing outside them and gives exactly the whole new frame. Stars stay in
+ * their squares in the upper sky, clouds in their band; a star is unseen at its cycle's
+ * ends and bright in its middle; clouds only lighten the sky.
+ */
+static u32 still[(MAXW + 3) * (MAXH + 2)], full[(MAXW + 3) * (MAXH + 2)];
 
-static void twinkles_at(u32 w, u32 h)
+static void draw_whole(u32 *to, u32 w, u32 h, bool dark, u32 frame)
 {
-	u32 stride = w + 3;
+	struct gfx_surface s = {to, w, h, w + 3};
+
+	(void)wallpaper_draw_frame(&s, dark, (struct gfx_rect){0, 0, (s32)w, (s32)h}, frame);
+}
+
+static void living_at(u32 w, u32 h, bool dark)
+{
+	static const u32 frames[] = {4798, 4799, 0, 1, 2, 31, 32, 33, 1199, 1200, 2400, 3600};
+	const u32 stride = w + 3;
 	struct gfx_surface s = {pix, w, h, stride};
-	bool inside = true, apart = true, sky = true, unseen = true, lit = true, repeat = true;
+	struct gfx_surface st = {still, w, h, stride};
+	bool inside = true, mends = true, kept = true, band = true, lighter = true;
 
+	(void)wallpaper_draw(&st, dark);
 	for (usize i = 0; i < (usize)stride * (h + 1); i++)
-		pix[i] = GUARD;
-	(void)wallpaper_draw(&s, true);
-	for (usize i = 0; i < (usize)stride * (h + 1); i++)
-		still[i] = pix[i];
-	for (u32 k = 0; k < WALLPAPER_TWINKLES; k++) {
-		struct gfx_rect r = wallpaper_twinkle_rect(w, h, k);
+		pix[i] = full[i] = GUARD;
+	draw_whole(pix, w, h, dark, frames[0]);
+	for (usize f = 1; f < sizeof(frames) / sizeof(frames[0]); f++) {
+		struct gfx_rect parts[WALLPAPER_CHANGES_MAX];
+		u32 frame = frames[f];
 
-		sky &= w < 64 || ((u64)(r.y + r.h) * 1000 < (u64)h * 450 && r.w == 7 && r.h == 7);
-		for (u32 j = 0; j < k; j++)
-			apart &=
-			    w < 64 ||
-			    gfx_rect_empty(gfx_rect_intersect(r, wallpaper_twinkle_rect(w, h, j)));
-		for (u32 f = 0; f < WALLPAPER_TWINKLE_FRAMES; f++) {
-			/* The ring around the square is marked: drawing the still picture's own
-			 * colours there would otherwise go unseen. */
-			for (s32 y = r.y - 1; y <= r.y + r.h; y++)
-				for (s32 x = r.x - 1; x <= r.x + r.w; x++)
-					if (x >= 0 && y >= 0 && (u32)x < w && (u32)y < h &&
-					    (x < r.x || y < r.y || x >= r.x + r.w ||
-					     y >= r.y + r.h))
-						pix[(usize)y * stride + (u32)x] = GUARD;
-			check(wallpaper_twinkle(&s, true, k, f), "a twinkle refused");
-			for (s32 y = r.y - 1; y <= r.y + r.h; y++)
-				for (s32 x = r.x - 1; x <= r.x + r.w; x++)
-					if (x >= 0 && y >= 0 && (u32)x < w && (u32)y < h &&
-					    (x < r.x || y < r.y || x >= r.x + r.w ||
-					     y >= r.y + r.h)) {
-						usize i = (usize)y * stride + (u32)x;
+		if (frame != frames[f - 1] + 1 && !(frame == 0 && frames[f - 1] == 4799))
+			draw_whole(pix, w, h, dark, frame - 1); /* a jump: start from frame - 1 */
 
-						inside &= pix[i] == GUARD;
-						pix[i] = still[i];
-					}
-			u32 mid_x = (u32)(r.x + r.w / 2), mid_y = (u32)(r.y + r.h / 2);
-			u32 c = pix[(usize)mid_y * stride + mid_x];
-			u32 t = (f + k * 11u) % WALLPAPER_TWINKLE_FRAMES;
+		u32 n = wallpaper_changes(w, h, dark, frame, parts);
 
-			for (u32 y = 0; y <= h; y++)
-				for (u32 x = 0; x < stride; x++) {
-					usize i = (usize)y * stride + x;
-					bool in = (s32)x >= r.x && (s32)x < r.x + r.w &&
-						  (s32)y >= r.y && (s32)y < r.y + r.h;
-
-					if (!in)
-						inside &= pix[i] == still[i];
-					else if (t == 0)
-						unseen &= pix[i] == still[i];
-				}
-			if (t == WALLPAPER_TWINKLE_FRAMES / 2 && w >= 64)
-				lit &= lum(c) > lum(still[(usize)mid_y * stride + mid_x]) + 1500;
-			u32 keep = c;
-
-			(void)wallpaper_twinkle(&s, true, k, f + WALLPAPER_TWINKLE_FRAMES * 1000u);
-			repeat &= pix[(usize)mid_y * stride + mid_x] == keep;
-		}
-		(void)wallpaper_twinkle(&s, true, k, 0xffffffffu); /* no overflow */
+		kept &= n <= WALLPAPER_CHANGES_MAX &&
+			(w < 64 || n == (dark ? 12u : 3u) || (!dark && n >= 1));
 		for (usize i = 0; i < (usize)stride * (h + 1); i++)
-			pix[i] = still[i]; /* the next star is checked against the still picture */
+			full[i] = pix[i]; /* the last frame, for "nothing outside" */
+		for (u32 k = 0; k < n; k++) {
+			struct gfx_rect r = parts[k];
+
+			inside &= !gfx_rect_empty(r) && r.x >= 0 && r.y >= 0 &&
+				  (u32)(r.x + r.w) <= w && (u32)(r.y + r.h) <= h;
+			if (w >= 64 && dark)
+				band &=
+				    r.w == 7 && r.h == 7 && (u64)(r.y + r.h) * 1000 < (u64)h * 450;
+			if (w >= 64 && !dark)
+				band &= (u64)r.y * 1000 >= (u64)h * 195 &&
+					(u64)(r.y + r.h) * 1000 <= (u64)h * 445;
+			(void)wallpaper_draw_frame(&s, dark, r, frame);
+		}
+		for (u32 y = 0; y <= h; y++)
+			for (u32 x = 0; x < stride; x++) {
+				usize i = (usize)y * stride + x;
+				bool in = false;
+
+				for (u32 k = 0; k < n; k++)
+					in |= (s32)x >= parts[k].x &&
+					      (s32)x < parts[k].x + parts[k].w &&
+					      (s32)y >= parts[k].y &&
+					      (s32)y < parts[k].y + parts[k].h;
+				if (!in)
+					inside &= pix[i] == full[i];
+			}
+		/* A cloud's box is not too small: its top and bottom rows are still sky (a
+		 * box that cut a cloud off would show it there). */
+		for (u32 k = 0; k < n && !dark && w >= 64; k++)
+			for (s32 x = parts[k].x; x < parts[k].x + parts[k].w; x++) {
+				usize top = (usize)parts[k].y * stride + (u32)x;
+				usize bottom =
+				    (usize)(parts[k].y + parts[k].h - 1) * stride + (u32)x;
+
+				band &= pix[top] == still[top] && pix[bottom] == still[bottom];
+			}
+		draw_whole(full, w, h, dark, frame);
+		for (usize i = 0; i < (usize)stride * (h + 1); i++) {
+			mends &= pix[i] == full[i];
+			if (!dark && full[i] != still[i] && full[i] != GUARD)
+				lighter &= lum(full[i]) >= lum(still[i]);
+		}
 	}
-	if (!inside || !apart || !sky || !unseen || !lit || !repeat)
-		printf("wallpaper_test: %ux%u twinkles:%s%s%s%s%s%s\n", w, h,
-		       inside ? "" : " drew outside their squares", apart ? "" : " overlap",
-		       sky ? "" : " not in the upper sky", unseen ? "" : " not still when unseen",
-		       lit ? "" : " not bright at their brightest", repeat ? "" : " do not repeat");
-	failures += !inside + !apart + !sky + !unseen + !lit + !repeat;
+	if (!inside || !mends || !kept || !band || !lighter)
+		printf("wallpaper_test: %ux%u %s living:%s%s%s%s%s\n", w, h,
+		       dark ? "dark" : "light", inside ? "" : " drew outside its parts",
+		       mends ? "" : " parts do not mend", kept ? "" : " wrong number of parts",
+		       band ? "" : " parts out of place", lighter ? "" : " clouds darken");
+	failures += !inside + !mends + !kept + !band + !lighter;
+}
+
+/* One pixel of the living wallpaper at frame. */
+static u32 living_pixel(u32 w, u32 h, bool dark, u32 x, u32 y, u32 frame)
+{
+	struct gfx_surface s = {pix, w, h, w};
+
+	(void)wallpaper_draw_frame(&s, dark, (struct gfx_rect){(s32)x, (s32)y, 1, 1}, frame);
+	return pix[(usize)y * w + x];
+}
+
+static void test_living(void)
+{
+	living_at(1280, 800, true);
+	living_at(1280, 800, false);
+	living_at(641, 399, true);
+	living_at(641, 399, false);
+	living_at(7, 5, false);
+	living_at(1, 1, true);
+	living_at(1, 1, false);
+
+	/* Stars: star k (centre at its thousandths) unseen at the ends of its cycle, bright in
+	 * the middle; frames repeat after WALLPAPER_FRAMES. */
+	static const u32 at[3][2] = {{760, 140}, {880, 100}, {840, 330}}; /* stars 4, 5, 9 */
+	static const u32 k_of[3] = {4, 5, 9};
+	bool unseen = true, bright = true, repeat = true, boot_stars = true, boot_clouds = true;
+
+	for (u32 i = 0; i < 3; i++) {
+		u32 x = 1280 * at[i][0] / 1000, y = 800 * at[i][1] / 1000;
+		u32 base = wallpaper_pixel(1280, 800, true, x, y);
+
+		for (u32 f = 0; f < 32; f++) {
+			u32 t = (f + k_of[i] * 11) % 32, c = living_pixel(1280, 800, true, x, y, f);
+
+			if (t == 0)
+				unseen &= c == base;
+			if (t == 16)
+				bright &= lum(c) > lum(base) + 1500;
+			repeat &=
+			    living_pixel(1280, 800, true, x, y, f + WALLPAPER_FRAMES * 3) == c;
+		}
+	}
+	/* The boot runs' promises: at any frame one of stars 4, 5 and 9 is lit (pc-scene),
+	 * and one of the points right of the console's window on the clouds' rows differs
+	 * from the still sky (pc-clouds: x 840 to 1270 every 20, rows 250, 320, 390). */
+	for (u32 f = 0; f < 32; f++) {
+		bool lit = false;
+
+		for (u32 i = 0; i < 3; i++) {
+			u32 x = 1280 * at[i][0] / 1000, y = 800 * at[i][1] / 1000;
+
+			lit |= living_pixel(1280, 800, true, x, y, f) !=
+			       wallpaper_pixel(1280, 800, true, x, y);
+		}
+		boot_stars &= lit;
+	}
+	for (u32 f = 0; f < 1200 && boot_clouds; f++) {
+		bool seen = false;
+
+		for (u32 y = 200; y <= 312 && !seen; y += 56)
+			for (u32 x = 840; x <= 1270 && !seen; x += 20)
+				seen = living_pixel(1280, 800, false, x, y, f) !=
+				       wallpaper_pixel(1280, 800, false, x, y);
+		boot_clouds &= seen;
+	}
+	check(unseen, "a star not unseen at the ends of its cycle");
+	check(bright, "a star not bright in the middle of its cycle");
+	check(repeat, "the living wallpaper does not repeat");
+	check(boot_stars, "a frame with none of the boot run's stars lit");
+	check(boot_clouds, "a frame with no cloud on the boot run's points");
+
+	/* Refusals. */
+	struct gfx_rect parts[WALLPAPER_CHANGES_MAX];
+	struct gfx_surface s = {pix, 10, 10, 9};
+
+	check(wallpaper_changes(0, 10, true, 0, parts) == 0 &&
+		  wallpaper_changes(WALLPAPER_MAX_SIDE + 1, 10, false, 0, parts) == 0 &&
+		  wallpaper_changes(100, 100, true, 0, NULL) == 0,
+	      "parts for a refused size");
+	check(!wallpaper_draw_frame(&s, true, (struct gfx_rect){0, 0, 1, 1}, 0) &&
+		  !wallpaper_draw_frame(NULL, true, (struct gfx_rect){0, 0, 1, 1}, 0),
+	      "a frame of a bad surface drawn");
+	(void)living_pixel(1280, 800, false, 640, 250, 0xffffffffu); /* no overflow */
+	(void)living_pixel(1280, 800, true, 640, 250, 0xffffffffu);
 }
 
 /* Part of the picture drawn again: exactly wallpaper_pixel inside the part (clipped to
@@ -325,36 +423,6 @@ static void test_rect(void)
 	s.stride = w - 1;
 	check(!wallpaper_draw_rect(&s, false, parts[1]), "a part of a bad surface drawn");
 	check(!wallpaper_draw_rect(NULL, false, parts[1]), "a part of no surface drawn");
-}
-
-static void test_twinkles(void)
-{
-	twinkles_at(1280, 800);
-	twinkles_at(1024, 768);
-	twinkles_at(641, 399);
-	twinkles_at(7, 5);
-	twinkles_at(1, 1);
-
-	struct gfx_surface s = {pix, 320, 200, 320};
-
-	(void)wallpaper_draw(&s, false);
-	u32 keep = pix[0];
-
-	check(!wallpaper_twinkle(&s, false, 0, 16), "the day look twinkled");
-	check(!wallpaper_twinkle(&s, true, WALLPAPER_TWINKLES, 16),
-	      "a star past the last twinkled");
-	check(!wallpaper_twinkle(NULL, true, 0, 16), "no surface taken");
-	check(gfx_rect_empty(wallpaper_twinkle_rect(320, 200, WALLPAPER_TWINKLES)),
-	      "a square for a star past the last");
-	check(gfx_rect_empty(wallpaper_twinkle_rect(0, 200, 0)), "a square for a refused size");
-	for (u32 k = 0; k < WALLPAPER_TWINKLES; k++) {
-		struct gfx_rect r = wallpaper_twinkle_rect(320, 200, k);
-
-		check(pix[(usize)r.y * 320 + (u32)r.x] ==
-			  wallpaper_pixel(320, 200, false, (u32)r.x, (u32)r.y),
-		      "the day look changed");
-	}
-	check(pix[0] == keep, "a refused twinkle wrote");
 }
 
 static void picture(const char *path, bool dark)
@@ -419,7 +487,7 @@ int main(int argc, char **argv)
 	test_sizes();
 	test_scene();
 	test_refusals();
-	test_twinkles();
+	test_living();
 	test_rect();
 	if (argc == 3) {
 		picture(argv[1], false);

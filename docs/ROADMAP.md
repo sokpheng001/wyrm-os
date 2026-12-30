@@ -257,6 +257,10 @@ Each step is checked by boot runs with screen dumps.
   - [x] Part 1: the first moving part, twinkling stars in the night hills: four frames a second, each only a few small squares of the screen (the glass keeps the blur of the still picture), stars under a window skipped; host-tested and checked on a screen dump
   - [x] Part 2: "Reduce motion" in Appearance, kept in the settings file, stops all movement
   - [ ] Part 3: more of our own scenes (northern lights, slow sea, night city) and movement by day, following the time of day
+    - [x] Part 3a: movement by day: soft clouds drifting across the hills' sky, the stars' machinery made general (the parts each frame changes, drawn at that frame), host-tested to mend each frame exactly
+    - [ ] Part 3b: the northern lights, a night scene of our own, chosen with `wallpaper` (with its day look)
+    - [ ] Part 3c: the slow sea, by day and by night
+    - [ ] Part 3d: the night city (with its day look)
   - [ ] Part 4: paused on battery, once a laptop's battery can be read
 - [ ] File browser: list the boot volume and open text files in a viewer window
 - [ ] Desktop checked in VMware, VirtualBox, UTM and Parallels by the owner; results and screenshots in docs/HARDWARE.md

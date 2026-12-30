@@ -107,12 +107,15 @@ static bool wall_busy; /* wall_follow is drawing */
  * drawn wallpaper in both looks; wall_stale asks wall_follow to show a new choice. */
 static u32 *photo;
 static bool wall_stale;
-/* The living wallpaper (lib/wallpaper.c's twinkling stars), drawn by its own thread
- * TIME_FRAME_HZ times a second into small squares of wall; the blurred copy for the
- * glass stays as it was drawn. */
+/* The living wallpaper (lib/wallpaper.c: stars by night, clouds by day), drawn by its
+ * own thread TIME_FRAME_HZ times a second into the small parts of wall that move; the
+ * blurred copy for the glass stays as it was drawn. scene_frame is the next frame to
+ * draw (frames are drawn one after another, never skipped, so each frame's parts mend
+ * the last one's), scene_drawn whether wall holds one. */
 static struct thread *scene_thread;
 static volatile bool scene_due;
 static u32 scene_frame;
+static bool scene_drawn;
 /* The wallpaper blurred once for glass (lib/glass.c), redrawn with it; and the blur's
  * working space. */
 #define DESKTOP_BLUR 16 /* blur radius in pixels: close to a Gaussian of sigma 16.5 */
@@ -800,6 +803,7 @@ static void wall_follow(void)
 		}
 		wall_busy = true;
 		wall_stale = false;
+		scene_drawn = false; /* drawn whole again: nothing moving is left in it */
 		wm.wallpaper = NULL;
 		wm.glass = NULL;
 		arch_irq_restore(flags);
@@ -880,11 +884,37 @@ bool console_set_zone(s32 minutes)
 	return true;
 }
 
-/* The night's drawn wallpaper is on the screen: something to move. Lock held. */
+/* The drawn wallpaper is on the screen and may move. Lock held. */
 static bool scene_on(void)
 {
-	return desktop_on && look.motion && !photo && !wall_busy && wm.wallpaper == &wall &&
-	       wall_dark;
+	return desktop_on && look.motion && !photo && !wall_busy && wm.wallpaper == &wall;
+}
+
+/* r lies wholly inside one window: its four corners are (windows are rectangles, their
+ * round corners only make this answer no more often). */
+static bool scene_hidden(struct gfx_rect r)
+{
+	u32 id = wm_window_at(&wm, r.x, r.y);
+
+	return id && wm_window_at(&wm, r.x + r.w - 1, r.y) == id &&
+	       wm_window_at(&wm, r.x, r.y + r.h - 1) == id &&
+	       wm_window_at(&wm, r.x + r.w - 1, r.y + r.h - 1) == id;
+}
+
+/* The still picture again where the last frame drew something moving (Reduce motion).
+ * Lock held. */
+static void scene_still(void)
+{
+	struct gfx_rect parts[WALLPAPER_CHANGES_MAX];
+	u32 n;
+
+	if (!scene_drawn || !wall.pixels)
+		return;
+	n = wallpaper_changes(wall.width, wall.height, wall_dark,
+			      (scene_frame + WALLPAPER_FRAMES - 1) % WALLPAPER_FRAMES, parts);
+	for (u32 i = 0; i < n; i++)
+		(void)wallpaper_draw_rect(&wall, wall_dark, parts[i]);
+	scene_drawn = false;
 }
 
 /* Each frame (in the tick's interrupt): wake the scene thread, only when it has work. */
@@ -897,9 +927,10 @@ static void scene_tick(void)
 }
 
 /*
- * The scene thread: each frame, the stars that no window covers are drawn again into the
- * wallpaper and their squares onto the screen, with the lock held (a frame is a few small
- * squares). A star under a window is skipped: nothing moves where nobody sees it.
+ * The scene thread: each frame, the parts that move are drawn again into the wallpaper
+ * and onto the screen, with the lock held (a frame is a few small parts). A part wholly
+ * under a window is drawn only into the wallpaper: nothing moves where nobody sees it,
+ * and the wallpaper is right when the window goes.
  */
 static void scene_main(void *arg)
 {
@@ -912,20 +943,25 @@ static void scene_main(void *arg)
 			thread_block();
 		scene_due = false;
 
-		u32 frame = scene_frame++;
-		bool drawn = false;
+		if (!scene_on()) {
+			arch_irq_restore(flags);
+			continue;
+		}
 
-		for (u32 k = 0; scene_on() && k < WALLPAPER_TWINKLES; k++) {
-			struct gfx_rect r = wallpaper_twinkle_rect(wall.width, wall.height, k);
+		struct gfx_rect parts[WALLPAPER_CHANGES_MAX];
+		u32 frame = scene_frame, shown = 0;
+		u32 n = wallpaper_changes(wall.width, wall.height, wall_dark, frame, parts);
 
-			if (wm_window_at(&wm, r.x + r.w / 2, r.y + r.h / 2))
-				continue;
-			if (wallpaper_twinkle(&wall, true, k, frame)) {
-				wm_damaged(NULL, r);
-				drawn = true;
+		scene_frame = (frame + 1) % WALLPAPER_FRAMES;
+		scene_drawn = true;
+		for (u32 i = 0; i < n; i++) {
+			(void)wallpaper_draw_frame(&wall, wall_dark, parts[i], frame);
+			if (!scene_hidden(parts[i])) {
+				wm_damaged(NULL, parts[i]);
+				shown++;
 			}
 		}
-		if (drawn)
+		if (shown)
 			show();
 		arch_irq_restore(flags);
 	}
@@ -1223,11 +1259,9 @@ bool console_set_appearance(const struct theme_settings *s)
 
 	unsigned long flags = arch_irq_save();
 
-	/* Reduce motion: the stars go back to the still picture before it is drawn. */
+	/* Reduce motion: what moved goes back to the still picture before it is drawn. */
 	if (!s->motion && scene_on())
-		for (u32 k = 0; k < WALLPAPER_TWINKLES; k++)
-			(void)wallpaper_draw_rect(
-			    &wall, true, wallpaper_twinkle_rect(wall.width, wall.height, k));
+		scene_still();
 	look = *s;
 	if (desktop_on) {
 		apply_look(); /* reports the whole screen, drawn at once */

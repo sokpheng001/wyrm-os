@@ -35,26 +35,30 @@ bool wallpaper_draw_rect(struct gfx_surface *s, bool dark, struct gfx_rect r);
 u32 wallpaper_pixel(u32 w, u32 h, bool dark, u32 x, u32 y);
 
 /*
- * The night look's twinkling stars, the first living part of the wallpaper: a few
- * brighter stars that slowly brighten and fade, each in turn, over the wallpaper drawn
- * once. Each lies in a small square (wallpaper_twinkle_rect) of the sky, away from the
- * moon and the hills; drawing it changes nothing else, so a screen redraws only these
- * squares, and the glass keeps the blur of the still picture.
+ * The living wallpaper: slow movement over the picture drawn once. By night twelve
+ * brighter stars brighten and fade, each in turn, each in a small square of the sky; by
+ * day three soft clouds drift to the right across the sky, about five minutes from one
+ * side to the other, between 20% and 44% of the height (above the hills and the sun). A
+ * frame changes only those parts, so a screen redraws only them, and the glass keeps
+ * the blur of the still picture. Frames count from 0 to WALLPAPER_FRAMES - 1 and then
+ * start again, the movement going on smoothly.
  */
-#define WALLPAPER_TWINKLES	 12u
-#define WALLPAPER_TWINKLE_SIDE	 7   /* pixels: the square around each star */
-#define WALLPAPER_TWINKLE_FRAMES 32u /* frames from dark to bright and back */
-
-/* Star k's square in a w x h picture, inside it (empty for k past the last). */
-struct gfx_rect wallpaper_twinkle_rect(u32 w, u32 h, u32 k);
+#define WALLPAPER_FRAMES      4800u /* frames in one whole cycle of every movement */
+#define WALLPAPER_CHANGES_MAX 12u   /* parts one frame changes, at most */
+#define WALLPAPER_TWINKLES    12u
+#define WALLPAPER_CLOUDS      3u
 
 /*
- * Draw star k's square of s at frame (any count; the star's look repeats every
- * WALLPAPER_TWINKLE_FRAMES): the still wallpaper there with the star over it, from
- * unseen to its brightest and back. False, drawing nothing, for the day look (it has no
- * stars), for k past the last or for a surface wallpaper_draw refuses.
+ * The parts of a w x h picture (dark: the night look) that differ between frame - 1 (the
+ * last frame, for frame 0) and frame, into out (room for WALLPAPER_CHANGES_MAX), inside
+ * the picture; their number. Drawing each of them at frame over a picture drawn at
+ * frame - 1 gives the picture drawn at frame. 0 for a size wallpaper_draw refuses.
  */
-bool wallpaper_twinkle(struct gfx_surface *s, bool dark, u32 k, u32 frame);
+u32 wallpaper_changes(u32 w, u32 h, bool dark, u32 frame, struct gfx_rect *out);
+
+/* Draw r of s (clipped to it) as the living wallpaper looks at frame (taken modulo
+ * WALLPAPER_FRAMES). False, drawing nothing, as wallpaper_draw refuses. */
+bool wallpaper_draw_frame(struct gfx_surface *s, bool dark, struct gfx_rect r, u32 frame);
 
 #endif /* !__ASSEMBLY__ */
 

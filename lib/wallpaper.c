@@ -266,8 +266,29 @@ static const u16 twinkle_at[WALLPAPER_TWINKLES][2] = {
     {450, 300}, {600, 380}, {720, 260}, {840, 330}, {120, 400}, {330, 420},
 };
 
-#define TWINKLE_ARM  3	 /* pixels from the centre to an arm's end */
-#define TWINKLE_STEP 11u /* frames between one star's brightest and the next one's */
+#define TWINKLE_ARM    3 /* pixels from the centre to an arm's end */
+#define TWINKLE_SIDE   (2 * TWINKLE_ARM + 1)
+#define TWINKLE_FRAMES 32u /* frames from unseen to brightest and back */
+#define TWINKLE_STEP   11u /* frames between one star's brightest and the next one's */
+
+/*
+ * The day's clouds: each the soft union of two ellipses, a wide body and a smaller puff
+ * on top, white at most CLOUD_ALPHA of 256. Sizes are thousandths of the height (so a
+ * cloud keeps its shape on any screen); its row is fixed, and its place along the row
+ * moves by the picture's width and its own once every CLOUD_FRAMES, starting from its
+ * share of the way (spread evenly, so one is always well inside any third of the sky).
+ */
+#define CLOUD_FRAMES 1200u /* 5 minutes at 4 frames a second */
+#define CLOUD_ALPHA  120u
+#define CLOUD_SOFT   40u /* of 100: the outer part of an ellipse fades out */
+#define CLOUD_COLOR  0xfff8f0u
+static const u16 cloud_row[WALLPAPER_CLOUDS] = {250, 320, 390}; /* centre, of the height */
+#define CLOUD_HALF_W 150u /* the body's half width, thousandths of the height */
+#define CLOUD_HALF_H 26u  /* the body's half height */
+#define CLOUD_TOP    40u  /* the box above the centre, for the puff */
+
+_Static_assert(WALLPAPER_FRAMES % TWINKLE_FRAMES == 0 && WALLPAPER_FRAMES % CLOUD_FRAMES == 0,
+	       "every movement repeats within the whole cycle");
 
 /* Star k's centre in a w x h picture. */
 static void twinkle_centre(u32 w, u32 h, u32 k, s32 *cx, s32 *cy)
@@ -276,51 +297,159 @@ static void twinkle_centre(u32 w, u32 h, u32 k, s32 *cx, s32 *cy)
 	*cy = (s32)((u64)h * twinkle_at[k][1] / PERMILLE);
 }
 
-struct gfx_rect wallpaper_twinkle_rect(u32 w, u32 h, u32 k)
+static struct gfx_rect twinkle_rect(u32 w, u32 h, u32 k)
 {
-	if (k >= WALLPAPER_TWINKLES || !size_ok(w, h))
-		return (struct gfx_rect){0, 0, 0, 0};
-
 	s32 cx, cy;
 
 	twinkle_centre(w, h, k, &cx, &cy);
-
-	struct gfx_rect r = {cx - TWINKLE_ARM, cy - TWINKLE_ARM, WALLPAPER_TWINKLE_SIDE,
-			     WALLPAPER_TWINKLE_SIDE};
-
-	return gfx_rect_intersect(r, (struct gfx_rect){0, 0, (s32)w, (s32)h});
+	return (struct gfx_rect){cx - TWINKLE_ARM, cy - TWINKLE_ARM, TWINKLE_SIDE, TWINKLE_SIDE};
 }
 
-bool wallpaper_twinkle(struct gfx_surface *s, bool dark, u32 k, u32 frame)
+/* A cloud's half sizes in pixels (at least 1). */
+static s32 cloud_px(u32 h, u32 permille)
 {
-	if (!dark || k >= WALLPAPER_TWINKLES || !s || !s->pixels || s->stride < s->width ||
-	    !size_ok(s->width, s->height))
+	s32 v = (s32)((u64)h * permille / PERMILLE);
+
+	return v > 0 ? v : 1;
+}
+
+/* Cloud k's box at frame: its centre is x, y; it reaches a (half width) each side, top
+ * above and b below. */
+static void cloud_place(u32 w, u32 h, u32 k, u32 frame, s32 *x, s32 *y)
+{
+	s64 a = cloud_px(h, CLOUD_HALF_W), span = (s64)w + 2 * a;
+	u32 f = (frame % CLOUD_FRAMES + k * CLOUD_FRAMES / WALLPAPER_CLOUDS) % CLOUD_FRAMES;
+
+	*x = (s32)(span * f / CLOUD_FRAMES - a);
+	*y = (s32)((u64)h * cloud_row[k] / PERMILLE);
+}
+
+static struct gfx_rect cloud_rect(u32 w, u32 h, u32 k, u32 frame)
+{
+	s32 x, y, a = cloud_px(h, CLOUD_HALF_W), top = cloud_px(h, CLOUD_TOP);
+
+	cloud_place(w, h, k, frame, &x, &y);
+	return (struct gfx_rect){x - a, y - top, 2 * a + 1, top + cloud_px(h, CLOUD_HALF_H) + 1};
+}
+
+/* How much of the soft ellipse (centre cx, cy; half sizes a, b) covers pixel x, y: 0 to
+ * CLOUD_ALPHA, full inside its inner part, fading out over the outer CLOUD_SOFT. */
+static u32 ellipse(s32 x, s32 y, s64 cx, s64 cy, s64 a, s64 b)
+{
+	s64 dx = x - cx, dy = y - cy;
+	s64 q = dx * dx * 100 * b * b + dy * dy * 100 * a * a, one = 100 * a * a * b * b;
+
+	if (q >= one)
+		return 0;
+
+	s64 inner = one / 100 * (100 - CLOUD_SOFT);
+
+	if (q <= inner)
+		return CLOUD_ALPHA;
+	return (u32)((one - q) * CLOUD_ALPHA / (one - inner));
+}
+
+/* Pixel x, y of the living wallpaper at frame, the still pixel c under it. */
+static u32 living(u32 w, u32 h, bool dark, u32 frame, s32 x, s32 y, u32 c)
+{
+	if (dark) {
+		/* Along a star's arms the light falls off: the centre, then 3/4, 1/3, 1/6. */
+		static const u32 fall[TWINKLE_ARM + 1] = {12, 9, 4, 2};
+		u32 half = TWINKLE_FRAMES / 2;
+
+		for (u32 k = 0; k < WALLPAPER_TWINKLES; k++) {
+			s32 cx, cy;
+
+			twinkle_centre(w, h, k, &cx, &cy);
+
+			s32 dx = x - cx, dy = y - cy;
+			s32 d = (dx < 0 ? -dx : dx) + (dy < 0 ? -dy : dy);
+
+			if ((dx != 0 && dy != 0) || d > TWINKLE_ARM)
+				continue;
+			/* Up and down in a straight line: 0 at the cycle's ends, SUB in its middle.
+			 */
+			u32 t = (frame + k * TWINKLE_STEP) % TWINKLE_FRAMES;
+			u32 strength = (t < half ? t : TWINKLE_FRAMES - t) * SUB / half;
+
+			c = mix(c, 0xffffffu, strength * fall[d] / 12u);
+		}
+		return c;
+	}
+	for (u32 k = 0; k < WALLPAPER_CLOUDS; k++) {
+		s32 cx, cy;
+		s64 a = cloud_px(h, CLOUD_HALF_W), b = cloud_px(h, CLOUD_HALF_H);
+
+		cloud_place(w, h, k, frame, &cx, &cy);
+		if (x < cx - a || x > cx + a || y < cy - cloud_px(h, CLOUD_TOP) || y > cy + b)
+			continue;
+		/* The body, and a puff of half its width and most of its height on its top. */
+		u32 body = ellipse(x, y, cx, cy, a, b);
+		u32 puff = ellipse(x, y, cx - a / 5, cy - b / 2, a / 2, b * 4 / 5 + 1);
+
+		c = mix(c, CLOUD_COLOR, body > puff ? body : puff);
+	}
+	return c;
+}
+
+/* The smallest rectangle holding both a and b. */
+static struct gfx_rect join(struct gfx_rect a, struct gfx_rect b)
+{
+	s32 x0 = a.x < b.x ? a.x : b.x, y0 = a.y < b.y ? a.y : b.y;
+	s32 x1 = a.x + a.w > b.x + b.w ? a.x + a.w : b.x + b.w;
+	s32 y1 = a.y + a.h > b.y + b.h ? a.y + a.h : b.y + b.h;
+
+	return (struct gfx_rect){x0, y0, x1 - x0, y1 - y0};
+}
+
+u32 wallpaper_changes(u32 w, u32 h, bool dark, u32 frame, struct gfx_rect *out)
+{
+	struct gfx_rect all = {0, 0, (s32)w, (s32)h};
+	u32 n = 0;
+
+	if (!size_ok(w, h) || !out)
+		return 0;
+	frame %= WALLPAPER_FRAMES;
+
+	u32 last = (frame + WALLPAPER_FRAMES - 1) % WALLPAPER_FRAMES;
+
+	if (dark) {
+		/* Every star's square: some step of its light each frame. */
+		for (u32 k = 0; k < WALLPAPER_TWINKLES; k++)
+			out[n++] = gfx_rect_intersect(twinkle_rect(w, h, k), all);
+	} else {
+		/* Where each cloud was and where it is now, together. */
+		for (u32 k = 0; k < WALLPAPER_CLOUDS; k++)
+			out[n++] = gfx_rect_intersect(
+			    join(cloud_rect(w, h, k, last), cloud_rect(w, h, k, frame)), all);
+	}
+	/* Parts wholly off the picture (a cloud before or past it) are left out. */
+	u32 kept = 0;
+
+	for (u32 i = 0; i < n; i++)
+		if (!gfx_rect_empty(out[i]))
+			out[kept++] = out[i];
+	return kept;
+}
+
+bool wallpaper_draw_frame(struct gfx_surface *s, bool dark, struct gfx_rect r, u32 frame)
+{
+	if (!s || !s->pixels || s->stride < s->width || !size_ok(s->width, s->height))
 		return false;
 
-	struct gfx_rect r = wallpaper_twinkle_rect(s->width, s->height, k);
-	s32 cx, cy;
+	const struct look *l = dark ? &night : &day;
 
-	twinkle_centre(s->width, s->height, k, &cx, &cy);
-
-	/* Up and down in a straight line: 0 at the ends of the cycle, SUB in its middle. */
-	u32 half = WALLPAPER_TWINKLE_FRAMES / 2;
-	u32 t = (frame % WALLPAPER_TWINKLE_FRAMES + k * TWINKLE_STEP) % WALLPAPER_TWINKLE_FRAMES;
-	u32 strength = (t < half ? t : WALLPAPER_TWINKLE_FRAMES - t) * SUB / half;
-	/* Along the arms the light falls off: the centre, then 3/4, 1/3, 1/6. */
-	static const u32 fall[TWINKLE_ARM + 1] = {12, 9, 4, 2};
-
+	frame %= WALLPAPER_FRAMES;
+	r = gfx_rect_intersect(r, (struct gfx_rect){0, 0, (s32)s->width, (s32)s->height});
 	for (s32 x = r.x; x < r.x + r.w; x++) {
 		s64 top[3];
 
 		tops(s->width, s->height, (u32)x, top);
 		for (s32 y = r.y; y < r.y + r.h; y++) {
-			u32 c = pixel(&night, s->width, s->height, (u32)x, (u32)y, top);
-			s32 dx = x - cx, dy = y - cy;
-			s32 d = (dx < 0 ? -dx : dx) + (dy < 0 ? -dy : dy);
+			u32 c = pixel(l, s->width, s->height, (u32)x, (u32)y, top);
 
-			if ((dx == 0 || dy == 0) && d <= TWINKLE_ARM)
-				c = mix(c, 0xffffffu, strength * fall[d] / 12u);
-			s->pixels[(usize)y * s->stride + (u32)x] = c;
+			s->pixels[(usize)y * s->stride + (u32)x] =
+			    living(s->width, s->height, dark, frame, x, y, c);
 		}
 	}
 	return true;
