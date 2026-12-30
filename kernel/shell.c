@@ -23,6 +23,7 @@
 #include "lib/clock.h"
 #include "lib/kprintf.h"
 #include "lib/string.h"
+#include "lib/wallpaper.h"
 #include "perm.h"
 #include "photoload.h"
 #include "syscall.h"
@@ -231,38 +232,38 @@ static void settings_write(void)
 
 static void cmd_help(void)
 {
-	kprintf(
-	    "Commands:\n"
-	    "  help             this list\n"
-	    "  version          the OS version\n"
-	    "  uptime           time since boot\n"
-	    "  date             the date and time from the machine's clock\n"
-	    "  timezone [ZONE]  show or set the time zone: UTC, +09:00, -05:30 ...\n"
-	    "  mem              free memory\n"
-	    "  echo TEXT        print TEXT\n"
-	    "  clear            empty the screen\n"
-	    "  desktop          show the desktop, with this console in a window\n"
-	    "  about            on the desktop: open the About window\n"
-	    "  icons            on the desktop: show every icon\n"
-	    "  terminal         on the desktop: open a terminal with its own shell\n"
-	    "  exit             close this terminal (not the console)\n"
-	    "  log              the kernel's messages (also those of no terminal)\n"
-	    "  appearance [mode light|dark|time] [accent blue|green|orange|violet|pink]\n"
-	    "     [corners square|soft|round|extra] [font sans|rounded|serif|simple]\n"
-	    "     [glass 0-100]  (0 frosted, 100 clearest) [motion on|off]\n"
-	    "                   show or change the look of the desktop\n"
-	    "  dock [position bottom|left|right] [size 32|40|48|56|64] [hide on|off]\n"
-	    "  dock add|remove APP, dock move APP PLACE  (APP: files terminal text\n"
-	    "     notes ask settings)  on the desktop: show or change the dock\n"
-	    "  ls               files on the disk\n"
-	    "  cat FILE         print a file\n"
-	    "  font FILE [C]    read a font file (no permissions) and check it\n"
-	    "  fonts [add|show FILE]  list, add or show added fonts\n"
-	    "  wallpaper FILE|default  a PNG photo (read with no permissions) or the drawn one\n"
-	    "  run PROGRAM [N]  run a program from the disk with argument N\n"
-	    "  run -w PROGRAM [N]  the same, and let it open windows\n"
-	    "  poweroff         switch the machine off\n"
-	    "  reboot           restart the machine\n");
+	kprintf("Commands:\n"
+		"  help             this list\n"
+		"  version          the OS version\n"
+		"  uptime           time since boot\n"
+		"  date             the date and time from the machine's clock\n"
+		"  timezone [ZONE]  show or set the time zone: UTC, +09:00, -05:30 ...\n"
+		"  mem              free memory\n"
+		"  echo TEXT        print TEXT\n"
+		"  clear            empty the screen\n"
+		"  desktop          show the desktop, with this console in a window\n"
+		"  about            on the desktop: open the About window\n"
+		"  icons            on the desktop: show every icon\n"
+		"  terminal         on the desktop: open a terminal with its own shell\n"
+		"  exit             close this terminal (not the console)\n"
+		"  log              the kernel's messages (also those of no terminal)\n"
+		"  appearance [mode light|dark|time] [accent blue|green|orange|violet|pink]\n"
+		"     [corners square|soft|round|extra] [font sans|rounded|serif|simple]\n"
+		"     [glass 0-100]  (0 frosted, 100 clearest) [motion on|off]\n"
+		"                   show or change the look of the desktop\n"
+		"  dock [position bottom|left|right] [size 32|40|48|56|64] [hide on|off]\n"
+		"  dock add|remove APP, dock move APP PLACE  (APP: files terminal text\n"
+		"     notes ask settings)  on the desktop: show or change the dock\n"
+		"  ls               files on the disk\n"
+		"  cat FILE         print a file\n"
+		"  font FILE [C]    read a font file (no permissions) and check it\n"
+		"  fonts [add|show FILE]  list, add or show added fonts\n"
+		"  wallpaper FILE|hills|aurora|default  a PNG photo (read with no\n"
+		"                   permissions) or a drawn scene (default: hills)\n"
+		"  run PROGRAM [N]  run a program from the disk with argument N\n"
+		"  run -w PROGRAM [N]  the same, and let it open windows\n"
+		"  poweroff         switch the machine off\n"
+		"  reboot           restart the machine\n");
 }
 
 /* The index of word among the names that names(i) gives, or -1. */
@@ -667,17 +668,24 @@ static void cmd_font(const char *name, const char *ch)
 #define PHOTO_BG 0x000000u /* behind a photo's transparent pixels */
 
 /* wallpaper FILE: show a PNG photo as the wallpaper, decoded and scaled by the photo
- * reader (no permissions); wallpaper default: the drawn wallpaper again. */
+ * reader (no permissions); wallpaper SCENE: one of our drawn scenes (hills, aurora);
+ * wallpaper default: the dusk hills again. */
 static void cmd_wallpaper(const char *name)
 {
-	u32 w, h, *px = NULL;
+	u32 w, h, *px = NULL, scene = WALLPAPER_HILLS;
+	bool drawn = equal(name, "default");
 	int exit_code, rc;
 
+	for (u32 i = 0; wallpaper_scene_name(i); i++)
+		if (equal(name, wallpaper_scene_name(i))) {
+			scene = i;
+			drawn = true;
+		}
 	if (!console_photo_size(&w, &h)) {
 		kprintf("wallpaper: needs the desktop (try desktop)\n");
 		return;
 	}
-	if (!equal(name, "default")) {
+	if (!drawn) {
 		if (!need_fs())
 			return;
 		rc = photoload_read(shell_fs, name, w, h, PHOTO_BG, &px, &exit_code);
@@ -712,7 +720,7 @@ static void cmd_wallpaper(const char *name)
 			return;
 		}
 	}
-	rc = console_set_photo(px);
+	rc = console_set_wallpaper(scene, px);
 	if (rc != 0) {
 		kfree(px);
 		kprintf(rc == CONSOLE_PHOTO_BUSY ? "wallpaper: busy drawing; try again\n"
@@ -722,8 +730,10 @@ static void cmd_wallpaper(const char *name)
 	if (px)
 		kprintf("wallpaper: %s, %ux%u (read and scaled by %s, no permissions)\n", name, w,
 			h, PHOTOLOAD_READER);
-	else
+	else if (equal(name, "default"))
 		kprintf("wallpaper: the drawn wallpaper\n");
+	else
+		kprintf("wallpaper: %s, drawn by Wyrm OS (a day and a night look)\n", name);
 }
 
 /* fonts: list the added fonts; fonts add FILE: add one (read by the font reader, no

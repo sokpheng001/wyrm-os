@@ -38,9 +38,11 @@ struct light {
 
 struct look {
 	struct stop sky[3];
-	u32 hills[3]; /* colours, far to near */
+	const struct hill *ranges; /* the three hill ranges' shapes, far to near */
+	u32 hills[3];		   /* their colours */
 	struct light light;
 	bool stars;
+	bool aurora; /* the northern lights' curtains over the sky */
 };
 
 #define HORIZON	  620	/* the sky's last stop, in thousandths of the height */
@@ -49,24 +51,50 @@ struct look {
 #define STAR_MIN  90u	/* a star's least and greatest strength (of 256) */
 #define STAR_SPAN 150u
 
+/* The dusk hills. */
 static const struct hill hills[3] = {
     {560, 60, 2, 100, 5, 700}, /* far */
     {660, 70, 1, 400, 3, 50},  /* middle */
     {790, 80, 1, 850, 4, 300}, /* near */
 };
 
-static const struct look day = {
-    {{0, 0x3f5f9au}, {550, 0x9a8fb8u}, {PERMILLE, 0xf4c89au}},
-    {0x9a92b8u, 0x6a6f9eu, 0x3b4470u},
-    {700, 560, 45, 4, 110, 0xfff1d6u, 0xffd9a8u},
-    false,
+/* The northern lights' mountains: higher, sharper ranges. */
+static const struct hill peaks[3] = {
+    {600, 90, 3, 200, 7, 500}, /* far */
+    {700, 70, 2, 600, 5, 100}, /* middle */
+    {820, 60, 1, 300, 6, 800}, /* near */
 };
 
-static const struct look night = {
-    {{0, 0x070b18u}, {550, 0x111a36u}, {PERMILLE, 0x2a3a6au}},
-    {0x232c4cu, 0x182038u, 0x0e1426u},
-    {230, 200, 30, 3, 60, 0xe6eaf5u, 0x9fb0dau},
-    true,
+/* Each scene's day and night (WALLPAPER_LOOK: scene * 2 + dark). */
+static const struct look looks[WALLPAPER_SCENES * 2] = {
+    /* Dusk hills by day. */
+    {{{0, 0x3f5f9au}, {550, 0x9a8fb8u}, {PERMILLE, 0xf4c89au}},
+     hills,
+     {0x9a92b8u, 0x6a6f9eu, 0x3b4470u},
+     {700, 560, 45, 4, 110, 0xfff1d6u, 0xffd9a8u},
+     false,
+     false},
+    /* The same hills at night, with a moon and stars. */
+    {{{0, 0x070b18u}, {550, 0x111a36u}, {PERMILLE, 0x2a3a6au}},
+     hills,
+     {0x232c4cu, 0x182038u, 0x0e1426u},
+     {230, 200, 30, 3, 60, 0xe6eaf5u, 0x9fb0dau},
+     true,
+     false},
+    /* The northern mountains by day: a cold clear sky and a low pale sun. */
+    {{{0, 0x5f97cdu}, {550, 0xa9cbe8u}, {PERMILLE, 0xe9f1f6u}},
+     peaks,
+     {0x9fb2c8u, 0x6c84a3u, 0x3c5575u},
+     {250, 490, 28, 3, 90, 0xfffbe8u, 0xfff0c8u},
+     false,
+     false},
+    /* The same mountains at night under the northern lights, with a small moon. */
+    {{{0, 0x040814u}, {550, 0x0a1a2cu}, {PERMILLE, 0x123a48u}},
+     peaks,
+     {0x1a2540u, 0x111a30u, 0x080e1cu},
+     {280, 220, 18, 3, 50, 0xdfe6f0u, 0x8fa8c8u},
+     true,
+     true},
 };
 
 /* a with b over it at strength alpha (0..SUB), each channel rounded. */
@@ -176,10 +204,57 @@ static u32 light(const struct light *g, u32 w, u32 h, u32 x, u32 y, u32 c)
 }
 
 /* The tops of the three hill ranges in column x. */
-static void tops(u32 w, u32 h, u32 x, s64 out[3])
+static void tops(const struct look *l, u32 w, u32 h, u32 x, s64 out[3])
 {
 	for (u32 i = 0; i < 3; i++)
-		out[i] = hill_top(&hills[i], w, h, x);
+		out[i] = hill_top(&l->ranges[i], w, h, x);
+}
+
+/*
+ * The northern lights: curtains of light hanging from a wavy lower edge, brightest at
+ * that edge and fading upward from green to violet, streaked by fine rays and stronger
+ * in some parts of the sky than in others. All of it a function of the place alone, in
+ * 1/SUB pixel and 1/SUB strength.
+ */
+#define AURORA_EDGE   440 /* the lower edge's middle height, thousandths of the height */
+#define AURORA_WAVE   50  /* how far the edge waves up and down */
+#define AURORA_TALL   300 /* the curtains' height above the edge */
+#define AURORA_SOFT   14  /* the glow just below the edge */
+#define AURORA_ALPHA  210u
+#define AURORA_GREEN  0x4cf2a0u
+#define AURORA_VIOLET 0x9a6bffu
+
+/* The angle of a wave with f cycles across a w wide picture at column x, plus phase p. */
+static s64 wave_at(u32 w, u32 x, u32 f, u32 p)
+{
+	return ((s64)2 * x + 1) * HALF * f / w + p;
+}
+
+static u32 aurora(u32 w, u32 h, u32 x, u32 y, u32 c)
+{
+	s64 wave = 2 * isin(wave_at(w, x, 2, 150)) + isin(wave_at(w, x, 5, 700)); /* -3..3 */
+	s64 edge = (s64)h * AURORA_EDGE * SUB / PERMILLE -
+		   (s64)h * AURORA_WAVE * SUB * wave / (PERMILLE * 3 * SIN_ONE);
+	s64 tall = (s64)h * AURORA_TALL * SUB / PERMILLE + 1;
+	s64 soft = (s64)h * AURORA_SOFT * SUB / PERMILLE + 1;
+	s64 py = ((s64)2 * y + 1) * SUB / 2; /* the row's middle */
+	s64 v = 0, prof;
+
+	if (py > edge + soft || py < edge - tall)
+		return c;
+	if (py >= edge) {
+		prof = SUB - (py - edge) * SUB / soft; /* the glow below the edge */
+	} else {
+		v = (edge - py) * SUB / tall; /* 0 at the edge, SUB at the top */
+		prof = (SUB - v) * (SUB - v) / SUB;
+	}
+	/* Rays: two fine waves multiplied; the strength across the sky: one slow wave. */
+	s64 rays = 150 + 106 * isin(wave_at(w, x, 23, 100)) / SIN_ONE *
+			     isin(wave_at(w, x, 9, 400)) / SIN_ONE;
+	s64 across = 160 + 96 * isin(wave_at(w, x, 1, 300)) / SIN_ONE;
+	s64 alpha = prof * rays / SUB * across / SUB * (s64)AURORA_ALPHA / SUB;
+
+	return mix(c, mix(AURORA_GREEN, AURORA_VIOLET, (u32)v), alpha > 0 ? (u32)alpha : 0);
 }
 
 /* Pixel x, y, with the column's hill tops already worked out. */
@@ -193,6 +268,8 @@ static u32 pixel(const struct look *l, u32 w, u32 h, u32 x, u32 y, const s64 top
 		if (v % STAR_ODDS == 0)
 			c = mix(c, 0xffffffu, STAR_MIN + (v >> 24) % STAR_SPAN);
 	}
+	if (l->aurora)
+		c = aurora(w, h, x, y, c);
 	c = light(&l->light, w, h, x, y, c);
 
 	/* Each range covers the part of the pixel's row below its top. */
@@ -210,29 +287,44 @@ static bool size_ok(u32 w, u32 h)
 	return w && h && w <= WALLPAPER_MAX_SIDE && h <= WALLPAPER_MAX_SIDE;
 }
 
-u32 wallpaper_pixel(u32 w, u32 h, bool dark, u32 x, u32 y)
+/* The look look names (WALLPAPER_LOOK), or NULL. */
+static const struct look *look_of(u32 look)
 {
-	if (!size_ok(w, h) || x >= w || y >= h)
+	return look < WALLPAPER_SCENES * 2 ? &looks[look] : NULL;
+}
+
+u32 wallpaper_pixel(u32 w, u32 h, u32 look, u32 x, u32 y)
+{
+	const struct look *l = look_of(look);
+
+	if (!l || !size_ok(w, h) || x >= w || y >= h)
 		return 0;
 
 	s64 top[3];
 
-	tops(w, h, x, top);
-	return pixel(dark ? &night : &day, w, h, x, y, top);
+	tops(l, w, h, x, top);
+	return pixel(l, w, h, x, y, top);
 }
 
-bool wallpaper_draw_rect(struct gfx_surface *s, bool dark, struct gfx_rect r)
+const char *wallpaper_scene_name(u32 scene)
 {
-	if (!s || !s->pixels || s->stride < s->width || !size_ok(s->width, s->height))
-		return false;
+	static const char *const names[WALLPAPER_SCENES] = {"hills", "aurora"};
 
-	const struct look *l = dark ? &night : &day;
+	return scene < WALLPAPER_SCENES ? names[scene] : NULL;
+}
+
+bool wallpaper_draw_rect(struct gfx_surface *s, u32 look, struct gfx_rect r)
+{
+	const struct look *l = look_of(look);
+
+	if (!l || !s || !s->pixels || s->stride < s->width || !size_ok(s->width, s->height))
+		return false;
 
 	r = gfx_rect_intersect(r, (struct gfx_rect){0, 0, (s32)s->width, (s32)s->height});
 	for (s32 x = r.x; x < r.x + r.w; x++) {
 		s64 top[3];
 
-		tops(s->width, s->height, (u32)x, top);
+		tops(l, s->width, s->height, (u32)x, top);
 		for (s32 y = r.y; y < r.y + r.h; y++)
 			s->pixels[(usize)y * s->stride + (u32)x] =
 			    pixel(l, s->width, s->height, (u32)x, (u32)y, top);
@@ -240,18 +332,18 @@ bool wallpaper_draw_rect(struct gfx_surface *s, bool dark, struct gfx_rect r)
 	return true;
 }
 
-bool wallpaper_draw(struct gfx_surface *s, bool dark)
+bool wallpaper_draw(struct gfx_surface *s, u32 look)
 {
-	if (!s || !s->pixels || s->stride < s->width || !size_ok(s->width, s->height))
-		return false;
+	const struct look *l = look_of(look);
 
-	const struct look *l = dark ? &night : &day;
+	if (!l || !s || !s->pixels || s->stride < s->width || !size_ok(s->width, s->height))
+		return false;
 
 	/* Column by column, so each column's hill tops are worked out once. */
 	for (u32 x = 0; x < s->width; x++) {
 		s64 top[3];
 
-		tops(s->width, s->height, x, top);
+		tops(l, s->width, s->height, x, top);
 		for (u32 y = 0; y < s->height; y++)
 			s->pixels[(usize)y * s->stride + x] =
 			    pixel(l, s->width, s->height, x, y, top);
@@ -402,12 +494,13 @@ static struct gfx_rect join(struct gfx_rect a, struct gfx_rect b)
 	return (struct gfx_rect){x0, y0, x1 - x0, y1 - y0};
 }
 
-u32 wallpaper_changes(u32 w, u32 h, bool dark, u32 frame, struct gfx_rect *out)
+u32 wallpaper_changes(u32 w, u32 h, u32 look, u32 frame, struct gfx_rect *out)
 {
 	struct gfx_rect all = {0, 0, (s32)w, (s32)h};
+	bool dark = look & 1u;
 	u32 n = 0;
 
-	if (!size_ok(w, h) || !out)
+	if (!look_of(look) || !size_ok(w, h) || !out)
 		return 0;
 	frame %= WALLPAPER_FRAMES;
 
@@ -432,19 +525,20 @@ u32 wallpaper_changes(u32 w, u32 h, bool dark, u32 frame, struct gfx_rect *out)
 	return kept;
 }
 
-bool wallpaper_draw_frame(struct gfx_surface *s, bool dark, struct gfx_rect r, u32 frame)
+bool wallpaper_draw_frame(struct gfx_surface *s, u32 look, struct gfx_rect r, u32 frame)
 {
-	if (!s || !s->pixels || s->stride < s->width || !size_ok(s->width, s->height))
-		return false;
+	const struct look *l = look_of(look);
+	bool dark = look & 1u;
 
-	const struct look *l = dark ? &night : &day;
+	if (!l || !s || !s->pixels || s->stride < s->width || !size_ok(s->width, s->height))
+		return false;
 
 	frame %= WALLPAPER_FRAMES;
 	r = gfx_rect_intersect(r, (struct gfx_rect){0, 0, (s32)s->width, (s32)s->height});
 	for (s32 x = r.x; x < r.x + r.w; x++) {
 		s64 top[3];
 
-		tops(s->width, s->height, (u32)x, top);
+		tops(l, s->width, s->height, (u32)x, top);
 		for (s32 y = r.y; y < r.y + r.h; y++) {
 			u32 c = pixel(l, s->width, s->height, (u32)x, (u32)y, top);
 

@@ -103,10 +103,11 @@ static struct gfx_surface desk;
 static struct gfx_surface wall;
 static bool wall_dark;
 static bool wall_busy; /* wall_follow is drawing */
-/* A photo from the disk (console_set_photo), the screen's size, shown instead of the
+/* A photo from the disk (console_set_wallpaper), the screen's size, shown instead of the
  * drawn wallpaper in both looks; wall_stale asks wall_follow to show a new choice. */
 static u32 *photo;
 static bool wall_stale;
+static u32 wall_scene; /* the drawn scene (WALLPAPER_HILLS...) when there is no photo */
 /* The living wallpaper (lib/wallpaper.c: stars by night, clouds by day), drawn by its
  * own thread TIME_FRAME_HZ times a second into the small parts of wall that move; the
  * blurred copy for the glass stays as it was drawn. scene_frame is the next frame to
@@ -766,7 +767,7 @@ static bool draw_walls(bool dark)
 	if (photo) {
 		for (usize i = 0; i < (usize)wall.width * wall.height; i++)
 			wall.pixels[i] = photo[i];
-	} else if (!wallpaper_draw(&wall, dark)) {
+	} else if (!wallpaper_draw(&wall, WALLPAPER_LOOK(wall_scene, dark))) {
 		return false;
 	}
 	if (blurred.pixels) {
@@ -834,19 +835,20 @@ bool console_photo_size(u32 *w, u32 *h)
 	return true;
 }
 
-int console_set_photo(u32 *pixels)
+int console_set_wallpaper(u32 scene, u32 *pixels)
 {
 	unsigned long flags = arch_irq_save();
 	u32 *old = photo;
 
 	/* The wallpaper being drawn may be reading the photo: not now. */
-	if (!desktop_on || !wall.pixels || wall_busy) {
-		bool busy = wall_busy;
+	if (scene >= WALLPAPER_SCENES || !desktop_on || !wall.pixels || wall_busy) {
+		bool busy = wall_busy && scene < WALLPAPER_SCENES;
 
 		arch_irq_restore(flags);
 		return busy ? CONSOLE_PHOTO_BUSY : CONSOLE_PHOTO_NO_DESKTOP;
 	}
 	photo = pixels;
+	wall_scene = scene;
 	wall_stale = true;
 	arch_irq_restore(flags);
 	kfree(old);
@@ -910,10 +912,10 @@ static void scene_still(void)
 
 	if (!scene_drawn || !wall.pixels)
 		return;
-	n = wallpaper_changes(wall.width, wall.height, wall_dark,
+	n = wallpaper_changes(wall.width, wall.height, WALLPAPER_LOOK(wall_scene, wall_dark),
 			      (scene_frame + WALLPAPER_FRAMES - 1) % WALLPAPER_FRAMES, parts);
 	for (u32 i = 0; i < n; i++)
-		(void)wallpaper_draw_rect(&wall, wall_dark, parts[i]);
+		(void)wallpaper_draw_rect(&wall, WALLPAPER_LOOK(wall_scene, wall_dark), parts[i]);
 	scene_drawn = false;
 }
 
@@ -950,12 +952,13 @@ static void scene_main(void *arg)
 
 		struct gfx_rect parts[WALLPAPER_CHANGES_MAX];
 		u32 frame = scene_frame, shown = 0;
-		u32 n = wallpaper_changes(wall.width, wall.height, wall_dark, frame, parts);
+		u32 look = WALLPAPER_LOOK(wall_scene, wall_dark);
+		u32 n = wallpaper_changes(wall.width, wall.height, look, frame, parts);
 
 		scene_frame = (frame + 1) % WALLPAPER_FRAMES;
 		scene_drawn = true;
 		for (u32 i = 0; i < n; i++) {
-			(void)wallpaper_draw_frame(&wall, wall_dark, parts[i], frame);
+			(void)wallpaper_draw_frame(&wall, look, parts[i], frame);
 			if (!scene_hidden(parts[i])) {
 				wm_damaged(NULL, parts[i]);
 				shown++;

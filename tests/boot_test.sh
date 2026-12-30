@@ -153,6 +153,9 @@
 #          window covers, at least one must differ from the still wallpaper (each is
 #          unseen for one frame of its cycle, never two at once), and pixels just outside
 #          their squares must be the still wallpaper
+#   aurora (pc only) wallpaper aurora, then the dark look with motion off: the screen
+#          dump must show the northern lights' night (curtains, sky and mountains) right
+#          of the console's window exactly as the host draws it
 #   clouds (pc only) the light desktop's living wallpaper: on the clouds' rows right of
 #          the console's window, some point must differ from the still sky (the host test
 #          checks that this holds at every frame), and the sky above the clouds' band
@@ -206,7 +209,7 @@ after_missing() {
     done
 }
 
-RUNS=${RUNS:-"virt virt-el2 rpi4 virt-fault rpi4-fault virt-abort rpi4-abort virt-irq rpi4-irq virt-timer rpi4-timer virt-pmm rpi4-pmm virt-rodata rpi4-rodata virt-nx rpi4-nx virt-null rpi4-null virt-heap rpi4-heap virt-thread rpi4-thread virt-sched rpi4-sched virt-user rpi4-user virt-disk rpi4-disk virt-keyboard virt-keyburst virt-shell virt-settings virt-badsettings virt-desktop virt-appwin virt-fonts virt-pci virt-nvme virt-usbkbd virt-usbtablet virt-sata virt-vconsole virt-xhciacpi pc pc-basecpu pc-fullhd pc-pci pc-fault pc-stack pc-pmm pc-rodata pc-nx pc-null pc-guard pc-irq pc-timer pc-ioapic pc-keyboard pc-disk pc-user pc-shell pc-desktop pc-appearance pc-daytime pc-windows pc-appwin pc-permission pc-photo pc-scene pc-clouds pc-still pc-stillday pc-fonts pc-appinput pc-terminal pc-dock pc-dockset pc-poweroff pc-reboot pc-nvme pc-usb pc-usbkbd pc-usbmouse pc-usbtablet pc-usbstick pc-usbboot pc-virtio pc-virtkbd pc-image pc-vhd pc-badsig pc-nosig pc-otherkey virt-uefi virt-uefiimage virt-uefidt virt-uefibad virt-uefigic3 virt-uefipci virt-uefiboot virt-uefihvf virt-uefisata virt-gic3 virt-irqgic3 virt-smash rpi4-smash pc-smash virt-heapsmash rpi4-heapsmash pc-heapsmash virt-kstack rpi4-kstack pc-kstack"}
+RUNS=${RUNS:-"virt virt-el2 rpi4 virt-fault rpi4-fault virt-abort rpi4-abort virt-irq rpi4-irq virt-timer rpi4-timer virt-pmm rpi4-pmm virt-rodata rpi4-rodata virt-nx rpi4-nx virt-null rpi4-null virt-heap rpi4-heap virt-thread rpi4-thread virt-sched rpi4-sched virt-user rpi4-user virt-disk rpi4-disk virt-keyboard virt-keyburst virt-shell virt-settings virt-badsettings virt-desktop virt-appwin virt-fonts virt-pci virt-nvme virt-usbkbd virt-usbtablet virt-sata virt-vconsole virt-xhciacpi pc pc-basecpu pc-fullhd pc-pci pc-fault pc-stack pc-pmm pc-rodata pc-nx pc-null pc-guard pc-irq pc-timer pc-ioapic pc-keyboard pc-disk pc-user pc-shell pc-desktop pc-appearance pc-daytime pc-windows pc-appwin pc-permission pc-photo pc-aurora pc-scene pc-clouds pc-still pc-stillday pc-fonts pc-appinput pc-terminal pc-dock pc-dockset pc-poweroff pc-reboot pc-nvme pc-usb pc-usbkbd pc-usbmouse pc-usbtablet pc-usbstick pc-usbboot pc-virtio pc-virtkbd pc-image pc-vhd pc-badsig pc-nosig pc-otherkey virt-uefi virt-uefiimage virt-uefidt virt-uefibad virt-uefigic3 virt-uefipci virt-uefiboot virt-uefihvf virt-uefisata virt-gic3 virt-irqgic3 virt-smash rpi4-smash pc-smash virt-heapsmash rpi4-heapsmash pc-heapsmash virt-kstack rpi4-kstack pc-kstack"}
 LOG_DIR=build/test
 MAKE=${MAKE:-make}
 QEMU_X86=${QEMU_X86:-qemu-system-x86_64}
@@ -1670,6 +1673,20 @@ for run in $RUNS; do
         screen_pixels="any:972,112!=$(wall 1280 800 dark 972 112);1126,80!=$(wall 1280 800 dark 1126 80);1075,264!=$(wall 1280 800 dark 1075 264)
             976,112=$(wall 1280 800 dark 976 112) 1126,84=$(wall 1280 800 dark 1126 84)
             1071,264=$(wall 1280 800 dark 1071 264) 1075,260=$(wall 1280 800 dark 1075 260)"
+        timeout=$((timeout + 10))
+        ;;
+    aurora)
+        # pc only: still (motion off), so the pixels are the host's drawing exactly.
+        type_when="$SHELL_PROMPT"
+        pointer_steps="key:desktop%0a wait:2 key:wallpaper%20aurora%0a wait:3
+            key:appearance%20mode%20dark%20motion%20off%0a wait:3"
+        expect=$(printf '%s\n' "$expect" "$(first_program_expect pc)" \
+            "Desktop: the console is in a window, 66x32 characters" \
+            "wallpaper: aurora, drawn by Wyrm OS (a day and a night look)" \
+            "Appearance: mode dark, accent blue, corners round, font sans, glass 80, motion off")
+        screen_pixels="1100,300=$(wall 1280 800 dark 1100 300 aurora)
+            1180,330=$(wall 1280 800 dark 1180 330 aurora) 1270,120=$(wall 1280 800 dark 1270 120 aurora)
+            1100,650=$(wall 1280 800 dark 1100 650 aurora) 1000,400=$(wall 1280 800 dark 1000 400 aurora)"
         timeout=$((timeout + 10))
         ;;
     clouds)

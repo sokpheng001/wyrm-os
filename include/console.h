@@ -153,12 +153,13 @@ bool console_look_dark(void);
 bool console_photo_size(u32 *w, u32 *h);
 
 /* Show pixels (the size console_photo_size gave, kmalloc'd; the console keeps and frees
- * them) as the wallpaper in both looks, or the drawn wallpaper again for NULL. Returns
- * 0, or CONSOLE_PHOTO_BUSY (the wallpaper is being drawn: try again; pixels stay the
- * caller's) or CONSOLE_PHOTO_NO_DESKTOP (likewise). */
+ * them) as the wallpaper in both looks, or for NULL the drawn scene (WALLPAPER_HILLS,
+ * WALLPAPER_AURORA: include/lib/wallpaper.h). Returns 0, or CONSOLE_PHOTO_BUSY (the
+ * wallpaper is being drawn: try again; pixels stay the caller's) or
+ * CONSOLE_PHOTO_NO_DESKTOP (likewise, also for a scene past the last). */
 #define CONSOLE_PHOTO_BUSY	 (-1)
 #define CONSOLE_PHOTO_NO_DESKTOP (-2)
-int console_set_photo(u32 *pixels);
+int console_set_wallpaper(u32 scene, u32 *pixels);
 
 /* The time zone, minutes east of UTC (0 at boot), used for the local time: setting it
  * (false if outside CLOCK_ZONE_MIN..CLOCK_ZONE_MAX) redraws a desktop that follows the

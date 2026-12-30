@@ -9,7 +9,8 @@
  * towards the horizon, the near hills must cover the bottom row, the sun and moon must sit
  * where they belong with smooth edges, the night must be darker and have stars; bad sizes
  * are refused. Usage: wallpaper_test [day.ppm night.ppm] (pictures to look at), or
- * wallpaper_test --pixel W H light|dark X Y (prints one pixel as rrggbb, for the boot test),
+ * wallpaper_test --pixel W H light|dark X Y [aurora] (prints one pixel as rrggbb, for the
+ * boot test; the hills unless aurora is given),
  * or wallpaper_test --glass W H light|dark X Y fill|edge [CLEAR] (the same for the desktop's
  * glass, at a clearness, by default the default).
  */
@@ -26,8 +27,10 @@
 #define MAXH  802
 
 /* The pictures' fingerprints (see test_scene). */
-#define DAY_HASH   0xa5547a44u
-#define NIGHT_HASH 0x7c97bf6fu
+#define DAY_HASH	  0xa5547a44u
+#define NIGHT_HASH	  0x7c97bf6fu
+#define AURORA_DAY_HASH	  0x2e0a649fu
+#define AURORA_NIGHT_HASH 0x2248c77du
 
 static int failures;
 static u32 pix[(MAXW + 3) * (MAXH + 2)];
@@ -46,7 +49,7 @@ static u32 lum(u32 c)
 }
 
 /* Draw w x h with stride w + 3 and a guard row below; check against wallpaper_pixel. */
-static void whole(u32 w, u32 h, bool dark)
+static void whole(u32 w, u32 h, u32 look)
 {
 	u32 stride = w + 3;
 
@@ -54,19 +57,19 @@ static void whole(u32 w, u32 h, bool dark)
 		pix[i] = GUARD;
 	struct gfx_surface s = {pix, w, h, stride};
 
-	check(wallpaper_draw(&s, dark), "a good size refused");
+	check(wallpaper_draw(&s, look), "a good size refused");
 	bool same = true, guard = true;
 	for (u32 y = 0; y <= h; y++)
 		for (u32 x = 0; x < stride; x++) {
 			u32 p = pix[(usize)y * stride + x];
 
 			if (y < h && x < w)
-				same &= p == wallpaper_pixel(w, h, dark, x, y) && (p >> 24) == 0;
+				same &= p == wallpaper_pixel(w, h, look, x, y) && (p >> 24) == 0;
 			else
 				guard &= p == GUARD;
 		}
 	if (!same || !guard)
-		printf("wallpaper_test: %ux%u %s: %s\n", w, h, dark ? "dark" : "light",
+		printf("wallpaper_test: %ux%u look %u: %s\n", w, h, look,
 		       !same ? "differs from wallpaper_pixel" : "wrote outside the surface");
 	failures += !same + !guard;
 }
@@ -76,10 +79,9 @@ static void test_sizes(void)
 	static const u32 sizes[][2] = {{1, 1},	   {2, 1},	{1, 3},	      {7, 5},	{160, 90},
 				       {641, 479}, {1280, 800}, {MAXW, MAXH}, {3, 800}, {1280, 2}};
 
-	for (usize i = 0; i < sizeof(sizes) / sizeof(sizes[0]); i++) {
-		whole(sizes[i][0], sizes[i][1], false);
-		whole(sizes[i][0], sizes[i][1], true);
-	}
+	for (usize i = 0; i < sizeof(sizes) / sizeof(sizes[0]); i++)
+		for (u32 look = 0; look < WALLPAPER_SCENES * 2; look++)
+			whole(sizes[i][0], sizes[i][1], look);
 }
 
 static void test_scene(void)
@@ -169,20 +171,48 @@ static void test_scene(void)
 
 	/* The exact picture (FNV-1a over a small picture of each look): a change to the
 	 * scene must be meant, and these numbers updated with it. */
-	for (int d = 0; d < 2; d++) {
+	static const u32 hashes[WALLPAPER_SCENES * 2] = {DAY_HASH, NIGHT_HASH, AURORA_DAY_HASH,
+							 AURORA_NIGHT_HASH};
+
+	for (u32 look = 0; look < WALLPAPER_SCENES * 2; look++) {
 		u32 hash = 2166136261u;
 
 		for (u32 y = 0; y < 90; y++)
 			for (u32 x = 0; x < 160; x++) {
-				hash ^= wallpaper_pixel(160, 90, d, x, y);
+				hash ^= wallpaper_pixel(160, 90, look, x, y);
 				hash *= 16777619u;
 			}
-		if (hash != (d ? NIGHT_HASH : DAY_HASH)) {
-			printf("wallpaper_test: the %s picture changed (hash %08x)\n",
-			       d ? "night" : "day", hash);
+		if (hash != hashes[look]) {
+			printf("wallpaper_test: the picture of look %u changed (hash %08x)\n", look,
+			       hash);
 			failures++;
 		}
 	}
+
+	/* The northern lights: at night green curtains over the sky (a pixel where green
+	 * leads by far, above the mountains), none in the hills' night or by day; the
+	 * scene's own mountains cover the bottom row. */
+	u32 green[WALLPAPER_SCENES * 2] = {0};
+
+	for (u32 look = 0; look < WALLPAPER_SCENES * 2; look++)
+		for (u32 y = 0; y < h * 55 / 100; y++)
+			for (u32 x = 0; x < w; x += 4) {
+				u32 c = wallpaper_pixel(w, h, look, x, y);
+				u32 r = c >> 16, g = c >> 8 & 0xffu, b = c & 0xffu;
+
+				green[look] += g > r + 40 && g > b;
+			}
+	check(green[WALLPAPER_LOOK(WALLPAPER_AURORA, true)] > 2000, "no northern lights at night");
+	check(green[0] == 0 && green[1] == 0 && green[WALLPAPER_LOOK(WALLPAPER_AURORA, false)] == 0,
+	      "green curtains where there should be none");
+	check(wallpaper_pixel(w, h, WALLPAPER_LOOK(WALLPAPER_AURORA, true), 9, h - 1) ==
+		      0x080e1cu &&
+		  wallpaper_pixel(w, h, WALLPAPER_LOOK(WALLPAPER_AURORA, false), 9, h - 1) ==
+		      0x3c5575u,
+	      "the mountains do not cover the bottom row");
+	check(wallpaper_scene_name(WALLPAPER_HILLS) && wallpaper_scene_name(WALLPAPER_AURORA) &&
+		  !wallpaper_scene_name(WALLPAPER_SCENES),
+	      "the scenes' names");
 }
 
 static void test_refusals(void)
@@ -224,33 +254,34 @@ static void test_refusals(void)
  */
 static u32 still[(MAXW + 3) * (MAXH + 2)], full[(MAXW + 3) * (MAXH + 2)];
 
-static void draw_whole(u32 *to, u32 w, u32 h, bool dark, u32 frame)
+static void draw_whole(u32 *to, u32 w, u32 h, u32 look, u32 frame)
 {
 	struct gfx_surface s = {to, w, h, w + 3};
 
-	(void)wallpaper_draw_frame(&s, dark, (struct gfx_rect){0, 0, (s32)w, (s32)h}, frame);
+	(void)wallpaper_draw_frame(&s, look, (struct gfx_rect){0, 0, (s32)w, (s32)h}, frame);
 }
 
-static void living_at(u32 w, u32 h, bool dark)
+static void living_at(u32 w, u32 h, u32 look)
 {
+	bool dark = look & 1u;
 	static const u32 frames[] = {4798, 4799, 0, 1, 2, 31, 32, 33, 1199, 1200, 2400, 3600};
 	const u32 stride = w + 3;
 	struct gfx_surface s = {pix, w, h, stride};
 	struct gfx_surface st = {still, w, h, stride};
 	bool inside = true, mends = true, kept = true, band = true, lighter = true;
 
-	(void)wallpaper_draw(&st, dark);
+	(void)wallpaper_draw(&st, look);
 	for (usize i = 0; i < (usize)stride * (h + 1); i++)
 		pix[i] = full[i] = GUARD;
-	draw_whole(pix, w, h, dark, frames[0]);
+	draw_whole(pix, w, h, look, frames[0]);
 	for (usize f = 1; f < sizeof(frames) / sizeof(frames[0]); f++) {
 		struct gfx_rect parts[WALLPAPER_CHANGES_MAX];
 		u32 frame = frames[f];
 
 		if (frame != frames[f - 1] + 1 && !(frame == 0 && frames[f - 1] == 4799))
-			draw_whole(pix, w, h, dark, frame - 1); /* a jump: start from frame - 1 */
+			draw_whole(pix, w, h, look, frame - 1); /* a jump: start from frame - 1 */
 
-		u32 n = wallpaper_changes(w, h, dark, frame, parts);
+		u32 n = wallpaper_changes(w, h, look, frame, parts);
 
 		kept &= n <= WALLPAPER_CHANGES_MAX &&
 			(w < 64 || n == (dark ? 12u : 3u) || (!dark && n >= 1));
@@ -267,7 +298,7 @@ static void living_at(u32 w, u32 h, bool dark)
 			if (w >= 64 && !dark)
 				band &= (u64)r.y * 1000 >= (u64)h * 195 &&
 					(u64)(r.y + r.h) * 1000 <= (u64)h * 445;
-			(void)wallpaper_draw_frame(&s, dark, r, frame);
+			(void)wallpaper_draw_frame(&s, look, r, frame);
 		}
 		for (u32 y = 0; y <= h; y++)
 			for (u32 x = 0; x < stride; x++) {
@@ -292,7 +323,7 @@ static void living_at(u32 w, u32 h, bool dark)
 
 				band &= pix[top] == still[top] && pix[bottom] == still[bottom];
 			}
-		draw_whole(full, w, h, dark, frame);
+		draw_whole(full, w, h, look, frame);
 		for (usize i = 0; i < (usize)stride * (h + 1); i++) {
 			mends &= pix[i] == full[i];
 			if (!dark && full[i] != still[i] && full[i] != GUARD)
@@ -318,13 +349,13 @@ static u32 living_pixel(u32 w, u32 h, bool dark, u32 x, u32 y, u32 frame)
 
 static void test_living(void)
 {
-	living_at(1280, 800, true);
-	living_at(1280, 800, false);
-	living_at(641, 399, true);
-	living_at(641, 399, false);
-	living_at(7, 5, false);
-	living_at(1, 1, true);
-	living_at(1, 1, false);
+	for (u32 look = 0; look < WALLPAPER_SCENES * 2; look++) {
+		living_at(1280, 800, look);
+		living_at(641, 399, look);
+	}
+	living_at(7, 5, 0);
+	living_at(1, 1, 1);
+	living_at(1, 1, 0);
 
 	/* Stars: star k (centre at its thousandths) unseen at the ends of its cycle, bright in
 	 * the middle; frames repeat after WALLPAPER_FRAMES. */
@@ -478,10 +509,14 @@ int main(int argc, char **argv)
 {
 	if ((argc == 8 || argc == 9) && strcmp(argv[1], "--glass") == 0)
 		return glass_pixel(argv);
-	if (argc == 7 && strcmp(argv[1], "--pixel") == 0) {
-		printf("%06x\n", wallpaper_pixel((u32)atoi(argv[2]), (u32)atoi(argv[3]),
-						 strcmp(argv[4], "dark") == 0, (u32)atoi(argv[5]),
-						 (u32)atoi(argv[6])));
+	if ((argc == 7 || argc == 8) && strcmp(argv[1], "--pixel") == 0) {
+		u32 scene = argc == 8 && strcmp(argv[7], "aurora") == 0 ? WALLPAPER_AURORA
+									: WALLPAPER_HILLS;
+
+		printf("%06x\n",
+		       wallpaper_pixel((u32)atoi(argv[2]), (u32)atoi(argv[3]),
+				       WALLPAPER_LOOK(scene, strcmp(argv[4], "dark") == 0),
+				       (u32)atoi(argv[5]), (u32)atoi(argv[6])));
 		return 0;
 	}
 	test_sizes();
