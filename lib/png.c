@@ -123,6 +123,9 @@ static int walk(const u8 *data, usize len, struct png_info *info, usize *idat_to
 	return PNG_OK;
 }
 
+#define TABLES_ALIGN 8u
+#define TABLES_ROOM  (sizeof(struct inflate_work) + TABLES_ALIGN)
+
 int png_info(const u8 *data, usize len, struct png_info *info)
 {
 	usize idat = 0;
@@ -130,8 +133,10 @@ int png_info(const u8 *data, usize len, struct png_info *info)
 
 	if (r != PNG_OK)
 		return r;
-	/* The IDATs joined, then the rows: a filter byte and width * channels bytes each. */
-	info->work = idat + (usize)info->height * (1 + (usize)info->width * info->channels);
+	/* The decompressor's tables (and room to align them), the IDATs joined, then the
+	 * rows: a filter byte and width * channels bytes each. */
+	info->work =
+	    TABLES_ROOM + idat + (usize)info->height * (1 + (usize)info->width * info->channels);
 	return PNG_OK;
 }
 
@@ -169,12 +174,15 @@ int png_decode(const u8 *data, usize len, u32 bg, u32 *pixels, usize max_pixels,
 	if (r != PNG_OK)
 		return r;
 	usize w = info->width, h = info->height, ch = info->channels, stride = w * ch;
-	usize raw_len = h * (1 + stride), idat = info->work - raw_len, got = 0, at = 8;
+	usize raw_len = h * (1 + stride), idat = info->work - TABLES_ROOM - raw_len, got = 0;
+	usize at = 8;
 
 	if (!pixels || !work || max_pixels / h < w || work_cap < info->work)
 		return PNG_TOO_BIG;
-	/* The IDATs joined into work (walk checked every chunk). */
-	u8 *z = work, *raw = work + idat;
+	/* The tables first, aligned; then the IDATs joined (walk checked every chunk). */
+	usize pad = (TABLES_ALIGN - (usize)((uptr)work % TABLES_ALIGN)) % TABLES_ALIGN;
+	struct inflate_work *tables = (struct inflate_work *)(void *)(work + pad);
+	u8 *z = work + TABLES_ROOM, *raw = z + idat;
 	usize zn = 0;
 
 	for (;;) {
@@ -188,7 +196,8 @@ int png_decode(const u8 *data, usize len, u32 bg, u32 *pixels, usize max_pixels,
 			break;
 		at += 12 + (usize)n;
 	}
-	if (inflate_zlib(z, zn, raw, raw_len, &got, NULL) != INFLATE_OK || got != raw_len)
+	if (inflate_zlib_work(tables, z, zn, raw, raw_len, &got, NULL) != INFLATE_OK ||
+	    got != raw_len)
 		return PNG_BAD;
 	/* Undo the filters row by row (9.2); the bytes left of the first pixel and above
 	 * the first row count as 0. */

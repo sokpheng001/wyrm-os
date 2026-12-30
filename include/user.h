@@ -40,7 +40,7 @@
 #define USER_IN_BASE	  (USER_BASE + 0x10000000ul) /* 256 MB in */
 #define USER_OUT_BASE	  (USER_BASE + 0x20000000ul) /* 512 MB in */
 #define USER_IN_MAX	  (4ul << 20)		     /* largest input area: 4 MB */
-#define USER_OUT_MAX	  (1ul << 20)		     /* largest output area: 1 MB */
+#define USER_OUT_MAX	  (80ul << 20)		     /* largest output area: 80 MB */
 
 /*
  * A program's input and output areas (user_spawn_io): in_len bytes copied from in into

@@ -74,6 +74,10 @@ Programs:
   reads the TrueType or OpenType file in its input area and writes the outlines of the
   characters its argument names (first in the low 32 bits, count in the high 32) into its
   output area as `include/lib/fontout.h` describes, for the kernel to check.
+- `c/pngrd.c` (`PNGRD.BIN`, both architectures): the photo reader, run with no permissions:
+  with argument 0 answers the size of the PNG file in its input area and the work room a
+  second run needs; with the screen's size (`PHOTO_ARG`) decodes the file, scales it to
+  cover the screen and answers the pixels, as `include/lib/photo.h` describes.
 - `c/iotest.c` (`IOTEST.BIN`, both architectures): checks the input and output areas for
   the user-mode self-test (copies the input XOR 0xa5 into the output; with other arguments
   writes where it must not, or looks for areas it was not given).

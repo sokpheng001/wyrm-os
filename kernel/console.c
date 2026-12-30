@@ -103,6 +103,10 @@ static struct gfx_surface desk;
 static struct gfx_surface wall;
 static bool wall_dark;
 static bool wall_busy; /* wall_follow is drawing */
+/* A photo from the disk (console_set_photo), the screen's size, shown instead of the
+ * drawn wallpaper in both looks; wall_stale asks wall_follow to show a new choice. */
+static u32 *photo;
+static bool wall_stale;
 /* The wallpaper blurred once for glass (lib/glass.c), redrawn with it; and the blur's
  * working space. */
 #define DESKTOP_BLUR 16 /* blur radius in pixels: close to a Gaussian of sigma 16.5 */
@@ -750,8 +754,12 @@ static void apply_look(void)
  * Interrupts on: this takes a while. True if the wallpaper was drawn. */
 static bool draw_walls(bool dark)
 {
-	if (!wallpaper_draw(&wall, dark))
+	if (photo) {
+		for (usize i = 0; i < (usize)wall.width * wall.height; i++)
+			wall.pixels[i] = photo[i];
+	} else if (!wallpaper_draw(&wall, dark)) {
 		return false;
+	}
 	if (blurred.pixels) {
 		for (usize i = 0; i < (usize)wall.width * wall.height; i++)
 			blurred.pixels[i] = wall.pixels[i];
@@ -780,11 +788,12 @@ static void wall_follow(void)
 		/* One drawing at a time (the shell and the look thread may both ask): the one
 		 * drawing checks again when it is done, so a change meanwhile is not lost. */
 		if (!desktop_on || !wall.pixels || wall_busy ||
-		    (wm.wallpaper && wall_dark == t.dark)) {
+		    (wm.wallpaper && !wall_stale && (photo || wall_dark == t.dark))) {
 			arch_irq_restore(flags);
 			return;
 		}
 		wall_busy = true;
+		wall_stale = false;
 		wm.wallpaper = NULL;
 		wm.glass = NULL;
 		arch_irq_restore(flags);
@@ -804,6 +813,35 @@ static void wall_follow(void)
 		if (!ok)
 			return;
 	}
+}
+
+bool console_photo_size(u32 *w, u32 *h)
+{
+	if (!desktop_on || !wall.pixels)
+		return false;
+	*w = wall.width;
+	*h = wall.height;
+	return true;
+}
+
+int console_set_photo(u32 *pixels)
+{
+	unsigned long flags = arch_irq_save();
+	u32 *old = photo;
+
+	/* The wallpaper being drawn may be reading the photo: not now. */
+	if (!desktop_on || !wall.pixels || wall_busy) {
+		bool busy = wall_busy;
+
+		arch_irq_restore(flags);
+		return busy ? CONSOLE_PHOTO_BUSY : CONSOLE_PHOTO_NO_DESKTOP;
+	}
+	photo = pixels;
+	wall_stale = true;
+	arch_irq_restore(flags);
+	kfree(old);
+	wall_follow();
+	return 0;
 }
 
 bool console_look_dark(void)

@@ -63,19 +63,18 @@ static u32 take(struct bits *b, u32 n)
 	return v;
 }
 
-/* A canonical Huffman code: how many codes of each length, and the symbols in code
- * order (by length, then by symbol). */
-struct huff {
-	u16 count[MAX_BITS + 1];
-	u16 symbol[LITLEN_CODES];
-};
+/* A canonical Huffman code (struct inflate_huff): how many codes of each length, and
+ * the symbols in code order (by length, then by symbol). */
+_Static_assert(INFLATE_MAX_BITS == MAX_BITS, "code lengths");
+_Static_assert(INFLATE_SYMBOLS == LITLEN_CODES, "literal/length alphabet");
+_Static_assert(INFLATE_LENGTHS == LITLEN_CODES + DIST_CODES, "both alphabets");
 
 /*
  * Build h from the code lengths of n symbols (0: not used). False if the lengths ask
  * for more codes than there are (over-subscribed). An incomplete code is taken (RFC
  * 1951 allows one distance code of one bit); decoding a code it lacks fails.
  */
-static bool build(struct huff *h, const u8 *lengths, u32 n)
+static bool build(struct inflate_huff *h, const u8 *lengths, u32 n)
 {
 	u16 next[MAX_BITS + 1];
 	s32 left = 1;
@@ -99,7 +98,7 @@ static bool build(struct huff *h, const u8 *lengths, u32 n)
 }
 
 /* The next symbol in code h, or -1 (no such code, or the input ended). */
-static int decode(struct bits *b, const struct huff *h)
+static int decode(struct bits *b, const struct inflate_huff *h)
 {
 	u32 code = 0, first = 0, index = 0;
 
@@ -146,7 +145,8 @@ static int stored(struct bits *b, struct out *o)
 }
 
 /* The symbols of a Huffman block, up to its end (3.2.5). */
-static int codes(struct bits *b, struct out *o, const struct huff *lit, const struct huff *dist)
+static int codes(struct bits *b, struct out *o, const struct inflate_huff *lit,
+		 const struct inflate_huff *dist)
 {
 	for (;;) {
 		int s = decode(b, lit);
@@ -187,9 +187,8 @@ static int codes(struct bits *b, struct out *o, const struct huff *lit, const st
 }
 
 /* The fixed codes (3.2.6). */
-static void fixed(struct huff *lit, struct huff *dist)
+static void fixed(struct inflate_huff *lit, struct inflate_huff *dist, u8 *l)
 {
-	u8 l[LITLEN_CODES];
 	u32 s = 0;
 
 	for (; s < 144; s++)
@@ -207,10 +206,10 @@ static void fixed(struct huff *lit, struct huff *dist)
 }
 
 /* The code lengths of a dynamic block's two codes (3.2.7), then the codes. */
-static int dynamic(struct bits *b, struct huff *lit, struct huff *dist)
+static int dynamic(struct bits *b, struct inflate_work *w)
 {
-	u8 l[LITLEN_CODES + DIST_CODES];
-	struct huff clen;
+	u8 *l = w->lengths;
+	struct inflate_huff *lit = &w->lit, *dist = &w->dist, *clen = &w->clen;
 	u32 nlit = take(b, 5) + 257, ndist = take(b, 5) + 1, nclen = take(b, 4) + 4;
 
 	if (b->short_)
@@ -221,10 +220,10 @@ static int dynamic(struct bits *b, struct huff *lit, struct huff *dist)
 		l[clen_order[i]] = i < nclen ? (u8)take(b, 3) : 0;
 	if (b->short_)
 		return INFLATE_SHORT;
-	if (!build(&clen, l, CLEN_CODES))
+	if (!build(clen, l, CLEN_CODES))
 		return INFLATE_BAD;
 	for (u32 i = 0; i < nlit + ndist;) {
-		int s = decode(b, &clen);
+		int s = decode(b, clen);
 		u32 rep, v = 0;
 
 		if (s < 0)
@@ -256,11 +255,11 @@ static int dynamic(struct bits *b, struct huff *lit, struct huff *dist)
 	return INFLATE_OK;
 }
 
-int inflate_raw(const u8 *in, usize in_len, u8 *out, usize out_cap, usize *out_len, usize *in_used)
+int inflate_raw_work(struct inflate_work *w, const u8 *in, usize in_len, u8 *out, usize out_cap,
+		     usize *out_len, usize *in_used)
 {
 	struct bits b = {in, in ? in_len : 0, 0, 0, 0, false};
 	struct out o = {out, out ? out_cap : 0, 0};
-	struct huff lit, dist;
 	u32 last = 0;
 	int r = INFLATE_OK;
 
@@ -273,12 +272,12 @@ int inflate_raw(const u8 *in, usize in_len, u8 *out, usize out_cap, usize *out_l
 		else if (type == BLOCK_STORED)
 			r = stored(&b, &o);
 		else if (type == BLOCK_FIXED) {
-			fixed(&lit, &dist);
-			r = codes(&b, &o, &lit, &dist);
+			fixed(&w->lit, &w->dist, w->lengths);
+			r = codes(&b, &o, &w->lit, &w->dist);
 		} else if (type == BLOCK_DYN) {
-			r = dynamic(&b, &lit, &dist);
+			r = dynamic(&b, w);
 			if (r == INFLATE_OK)
-				r = codes(&b, &o, &lit, &dist);
+				r = codes(&b, &o, &w->lit, &w->dist);
 		} else {
 			r = INFLATE_BAD; /* type 3 is reserved */
 		}
@@ -288,6 +287,13 @@ int inflate_raw(const u8 *in, usize in_len, u8 *out, usize out_cap, usize *out_l
 	if (in_used)
 		*in_used = b.pos - b.have / 8; /* whole bytes not yet used go back */
 	return r;
+}
+
+int inflate_raw(const u8 *in, usize in_len, u8 *out, usize out_cap, usize *out_len, usize *in_used)
+{
+	struct inflate_work w;
+
+	return inflate_raw_work(&w, in, in_len, out, out_cap, out_len, in_used);
 }
 
 u32 inflate_adler32(u32 sum, const u8 *p, usize len)
@@ -313,7 +319,8 @@ u32 inflate_adler32(u32 sum, const u8 *p, usize len)
 #define ZLIB_WINDOW_MAX	    7u /* CINFO: a 32 KiB window */
 #define ZLIB_FDICT	    0x20u
 
-int inflate_zlib(const u8 *in, usize in_len, u8 *out, usize out_cap, usize *out_len, usize *in_used)
+int inflate_zlib_work(struct inflate_work *w, const u8 *in, usize in_len, u8 *out, usize out_cap,
+		      usize *out_len, usize *in_used)
 {
 	usize got = 0, used = 0;
 
@@ -329,7 +336,7 @@ int inflate_zlib(const u8 *in, usize in_len, u8 *out, usize out_cap, usize *out_
 	if ((cmf & 0x0fu) != ZLIB_METHOD_DEFLATE || (cmf >> 4) > ZLIB_WINDOW_MAX ||
 	    (cmf * 256u + flg) % 31u != 0 || (flg & ZLIB_FDICT))
 		return INFLATE_BAD_WRAP;
-	int r = inflate_raw(in + 2, in_len - 2, out, out_cap, &got, &used);
+	int r = inflate_raw_work(w, in + 2, in_len - 2, out, out_cap, &got, &used);
 
 	if (out_len)
 		*out_len = got;
@@ -346,4 +353,11 @@ int inflate_zlib(const u8 *in, usize in_len, u8 *out, usize out_cap, usize *out_
 	if (in_used)
 		*in_used = used + 4;
 	return INFLATE_OK;
+}
+
+int inflate_zlib(const u8 *in, usize in_len, u8 *out, usize out_cap, usize *out_len, usize *in_used)
+{
+	struct inflate_work w;
+
+	return inflate_zlib_work(&w, in, in_len, out, out_cap, out_len, in_used);
 }

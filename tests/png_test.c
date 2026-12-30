@@ -49,10 +49,12 @@ static void fix_crcs(u8 *g, usize n)
 	}
 }
 
-/* Decode f with exactly the room png_info asks for (or one short). */
+/* Decode f with exactly the room png_info asks for (or one short). The work room starts
+ * at a different byte offset each call, so the decoder's tables must align themselves. */
 static int decode(const u8 *f, usize n, u32 **px, struct png_info *info, int short_work,
 		  int short_px)
 {
+	static usize calls;
 	int r = png_info(f, n, info);
 
 	if (r != PNG_OK)
@@ -60,10 +62,10 @@ static int decode(const u8 *f, usize n, u32 **px, struct png_info *info, int sho
 	usize np = (usize)info->width * info->height;
 
 	*px = malloc(np * 4 + 4);
-	u8 *work = malloc(info->work + 1);
+	u8 *work = malloc(info->work + 8);
 
-	r = png_decode(f, n, BG, *px, np - (usize)short_px, work, info->work - (usize)short_work,
-		       info);
+	r = png_decode(f, n, BG, *px, np - (usize)short_px, work + calls++ % 8,
+		       info->work - (usize)short_work, info);
 	free(work);
 	return r;
 }

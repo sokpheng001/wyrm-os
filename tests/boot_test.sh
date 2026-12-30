@@ -145,6 +145,10 @@
 #          shell, and the screen dump must show the windows where they were moved
 #   fonts  the normal kernel (virt, pc): SANS.TTF added through the font reader and its
 #          sample drawn on the desktop exactly as the host draws it
+#   photo  (pc only) wallpaper PHOTO.PNG: refused before the desktop, for a missing file
+#          and for a file that is not a PNG; then read and scaled by PNGRD.BIN (no
+#          permissions), given back with wallpaper default, read again and kept when
+#          the look turns dark: the screen dump shows the photo's four quarters
 #   appwin the normal kernel (virt, pc): on the desktop, WINDOW.BIN without -w must be
 #          refused the windows permission; with -w it opens a window and draws in it,
 #          the kernel closes the window when the program ends, and the screen dump
@@ -190,7 +194,7 @@ after_missing() {
     done
 }
 
-RUNS=${RUNS:-"virt virt-el2 rpi4 virt-fault rpi4-fault virt-abort rpi4-abort virt-irq rpi4-irq virt-timer rpi4-timer virt-pmm rpi4-pmm virt-rodata rpi4-rodata virt-nx rpi4-nx virt-null rpi4-null virt-heap rpi4-heap virt-thread rpi4-thread virt-sched rpi4-sched virt-user rpi4-user virt-disk rpi4-disk virt-keyboard virt-keyburst virt-shell virt-settings virt-badsettings virt-desktop virt-appwin virt-fonts virt-pci virt-nvme virt-usbkbd virt-usbtablet virt-sata virt-vconsole virt-xhciacpi pc pc-basecpu pc-fullhd pc-pci pc-fault pc-stack pc-pmm pc-rodata pc-nx pc-null pc-guard pc-irq pc-timer pc-ioapic pc-keyboard pc-disk pc-user pc-shell pc-desktop pc-appearance pc-daytime pc-windows pc-appwin pc-permission pc-fonts pc-appinput pc-terminal pc-dock pc-dockset pc-poweroff pc-reboot pc-nvme pc-usb pc-usbkbd pc-usbmouse pc-usbtablet pc-usbstick pc-usbboot pc-virtio pc-virtkbd pc-image pc-vhd pc-badsig pc-nosig pc-otherkey virt-uefi virt-uefiimage virt-uefidt virt-uefibad virt-uefigic3 virt-uefipci virt-uefiboot virt-uefihvf virt-uefisata virt-gic3 virt-irqgic3 virt-smash rpi4-smash pc-smash virt-heapsmash rpi4-heapsmash pc-heapsmash virt-kstack rpi4-kstack pc-kstack"}
+RUNS=${RUNS:-"virt virt-el2 rpi4 virt-fault rpi4-fault virt-abort rpi4-abort virt-irq rpi4-irq virt-timer rpi4-timer virt-pmm rpi4-pmm virt-rodata rpi4-rodata virt-nx rpi4-nx virt-null rpi4-null virt-heap rpi4-heap virt-thread rpi4-thread virt-sched rpi4-sched virt-user rpi4-user virt-disk rpi4-disk virt-keyboard virt-keyburst virt-shell virt-settings virt-badsettings virt-desktop virt-appwin virt-fonts virt-pci virt-nvme virt-usbkbd virt-usbtablet virt-sata virt-vconsole virt-xhciacpi pc pc-basecpu pc-fullhd pc-pci pc-fault pc-stack pc-pmm pc-rodata pc-nx pc-null pc-guard pc-irq pc-timer pc-ioapic pc-keyboard pc-disk pc-user pc-shell pc-desktop pc-appearance pc-daytime pc-windows pc-appwin pc-permission pc-photo pc-fonts pc-appinput pc-terminal pc-dock pc-dockset pc-poweroff pc-reboot pc-nvme pc-usb pc-usbkbd pc-usbmouse pc-usbtablet pc-usbstick pc-usbboot pc-virtio pc-virtkbd pc-image pc-vhd pc-badsig pc-nosig pc-otherkey virt-uefi virt-uefiimage virt-uefidt virt-uefibad virt-uefigic3 virt-uefipci virt-uefiboot virt-uefihvf virt-uefisata virt-gic3 virt-irqgic3 virt-smash rpi4-smash pc-smash virt-heapsmash rpi4-heapsmash pc-heapsmash virt-kstack rpi4-kstack pc-kstack"}
 LOG_DIR=build/test
 MAKE=${MAKE:-make}
 QEMU_X86=${QEMU_X86:-qemu-system-x86_64}
@@ -1382,7 +1386,7 @@ for run in $RUNS; do
         expect=$(printf '%s\n' "$expect" "$(first_program_expect "$board")" \
             "${SHELL_PROMPT}date" "2026-12-22 21:45:" "UTC" \
             "${SHELL_PROMPT}version" "$BANNER" \
-            "$(ls_line CONTROL.TXT)" "$(ls_line HELLO.TXT)" "$(ls_line NOTES.TXT)" "10 files" \
+            "$(ls_line CONTROL.TXT)" "$(ls_line HELLO.TXT)" "$(ls_line NOTES.TXT)" "12 files" \
             "Hello from the Wyrm OS test disk!" \
             "A file with terminal control bytes: ?[2J? must reach the screen as ?[2J?." \
             "[HELLO.BIN exited with code 42]" \
@@ -1616,6 +1620,31 @@ for run in $RUNS; do
         screen_pixels="$((wx + 300)),125=$(glass $sw $sh_ light $((wx + 300)) 125 fill) $((cx + 4)),$((cy + 4))=ffffff
             $((cx + 630)),$((cy + 190))=ffffff
             $((sw - 6)),400=$(wall $sw $sh_ light $((sw - 6)) 400)"
+        timeout=$((timeout + 20))
+        ;;
+    photo)
+        # pc only: the test disk's PHOTO.PNG (tools/mkphoto.py, 320x200) covers the
+        # 1280x800 screen at exactly four times its size, so away from the middle lines
+        # each quarter is one colour: red, green, blue, and orange at half alpha over
+        # black. The edges at 6 and 1274 are clear of the console's window, the bar and
+        # the dock. A dark look must keep the photo (it is shown in both looks).
+        type_when="$SHELL_PROMPT"
+        pointer_steps="key:wallpaper%20PHOTO.PNG%0a wait:1 key:desktop%0a wait:2
+            key:wallpaper%20NOPE.PNG%0a wait:1 key:wallpaper%20HELLO.TXT%0a wait:2
+            key:wallpaper%20PHOTO.PNG%0a wait:3 key:wallpaper%20default%0a wait:3
+            key:wallpaper%20PHOTO.PNG%0a wait:3 key:appearance%20mode%20dark%0a wait:3"
+        expect=$(printf '%s\n' "$expect" "$(first_program_expect pc)" \
+            "wallpaper: needs the desktop (try desktop)" \
+            "Desktop: the console is in a window, 66x32 characters" \
+            "wallpaper: cannot read NOPE.PNG" \
+            "wallpaper: HELLO.TXT is not a PNG photo the reader can read" \
+            "wallpaper: PHOTO.PNG, 1280x800 (read and scaled by PNGRD.BIN, no permissions)" \
+            "wallpaper: the drawn wallpaper" \
+            "Appearance: mode dark, accent blue, corners round, font sans, glass 80")
+        after_mark="${SHELL_PROMPT}wallpaper default"
+        after_lines=$(printf '%s\n' "wallpaper: the drawn wallpaper" \
+            "wallpaper: PHOTO.PNG, 1280x800 (read and scaled by PNGRD.BIN, no permissions)")
+        screen_pixels="6,300=d04040 1274,300=40c060 6,600=3050e0 1274,600=643219"
         timeout=$((timeout + 20))
         ;;
     appinput)
@@ -2036,6 +2065,8 @@ f.seek(n); b = f.read(1); f.seek(n); f.write(bytes([b[0] ^ 1]))' "$refused/WYRM/
             "$(printf '%8s  IOTEST.BIN' "$(wc -c < "$build_dir/user/IOTEST.BIN" | tr -d ' ')")" \
             "$(printf '%8s  WINDOW.BIN' "$(wc -c < "$build_dir/user/WINDOW.BIN" | tr -d ' ')")" \
             "$(printf '%8s  SPIN.BIN' "$(wc -c < "$build_dir/user/SPIN.BIN" | tr -d ' ')")" \
+            "$(printf '%8s  PNGRD.BIN' "$(wc -c < "$build_dir/user/PNGRD.BIN" | tr -d ' ')")" \
+            "$(printf '%8s  PHOTO.PNG' "$(wc -c < build/disk-files/PHOTO.PNG | tr -d ' ')")" \
             "bogus: unknown command or wrong arguments (try help)")
     fi
 

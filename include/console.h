@@ -148,6 +148,18 @@ const char *console_added_font(void);
 /* Whether the look in effect now is dark (for "By time of day", at the local time). */
 bool console_look_dark(void);
 
+/* The desktop's size, which a photo wallpaper must have; false without the desktop or
+ * without memory for a wallpaper. */
+bool console_photo_size(u32 *w, u32 *h);
+
+/* Show pixels (the size console_photo_size gave, kmalloc'd; the console keeps and frees
+ * them) as the wallpaper in both looks, or the drawn wallpaper again for NULL. Returns
+ * 0, or CONSOLE_PHOTO_BUSY (the wallpaper is being drawn: try again; pixels stay the
+ * caller's) or CONSOLE_PHOTO_NO_DESKTOP (likewise). */
+#define CONSOLE_PHOTO_BUSY	 (-1)
+#define CONSOLE_PHOTO_NO_DESKTOP (-2)
+int console_set_photo(u32 *pixels);
+
 /* The time zone, minutes east of UTC (0 at boot), used for the local time: setting it
  * (false if outside CLOCK_ZONE_MIN..CLOCK_ZONE_MAX) redraws a desktop that follows the
  * time of day. */

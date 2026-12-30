@@ -76,7 +76,7 @@ USER_SRCS  := $(sort $(wildcard user/$(ARCH)/*.S))
 USER_C_SRCS := $(sort $(wildcard user/c/*.c))
 USER_START := user/rt/start-$(ARCH).S
 # Library code C programs may use (each program keeps only the functions it calls).
-USER_LIB_SRCS := lib/string.c lib/ttf.c lib/fontout.c
+USER_LIB_SRCS := lib/string.c lib/ttf.c lib/fontout.c lib/inflate.c lib/png.c lib/photo.c
 USER_LIB_OBJS  = $(patsubst lib/%.c,$(BUILD_DIR)/user/lib/%.o,$(USER_LIB_SRCS))
 user_bin    = $(BUILD_DIR)/user/$(shell echo '$(basename $(notdir $(1)))' | tr 'a-z' 'A-Z').BIN
 USER_BINS   = $(foreach s,$(USER_SRCS) $(USER_C_SRCS),$(call user_bin,$(s)))
@@ -90,7 +90,9 @@ USER_C_FLAGS = -std=c17 -ffreestanding -fno-builtin -fPIE -fno-stack-protector \
 # A font for the font reader (Wyrm Sans Regular, built by tools/mkfont.c), the same for
 # every board.
 DISK_FONT  := build/disk-files/SANS.TTF
-DISK_FILES  = $(sort $(wildcard tests/disk/*.TXT)) $(USER_BINS) $(DISK_FONT)
+# A PNG photo for the photo reader (tools/mkphoto.py), the same for every board.
+DISK_PHOTO := build/disk-files/PHOTO.PNG
+DISK_FILES  = $(sort $(wildcard tests/disk/*.TXT)) $(USER_BINS) $(DISK_FONT) $(DISK_PHOTO)
 
 $(MKFAT32): tests/mkfat32.c
 	$(call echo_cmd,HOSTCC,$@)
@@ -169,6 +171,11 @@ $(DISK_FONT): build/fonts/sans-regular.ttf
 	$(call echo_cmd,CP,$@)
 	$(Q)mkdir -p $(dir $@)
 	$(Q)cp $< $@
+
+$(DISK_PHOTO): tools/mkphoto.py
+	$(call echo_cmd,GEN,$@)
+	$(Q)mkdir -p $(dir $@)
+	$(Q)python3 tools/mkphoto.py $@
 
 fonts: $(FONT_FILES)
 
