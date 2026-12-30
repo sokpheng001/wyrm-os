@@ -263,8 +263,10 @@ struct column {
 	s64 ripple, fine, from_light; /* the sea's: its waves' bends, and the light's distance */
 };
 
-/* Column x of look l in a w x h picture, the curtains at gain. */
-static void column_of(const struct look *l, u32 w, u32 h, u32 x, u32 gain, struct column *k)
+/* Column x of look l in a w x h picture, the curtains at gain, the sea's glints moved on
+ * by shimmer (1/TURN of a turn). */
+static void column_of(const struct look *l, u32 w, u32 h, u32 x, u32 gain, u32 shimmer,
+		      struct column *k)
 {
 	for (u32 i = 0; i < 3 && l->ranges; i++)
 		k->top[i] = hill_top(&l->ranges[i], w, h, x);
@@ -274,7 +276,7 @@ static void column_of(const struct look *l, u32 w, u32 h, u32 x, u32 gain, struc
 		 * light's distance is in half pixels from its centre column. */
 		k->ripple = isin(wave_at(w, x, 3, 250)) * (TURN / 6) / SIN_ONE +
 			    isin(wave_at(w, x, 11, 600)) * (TURN / 12) / SIN_ONE;
-		k->fine = isin(wave_at(w, x, 61, 100)) * (TURN / 4) / SIN_ONE;
+		k->fine = isin(wave_at(w, x, 61, 100)) * (TURN / 4) / SIN_ONE + shimmer;
 
 		s64 lx = (s64)w * l->light.x / PERMILLE, d = 2 * (s64)x + 1 - 2 * lx;
 
@@ -343,6 +345,33 @@ static u32 sharpness(s64 step)
 	return step <= SEA_SHARP ? SUB : (u32)(SEA_SHARP * SUB / step);
 }
 
+/* Row y's depth below the horizon (1/SUB pixel, its middle; at least SUB / 4, for the
+ * horizon's own row), and how near it is: 0 at the horizon, SUB at the bottom. */
+static s64 sea_depth(u32 h, u32 y)
+{
+	s64 top = (s64)h * SEA_HORIZON * SUB / PERMILLE;
+	s64 depth = ((s64)2 * y + 1) * SUB / 2 - top;
+
+	return depth < SUB / 4 ? SUB / 4 : depth;
+}
+
+static s64 sea_near(u32 h, s64 depth)
+{
+	s64 all = (s64)h * SUB - (s64)h * SEA_HORIZON * SUB / PERMILLE;
+	s64 near = depth * SUB / all;
+
+	return near > SUB ? SUB : near;
+}
+
+/* The light's path at nearness near: half its width, in half pixels each side of the
+ * light's column. */
+static s64 sea_path_half(u32 h, s64 near)
+{
+	return 2 * (s64)h * (SEA_PATH_FAR * (SUB - near) + SEA_PATH_NEAR * near) /
+		   ((s64)PERMILLE * SUB) +
+	       1;
+}
+
 static u32 sea(const struct look *l, u32 h, u32 y, const struct column *k, u32 c)
 {
 	const struct sea *m = l->sea;
@@ -352,15 +381,7 @@ static u32 sea(const struct look *l, u32 h, u32 y, const struct column *k, u32 c
 	if (cover <= 0)
 		return c;
 
-	s64 py = ((s64)2 * y + 1) * SUB / 2, depth = py - top, all = (s64)h * SUB - top;
-
-	if (depth < SUB / 4)
-		depth = SUB / 4; /* the horizon's own row */
-
-	s64 near = depth * SUB / all; /* 0 at the horizon, SUB at the bottom */
-
-	if (near > SUB)
-		near = SUB;
+	s64 depth = sea_depth(h, y), near = sea_near(h, depth);
 
 	u32 v = mix(m->far, m->near, (u32)near);
 
@@ -378,10 +399,7 @@ static u32 sea(const struct look *l, u32 h, u32 y, const struct column *k, u32 c
 	lit = (lit * sharp + 81 * (SUB - sharp)) / SUB;
 	v = mix(v, m->crest, (u32)(lit * SEA_CREST / SUB * near / SUB * near / SUB));
 
-	/* The light's path, in half pixels each side of the light's column. */
-	s64 half = 2 * (s64)h * (SEA_PATH_FAR * (SUB - near) + SEA_PATH_NEAR * near) /
-		       ((s64)PERMILLE * SUB) +
-		   1;
+	s64 half = sea_path_half(h, near);
 
 	if (k->from_light < half) {
 		s64 t = k->from_light * SUB / half, path = SUB - t * t / SUB;
@@ -445,7 +463,7 @@ u32 wallpaper_pixel(u32 w, u32 h, u32 look, u32 x, u32 y)
 
 	struct column k;
 
-	column_of(l, w, h, x, SUB, &k);
+	column_of(l, w, h, x, SUB, 0, &k);
 	return pixel(l, w, h, x, y, &k);
 }
 
@@ -467,7 +485,7 @@ bool wallpaper_draw_rect(struct gfx_surface *s, u32 look, struct gfx_rect r)
 	for (s32 x = r.x; x < r.x + r.w; x++) {
 		struct column k;
 
-		column_of(l, s->width, s->height, (u32)x, SUB, &k);
+		column_of(l, s->width, s->height, (u32)x, SUB, 0, &k);
 		for (s32 y = r.y; y < r.y + r.h; y++)
 			s->pixels[(usize)y * s->stride + (u32)x] =
 			    pixel(l, s->width, s->height, (u32)x, (u32)y, &k);
@@ -486,7 +504,7 @@ bool wallpaper_draw(struct gfx_surface *s, u32 look)
 	for (u32 x = 0; x < s->width; x++) {
 		struct column k;
 
-		column_of(l, s->width, s->height, x, SUB, &k);
+		column_of(l, s->width, s->height, x, SUB, 0, &k);
 		for (u32 y = 0; y < s->height; y++)
 			s->pixels[(usize)y * s->stride + x] =
 			    pixel(l, s->width, s->height, x, y, &k);
@@ -536,8 +554,16 @@ static const u16 cloud_row[WALLPAPER_CLOUDS] = {250, 320, 390}; /* centre, of th
 #define SURGE_TOP    (AURORA_EDGE - AURORA_WAVE - AURORA_TALL)
 #define SURGE_BOTTOM (AURORA_EDGE + AURORA_WAVE + AURORA_SOFT)
 
+/*
+ * The sea's shimmer: the glints on the crests in the light's path move on a little each
+ * frame, all of a cycle in SHIMMER_FRAMES, so the path sparkles while the rest of the
+ * sea lies still. Only the path changes: two strips, its upper half (narrower, as the
+ * path widens towards the viewer) and its lower half.
+ */
+#define SHIMMER_FRAMES 16u /* 4 seconds at 4 frames a second */
+
 _Static_assert(WALLPAPER_FRAMES % TWINKLE_FRAMES == 0 && WALLPAPER_FRAMES % CLOUD_FRAMES == 0 &&
-		   WALLPAPER_FRAMES % SURGE_FRAMES == 0,
+		   WALLPAPER_FRAMES % SURGE_FRAMES == 0 && WALLPAPER_FRAMES % SHIMMER_FRAMES == 0,
 	       "every movement repeats within the whole cycle");
 
 /* Star k's centre in a w x h picture. */
@@ -684,6 +710,23 @@ static struct gfx_rect surge_rect(u32 w, u32 h, u32 frame)
 	return (struct gfx_rect){(s32)(c - a - 1), y0, (s32)(2 * a + 3), y1 - y0};
 }
 
+/* How far the glints have moved on at frame (1/TURN of a turn; 0 at frame 0, which is
+ * the still picture). */
+static u32 shimmer_at(u32 frame)
+{
+	return frame % SHIMMER_FRAMES * (TURN / SHIMMER_FRAMES);
+}
+
+/* The light's path over the rows from y0 to (not including) y1 of a w x h picture: as
+ * wide as at its lowest row, a pixel's margin each side. */
+static struct gfx_rect path_rect(const struct look *l, u32 w, u32 h, s32 y0, s32 y1)
+{
+	s64 half = sea_path_half(h, sea_near(h, sea_depth(h, (u32)(y1 - 1)))) / 2 + 2;
+	s64 lx = (s64)w * l->light.x / PERMILLE;
+
+	return (struct gfx_rect){(s32)(lx - half), y0, (s32)(2 * half + 1), y1 - y0};
+}
+
 /* The smallest rectangle holding both a and b. */
 static struct gfx_rect join(struct gfx_rect a, struct gfx_rect b)
 {
@@ -728,6 +771,14 @@ u32 wallpaper_changes(u32 w, u32 h, u32 look, u32 frame, struct gfx_rect *out)
 			out[n++] = gfx_rect_intersect(
 			    join(cloud_rect(w, h, k, last), cloud_rect(w, h, k, frame)), all);
 	}
+	if (look_of(look)->sea) {
+		/* The light's path, from the horizon's row down, in two halves. */
+		s32 y0 = (s32)((u64)h * SEA_HORIZON / PERMILLE), mid = y0 + ((s32)h - y0) / 2;
+
+		if (mid > y0)
+			out[n++] = gfx_rect_intersect(path_rect(look_of(look), w, h, y0, mid), all);
+		out[n++] = gfx_rect_intersect(path_rect(look_of(look), w, h, mid, (s32)h), all);
+	}
 	/* Parts wholly off the picture (a cloud before or past it) are left out. */
 	u32 kept = 0;
 
@@ -751,7 +802,8 @@ bool wallpaper_draw_frame(struct gfx_surface *s, u32 look, struct gfx_rect r, u3
 		struct column k;
 
 		column_of(l, s->width, s->height, (u32)x,
-			  l->aurora ? surge_gain(s->width, (u32)x, frame) : SUB, &k);
+			  l->aurora ? surge_gain(s->width, (u32)x, frame) : SUB,
+			  l->sea ? shimmer_at(frame) : 0, &k);
 		for (s32 y = r.y; y < r.y + r.h; y++) {
 			u32 c = pixel(l, s->width, s->height, (u32)x, (u32)y, &k);
 

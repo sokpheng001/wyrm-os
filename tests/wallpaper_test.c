@@ -325,6 +325,8 @@ static void living_at(u32 w, u32 h, u32 look)
 	static const u32 frames[] = {4798, 4799, 0,   1,    2,	  31,	32,  33,
 				     479,  480,	 481, 1199, 1200, 2400, 3600};
 	bool lights = look == WALLPAPER_LOOK(WALLPAPER_AURORA, true);
+	bool sea = look / 2 == WALLPAPER_SEA; /* the last two parts: the light's path */
+	u32 paths = sea && w >= 64 ? 2 : 0;
 	const u32 stride = w + 3;
 	struct gfx_surface s = {pix, w, h, stride};
 	struct gfx_surface st = {still, w, h, stride};
@@ -344,8 +346,8 @@ static void living_at(u32 w, u32 h, u32 look)
 		u32 n = wallpaper_changes(w, h, look, frame, parts);
 
 		kept &= n <= WALLPAPER_CHANGES_MAX &&
-			(w < 64 || n == (dark ? 12u : 3u) || (!dark && n >= 1) ||
-			 (lights && (n == 13 || n == 14)));
+			(w < 64 || (n == (dark ? 12u : 3u) && !sea) || (!dark && n >= 1) ||
+			 (lights && (n == 13 || n == 14)) || (sea && dark && n == 14));
 		for (usize i = 0; i < (usize)stride * (h + 1); i++)
 			full[i] = pix[i]; /* the last frame, for "nothing outside" */
 		for (u32 k = 0; k < n; k++) {
@@ -353,6 +355,14 @@ static void living_at(u32 w, u32 h, u32 look)
 
 			inside &= !gfx_rect_empty(r) && r.x >= 0 && r.y >= 0 &&
 				  (u32)(r.x + r.w) <= w && (u32)(r.y + r.h) <= h;
+			if (k >= n - paths) {
+				/* The sea's path: the rows below the horizon, its width at most
+				 * the path's widest (26% of the height) and a margin. */
+				band &= (u64)r.y * 1000 >= (u64)h * 595 && (u32)(r.y + r.h) <= h &&
+					(u64)r.w * 1000 <= (u64)h * 260 + 8000;
+				(void)wallpaper_draw_frame(&s, look, r, frame);
+				continue;
+			}
 			if (w >= 64 && dark && k < 12)
 				band &=
 				    r.w == 7 && r.h == 7 && (u64)(r.y + r.h) * 1000 < (u64)h * 450;
@@ -381,7 +391,7 @@ static void living_at(u32 w, u32 h, u32 look)
 			}
 		/* A cloud's box is not too small: its top and bottom rows are still sky (a
 		 * box that cut a cloud off would show it there). */
-		for (u32 k = 0; k < n && !dark && w >= 64; k++)
+		for (u32 k = 0; k < n - paths && !dark && w >= 64; k++)
 			for (s32 x = parts[k].x; x < parts[k].x + parts[k].w; x++) {
 				usize top = (usize)parts[k].y * stride + (u32)x;
 				usize bottom =
@@ -392,7 +402,9 @@ static void living_at(u32 w, u32 h, u32 look)
 		draw_whole(full, w, h, look, frame);
 		for (usize i = 0; i < (usize)stride * (h + 1); i++) {
 			mends &= pix[i] == full[i];
-			if (!dark && full[i] != still[i] && full[i] != GUARD)
+			/* (The sea's glints, below its horizon, move both ways.) */
+			if (!dark && full[i] != still[i] && full[i] != GUARD &&
+			    (!sea || (u64)(i / stride) * 1000 < (u64)h * 595))
 				lighter &= lum(full[i]) >= lum(still[i]);
 		}
 	}
@@ -497,6 +509,24 @@ static void test_living(void)
 	}
 	check(brighter > 60, "the surge does not brighten the curtains");
 	check(moved == 0, "the curtains change away from the surge");
+
+	/* The sea's shimmer: by day and by night, glints in the light's path change from one
+	 * frame to the next, and the sea away from the path stays still (x 100 of 1280 by
+	 * day, 1100 by night, every row below the horizon). */
+	for (int dark = 0; dark < 2; dark++) {
+		u32 look = WALLPAPER_LOOK(WALLPAPER_SEA, dark), px = dark ? 320 : 896;
+		u32 shimmer = 0, still_sea = 0;
+
+		for (u32 y = 481; y < 800; y++)
+			for (u32 x = px - 40; x <= px + 40; x += 8)
+				shimmer += living_look(1280, 800, look, x, y, 5) !=
+					   living_look(1280, 800, look, x, y, 6);
+		for (u32 y = 481; y < 800; y++)
+			still_sea += living_look(1280, 800, look, dark ? 1100 : 100, y, 7) !=
+				     wallpaper_pixel(1280, 800, look, dark ? 1100 : 100, y);
+		check(shimmer > 200, "the sea's path of light does not shimmer");
+		check(still_sea == 0, "the sea moves away from its path");
+	}
 
 	/* Refusals. */
 	struct gfx_rect parts[WALLPAPER_CHANGES_MAX];
