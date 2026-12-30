@@ -41,14 +41,22 @@ struct sea {
 	u32 far, near, crest;
 };
 
+/* The city: its far and near buildings' colours, its windows' (lit and dark), and how
+ * many of a hundred windows are lit. */
+struct city {
+	u32 far, near, lit, dark;
+	u32 lit_pct;
+};
+
 struct look {
 	struct stop sky[3];
 	const struct hill *ranges; /* the three hill ranges' shapes, far to near; NULL: none */
 	u32 hills[3];		   /* their colours */
 	struct light light;
 	bool stars;
-	bool aurora;	       /* the northern lights' curtains over the sky */
-	const struct sea *sea; /* the sea below the horizon, or NULL */
+	bool aurora;		 /* the northern lights' curtains over the sky */
+	const struct sea *sea;	 /* the sea below the horizon, or NULL */
+	const struct city *city; /* the city's skyline over the lower sky, or NULL */
 };
 
 #define HORIZON	  620	/* the sky's last stop, in thousandths of the height */
@@ -75,6 +83,11 @@ static const struct hill peaks[3] = {
 static const struct sea sea_day = {0x7aa6c8u, 0x1d4c78u, 0xdcedf8u};
 static const struct sea sea_night = {0x1e2e52u, 0x050a18u, 0x3c5684u};
 
+/* The night city by day (grey-blue towers in a soft haze, windows catching the sky) and
+ * by night (dark towers, a third of their windows warm with light). */
+static const struct city city_day = {0x9aa8bcu, 0x5d6b82u, 0xc4d4e6u, 0x7a889eu, 100};
+static const struct city city_night = {0x1a2036u, 0x0b0f1eu, 0xffd48au, 0x161c30u, 34};
+
 /* Each scene's day and night (WALLPAPER_LOOK: scene * 2 + dark). */
 static const struct look looks[WALLPAPER_SCENES * 2] = {
     /* Dusk hills by day. */
@@ -84,6 +97,7 @@ static const struct look looks[WALLPAPER_SCENES * 2] = {
      {700, 560, 45, 4, 110, 0xfff1d6u, 0xffd9a8u},
      false,
      false,
+     NULL,
      NULL},
     /* The same hills at night, with a moon and stars. */
     {{{0, 0x070b18u}, {550, 0x111a36u}, {PERMILLE, 0x2a3a6au}},
@@ -92,6 +106,7 @@ static const struct look looks[WALLPAPER_SCENES * 2] = {
      {230, 200, 30, 3, 60, 0xe6eaf5u, 0x9fb0dau},
      true,
      false,
+     NULL,
      NULL},
     /* The northern mountains by day: a cold clear sky and a low pale sun. */
     {{{0, 0x5f97cdu}, {550, 0xa9cbe8u}, {PERMILLE, 0xe9f1f6u}},
@@ -100,6 +115,7 @@ static const struct look looks[WALLPAPER_SCENES * 2] = {
      {250, 490, 28, 3, 90, 0xfffbe8u, 0xfff0c8u},
      false,
      false,
+     NULL,
      NULL},
     /* The same mountains at night under the northern lights, with a small moon. */
     {{{0, 0x040814u}, {550, 0x0a1a2cu}, {PERMILLE, 0x123a48u}},
@@ -108,6 +124,7 @@ static const struct look looks[WALLPAPER_SCENES * 2] = {
      {280, 220, 18, 3, 50, 0xdfe6f0u, 0x8fa8c8u},
      true,
      true,
+     NULL,
      NULL},
     /* The slow sea by day: a low warm sun over a calm sea, its light a path on the water. */
     {{{0, 0x4a86c8u}, {550, 0x9cc4e4u}, {PERMILLE, 0xf2e2c4u}},
@@ -116,7 +133,8 @@ static const struct look looks[WALLPAPER_SCENES * 2] = {
      {700, 520, 34, 4, 110, 0xfff4dcu, 0xffe0b0u},
      false,
      false,
-     &sea_day},
+     &sea_day,
+     NULL},
     /* The same sea at night under a moon and stars. */
     {{{0, 0x060a18u}, {550, 0x0f1a38u}, {PERMILLE, 0x24365eu}},
      NULL,
@@ -124,7 +142,26 @@ static const struct look looks[WALLPAPER_SCENES * 2] = {
      {250, 300, 20, 3, 55, 0xe6eaf5u, 0x9fb0dau},
      true,
      false,
-     &sea_night},
+     &sea_night,
+     NULL},
+    /* The night city by day: a pale sky, the sun high on the left. */
+    {{{0, 0x5a8ccau}, {550, 0xa8c6e2u}, {PERMILLE, 0xe8e4dcu}},
+     NULL,
+     {0, 0, 0},
+     {220, 200, 30, 4, 100, 0xfff6e0u, 0xffe6bcu},
+     false,
+     false,
+     NULL,
+     &city_day},
+    /* The same city at night: a deep sky glowing warm above the lights, a moon and stars. */
+    {{{0, 0x070a1au}, {550, 0x1a1a3cu}, {PERMILLE, 0x4a3650u}},
+     NULL,
+     {0, 0, 0},
+     {150, 220, 18, 3, 55, 0xe8ecf6u, 0x9fb0dau},
+     true,
+     false,
+     NULL,
+     &city_night},
 };
 
 /* a with b over it at strength alpha (0..SUB), each channel rounded. */
@@ -261,7 +298,77 @@ struct column {
 	s64 edge, rays, across;
 	u32 gain;
 	s64 ripple, fine, from_light; /* the sea's: its waves' bends, and the light's distance */
+	s32 far_top, near_top;	      /* the city's: its buildings' tops (rows), */
+	u32 tower;		      /* the near building's number, */
+	s32 in_tower;		      /* and the column's place in it (pixels from its left) */
 };
+
+/*
+ * The city: two rows of buildings, far (lower, paler) and near (taller, darker), each a
+ * run of blocks a fixed share of the height wide (so towers keep their shape on any
+ * screen), each block's height and the gap at its right picked by a hash of its number.
+ * Every top stays below CITY_HIGHEST, under the stars and the clouds. The near towers
+ * have a grid of windows, lit by night as a hash of the window's place picks.
+ */
+#define CITY_HIGHEST 460 /* the highest top, thousandths of the height */
+#define CITY_FAR_W   38	 /* a far block's width, thousandths of the height */
+#define CITY_NEAR_W  64	 /* a near block's width */
+#define CITY_FAR_LOW 650 /* the far tops lie from CITY_HIGHEST down to this, */
+#define CITY_NEAR_HI 540 /* the near tops from this down to CITY_NEAR_LO */
+#define CITY_NEAR_LO 800
+#define CITY_WIN_W   10 /* a window's cell, thousandths of the height (at least 3 pixels) */
+#define CITY_WIN_H   14
+
+/* At least min pixels: thousandths permille of the height h. */
+static s32 city_px(u32 h, u32 permille, s32 min)
+{
+	s32 v = (s32)((u64)h * permille / PERMILLE);
+
+	return v > min ? v : min;
+}
+
+/* The block of a row of buildings (block width bw) that column x is in, its top row
+ * (from hi to lo thousandths of h) and the column's place in it; a gap gives no top
+ * (the picture's height). */
+static s32 city_top(u32 h, u32 x, s32 bw, u32 hi, u32 lo, u32 salt, u32 *block, s32 *in)
+{
+	u32 b = x / (u32)bw, v = place_hash(b, salt);
+	s32 gap = (s32)(v % 4) * bw / 8, at = (s32)(x - b * (u32)bw);
+
+	*block = b;
+	*in = at;
+	if (at >= bw - gap)
+		return (s32)h;
+	return (s32)((u64)h * (hi + (v >> 8) % (lo - hi + 1)) / PERMILLE);
+}
+
+/* Pixel x, y of the city over c, with its column worked out. */
+static u32 city(const struct look *l, u32 h, u32 x, u32 y, const struct column *k, u32 c)
+{
+	const struct city *m = l->city;
+
+	if ((s32)y >= k->near_top) {
+		/* A window's cell: the window is its inner part, away from the tower's edges
+		 * and from its top. */
+		s32 cw = city_px(h, CITY_WIN_W, 3), ch = city_px(h, CITY_WIN_H, 4);
+		s32 col = k->in_tower - cw / 2, row = (s32)y - k->near_top - ch;
+
+		if (col < 0 || row < 0 || col % cw >= cw * 55 / 100 || row % ch >= ch * 55 / 100 ||
+		    col / cw >= (city_px(h, CITY_NEAR_W, 8) * 3 / 4 - cw / 2) / cw)
+			return m->near;
+
+		u32 v = place_hash(k->tower * 64u + (u32)(col / cw), (u32)(row / ch) + 977u);
+
+		return v % 100 < m->lit_pct ? m->lit : m->dark;
+	}
+	if ((s32)y >= k->far_top) {
+		/* By night a few dim lights in the far towers. */
+		u32 v = place_hash(x / 2, y / 2 + 5003u);
+
+		return m->lit_pct < 100 && v % 90 == 0 ? mix(m->far, m->lit, 120) : m->far;
+	}
+	return c;
+}
 
 /* Column x of look l in a w x h picture, the curtains at gain, the sea's glints moved on
  * by shimmer (1/TURN of a turn). */
@@ -271,6 +378,15 @@ static void column_of(const struct look *l, u32 w, u32 h, u32 x, u32 gain, u32 s
 	for (u32 i = 0; i < 3 && l->ranges; i++)
 		k->top[i] = hill_top(&l->ranges[i], w, h, x);
 	k->gain = gain;
+	if (l->city) {
+		u32 b;
+		s32 in;
+
+		k->far_top = city_top(h, x, city_px(h, CITY_FAR_W, 4), CITY_HIGHEST, CITY_FAR_LOW,
+				      17u, &b, &in);
+		k->near_top = city_top(h, x, city_px(h, CITY_NEAR_W, 8), CITY_NEAR_HI, CITY_NEAR_LO,
+				       29u, &k->tower, &k->in_tower);
+	}
 	if (l->sea) {
 		/* The crests bend gently along the width, and glints break up finely; the
 		 * light's distance is in half pixels from its centre column. */
@@ -432,6 +548,8 @@ static u32 pixel(const struct look *l, u32 w, u32 h, u32 x, u32 y, const struct 
 	c = light(&l->light, w, h, x, y, c);
 	if (l->sea)
 		c = sea(l, h, y, k, c);
+	if (l->city)
+		c = city(l, h, x, y, k, c);
 
 	/* Each range covers the part of the pixel's row below its top. */
 	for (u32 i = 0; i < 3 && l->ranges; i++) {
@@ -469,7 +587,7 @@ u32 wallpaper_pixel(u32 w, u32 h, u32 look, u32 x, u32 y)
 
 const char *wallpaper_scene_name(u32 scene)
 {
-	static const char *const names[WALLPAPER_SCENES] = {"hills", "aurora", "sea"};
+	static const char *const names[WALLPAPER_SCENES] = {"hills", "aurora", "sea", "city"};
 
 	return scene < WALLPAPER_SCENES ? names[scene] : NULL;
 }

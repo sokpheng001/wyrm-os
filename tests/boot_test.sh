@@ -159,6 +159,9 @@
 #   sea    (pc only) wallpaper sea, then the light look with motion off: the screen
 #          dump must show the slow sea by day (sky, sun, horizon, water and the sun's
 #          path of light) right of the console's window exactly as the host draws it
+#   city   (pc only) wallpaper city, then the dark look with motion off: the screen
+#          dump must show the night city (sky, far and near towers, lit and dark
+#          windows) right of the console's window exactly as the host draws it
 #   clouds (pc only) the light desktop's living wallpaper: on the clouds' rows right of
 #          the console's window, some point must differ from the still sky (the host test
 #          checks that this holds at every frame), and the sky above the clouds' band
@@ -212,7 +215,7 @@ after_missing() {
     done
 }
 
-RUNS=${RUNS:-"virt virt-el2 rpi4 virt-fault rpi4-fault virt-abort rpi4-abort virt-irq rpi4-irq virt-timer rpi4-timer virt-pmm rpi4-pmm virt-rodata rpi4-rodata virt-nx rpi4-nx virt-null rpi4-null virt-heap rpi4-heap virt-thread rpi4-thread virt-sched rpi4-sched virt-user rpi4-user virt-disk rpi4-disk virt-keyboard virt-keyburst virt-shell virt-settings virt-badsettings virt-desktop virt-appwin virt-fonts virt-pci virt-nvme virt-usbkbd virt-usbtablet virt-sata virt-vconsole virt-xhciacpi pc pc-basecpu pc-fullhd pc-pci pc-fault pc-stack pc-pmm pc-rodata pc-nx pc-null pc-guard pc-irq pc-timer pc-ioapic pc-keyboard pc-disk pc-user pc-shell pc-desktop pc-appearance pc-daytime pc-windows pc-appwin pc-permission pc-photo pc-aurora pc-sea pc-scene pc-clouds pc-still pc-stillday pc-fonts pc-appinput pc-terminal pc-dock pc-dockset pc-poweroff pc-reboot pc-nvme pc-usb pc-usbkbd pc-usbmouse pc-usbtablet pc-usbstick pc-usbboot pc-virtio pc-virtkbd pc-image pc-vhd pc-badsig pc-nosig pc-otherkey virt-uefi virt-uefiimage virt-uefidt virt-uefibad virt-uefigic3 virt-uefipci virt-uefiboot virt-uefihvf virt-uefisata virt-gic3 virt-irqgic3 virt-smash rpi4-smash pc-smash virt-heapsmash rpi4-heapsmash pc-heapsmash virt-kstack rpi4-kstack pc-kstack"}
+RUNS=${RUNS:-"virt virt-el2 rpi4 virt-fault rpi4-fault virt-abort rpi4-abort virt-irq rpi4-irq virt-timer rpi4-timer virt-pmm rpi4-pmm virt-rodata rpi4-rodata virt-nx rpi4-nx virt-null rpi4-null virt-heap rpi4-heap virt-thread rpi4-thread virt-sched rpi4-sched virt-user rpi4-user virt-disk rpi4-disk virt-keyboard virt-keyburst virt-shell virt-settings virt-badsettings virt-desktop virt-appwin virt-fonts virt-pci virt-nvme virt-usbkbd virt-usbtablet virt-sata virt-vconsole virt-xhciacpi pc pc-basecpu pc-fullhd pc-pci pc-fault pc-stack pc-pmm pc-rodata pc-nx pc-null pc-guard pc-irq pc-timer pc-ioapic pc-keyboard pc-disk pc-user pc-shell pc-desktop pc-appearance pc-daytime pc-windows pc-appwin pc-permission pc-photo pc-aurora pc-sea pc-city pc-scene pc-clouds pc-still pc-stillday pc-fonts pc-appinput pc-terminal pc-dock pc-dockset pc-poweroff pc-reboot pc-nvme pc-usb pc-usbkbd pc-usbmouse pc-usbtablet pc-usbstick pc-usbboot pc-virtio pc-virtkbd pc-image pc-vhd pc-badsig pc-nosig pc-otherkey virt-uefi virt-uefiimage virt-uefidt virt-uefibad virt-uefigic3 virt-uefipci virt-uefiboot virt-uefihvf virt-uefisata virt-gic3 virt-irqgic3 virt-smash rpi4-smash pc-smash virt-heapsmash rpi4-heapsmash pc-heapsmash virt-kstack rpi4-kstack pc-kstack"}
 LOG_DIR=build/test
 MAKE=${MAKE:-make}
 QEMU_X86=${QEMU_X86:-qemu-system-x86_64}
@@ -1706,6 +1709,23 @@ for run in $RUNS; do
             1100,600=$(wall 1280 800 light 1100 600 sea) 1200,200=$(wall 1280 800 light 1200 200 sea)
             896,416=$(wall 1280 800 light 896 416 sea) 1000,478=$(wall 1280 800 light 1000 478 sea)
             1000,482=$(wall 1280 800 light 1000 482 sea)"
+        timeout=$((timeout + 10))
+        ;;
+    city)
+        # pc only: still (motion off), so the pixels are the host's drawing exactly.
+        # 1032,450 and 990,478 are lit windows; 1050,650 a dark one; 1000,600 a near
+        # tower, 1200,450 a far one, 900,300 the sky.
+        type_when="$SHELL_PROMPT"
+        pointer_steps="key:desktop%0a wait:2 key:wallpaper%20city%0a wait:3
+            key:appearance%20mode%20dark%20motion%20off%0a wait:3"
+        expect=$(printf '%s\n' "$expect" "$(first_program_expect pc)" \
+            "Desktop: the console is in a window, 66x32 characters" \
+            "wallpaper: city, drawn by Wyrm OS (a day and a night look)" \
+            "Appearance: mode dark, accent blue, corners round, font sans, glass 80, motion off")
+        screen_pixels="1032,450=$(wall 1280 800 dark 1032 450 city)
+            990,478=$(wall 1280 800 dark 990 478 city) 1050,650=$(wall 1280 800 dark 1050 650 city)
+            1000,600=$(wall 1280 800 dark 1000 600 city) 1200,450=$(wall 1280 800 dark 1200 450 city)
+            900,300=$(wall 1280 800 dark 900 300 city)"
         timeout=$((timeout + 10))
         ;;
     clouds)

@@ -33,6 +33,8 @@
 #define AURORA_NIGHT_HASH 0x2248c77du
 #define SEA_DAY_HASH	  0x5ae65c07u
 #define SEA_NIGHT_HASH	  0xb9b78c7eu
+#define CITY_DAY_HASH	  0x2c987f40u
+#define CITY_NIGHT_HASH	  0x2c750119u
 
 static int failures;
 static u32 pix[(MAXW + 3) * (MAXH + 2)];
@@ -174,7 +176,8 @@ static void test_scene(void)
 	/* The exact picture (FNV-1a over a small picture of each look): a change to the
 	 * scene must be meant, and these numbers updated with it. */
 	static const u32 hashes[WALLPAPER_SCENES * 2] = {
-	    DAY_HASH, NIGHT_HASH, AURORA_DAY_HASH, AURORA_NIGHT_HASH, SEA_DAY_HASH, SEA_NIGHT_HASH};
+	    DAY_HASH,	  NIGHT_HASH,	  AURORA_DAY_HASH, AURORA_NIGHT_HASH,
+	    SEA_DAY_HASH, SEA_NIGHT_HASH, CITY_DAY_HASH,   CITY_NIGHT_HASH};
 
 	for (u32 look = 0; look < WALLPAPER_SCENES * 2; look++) {
 		u32 hash = 2166136261u;
@@ -208,7 +211,9 @@ static void test_scene(void)
 	check(green[0] == 0 && green[1] == 0 &&
 		  green[WALLPAPER_LOOK(WALLPAPER_AURORA, false)] == 0 &&
 		  green[WALLPAPER_LOOK(WALLPAPER_SEA, false)] == 0 &&
-		  green[WALLPAPER_LOOK(WALLPAPER_SEA, true)] == 0,
+		  green[WALLPAPER_LOOK(WALLPAPER_SEA, true)] == 0 &&
+		  green[WALLPAPER_LOOK(WALLPAPER_CITY, false)] == 0 &&
+		  green[WALLPAPER_LOOK(WALLPAPER_CITY, true)] == 0,
 	      "green curtains where there should be none");
 	check(wallpaper_pixel(w, h, WALLPAPER_LOOK(WALLPAPER_AURORA, true), 9, h - 1) ==
 		      0x080e1cu &&
@@ -216,7 +221,8 @@ static void test_scene(void)
 		      0x3c5575u,
 	      "the mountains do not cover the bottom row");
 	check(wallpaper_scene_name(WALLPAPER_HILLS) && wallpaper_scene_name(WALLPAPER_AURORA) &&
-		  wallpaper_scene_name(WALLPAPER_SEA) && !wallpaper_scene_name(WALLPAPER_SCENES),
+		  wallpaper_scene_name(WALLPAPER_SEA) && wallpaper_scene_name(WALLPAPER_CITY) &&
+		  !wallpaper_scene_name(WALLPAPER_SCENES),
 	      "the scenes' names");
 
 	/* The slow sea: blue water from the horizon (at 60% of the height) to the bottom,
@@ -270,6 +276,31 @@ static void test_scene(void)
 	u32 r240 = wallpaper_pixel(641, 399, sea_day, 9, 240) >> 16;
 
 	check(r238 > r239 && r239 > r240, "the sea's horizon is not blended");
+
+	/* The city: by night many warm lit windows in the lower half, none by day; the near
+	 * towers stand on the bottom row; and no tower reaches above 46% of the height (the
+	 * day sky's row at 45.5% is one colour right of the sun's glow). */
+	u32 city_day = WALLPAPER_LOOK(WALLPAPER_CITY, false), city_night = city_day + 1;
+	u32 warm_night = 0, warm_day = 0, on_ground = 0;
+	bool clear = true;
+
+	for (u32 y = h / 2; y < h; y++)
+		for (u32 x = 0; x < w; x++) {
+			u32 n = wallpaper_pixel(w, h, city_night, x, y);
+			u32 d = wallpaper_pixel(w, h, city_day, x, y);
+
+			warm_night += (n >> 16) > (n & 0xffu) + 80;
+			warm_day += (d >> 16) > (d & 0xffu) + 80;
+		}
+	for (u32 x = 0; x < w; x++) {
+		on_ground += wallpaper_pixel(w, h, city_night, x, h - 1) == 0x0b0f1eu;
+		if (x >= w / 2)
+			clear &= wallpaper_pixel(w, h, city_day, x, h * 455 / 1000) ==
+				 wallpaper_pixel(w, h, city_day, w - 1, h * 455 / 1000);
+	}
+	check(warm_night > 1500 && warm_day == 0, "the city's lit windows");
+	check(on_ground > w / 4, "the city's towers do not stand on the ground");
+	check(clear, "a tower above 46% of the height");
 	check(jumps == 0, "moire on the sea near the horizon");
 }
 

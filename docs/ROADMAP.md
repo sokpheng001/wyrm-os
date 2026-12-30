@@ -266,6 +266,8 @@ Each step is checked by boot runs with screen dumps.
       - [x] Part 3c-1: the sea's still picture (`wallpaper sea`): a calm sea under a low sun by day and a moon by night, long swells in perspective, the light's path on the water; host-tested and checked on the pc's screen
       - [x] Part 3c-2: the sea's own slow movement (the path of light shimmering), light enough for a Pi 4: only the path is redrawn, in two strips
     - [ ] Part 3d: the night city (with its day look)
+      - [x] Part 3d-1: the city's still picture (`wallpaper city`): far and near towers, by night a third of their windows lit under a moon and stars, by day in a soft haze under a high sun; host-tested and checked on the pc's screen
+      - [ ] Part 3d-2: the city's own slow movement (windows lighting up and going dark), light enough for a Pi 4
   - [ ] Part 4: paused on battery, once a laptop's battery can be read
 - [ ] File browser: list the boot volume and open text files in a viewer window
 - [ ] Desktop checked in VMware, VirtualBox, UTM and Parallels by the owner; results and screenshots in docs/HARDWARE.md
