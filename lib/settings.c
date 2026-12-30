@@ -10,6 +10,7 @@
 
 #include "lib/settings.h"
 #include "lib/clock.h"
+#include "lib/wallpaper.h"
 
 #define LINE_MAX 96u /* a line's length at most */
 
@@ -21,6 +22,7 @@ enum {
 	K_FONT,
 	K_GLASS,
 	K_MOTION,
+	K_WALLPAPER,
 	K_ZONE,
 	K_DPOS,
 	K_DSIZE,
@@ -29,9 +31,9 @@ enum {
 	K_COUNT
 };
 
-static const char *const keys[K_COUNT] = {"mode",      "accent",    "corners",	"font",
-					  "glass",     "motion",    "zone",	"dock-position",
-					  "dock-size", "dock-hide", "dock-apps"};
+static const char *const keys[K_COUNT] = {"mode",	   "accent",	"corners",   "font",
+					  "glass",	   "motion",	"wallpaper", "zone",
+					  "dock-position", "dock-size", "dock-hide", "dock-apps"};
 
 const char *settings_dock_position_name(u32 i)
 {
@@ -50,7 +52,13 @@ const char *settings_dock_app_name(u32 i)
 
 void settings_defaults(struct settings *out)
 {
+	const char *hills = wallpaper_scene_name(WALLPAPER_HILLS);
+	usize i = 0;
+
 	out->look = THEME_DEFAULTS;
+	for (; hills[i]; i++)
+		out->wallpaper[i] = hills[i];
+	out->wallpaper[i] = '\0';
 	out->zone = 0;
 	out->dock_pos = SETTINGS_DOCK_BOTTOM;
 	out->dock_icon = 48;
@@ -60,9 +68,49 @@ void settings_defaults(struct settings *out)
 	out->dock_count = SETTINGS_DOCK_APPS;
 }
 
+static bool name_char(char c)
+{
+	return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') ||
+	       c == '_' || c == '-';
+}
+
+bool settings_wallpaper_ok(const char *name, usize len)
+{
+	usize i = 0, ext = 0;
+
+	if (!name || len == 0 || len > SETTINGS_WALLPAPER_MAX)
+		return false;
+	for (u32 k = 0; wallpaper_scene_name(k); k++) {
+		const char *n = wallpaper_scene_name(k);
+		usize j = 0;
+
+		while (j < len && n[j] && n[j] == name[j])
+			j++;
+		if (j == len && !n[j])
+			return true;
+	}
+	while (i < len && name_char(name[i]))
+		i++;
+	if (i == 0 || i > 8)
+		return false;
+	if (i == len)
+		return true;
+	if (name[i++] != '.')
+		return false;
+	while (i < len && name_char(name[i]))
+		i++, ext++;
+	return i == len && ext >= 1 && ext <= 3;
+}
+
 bool settings_valid(const struct settings *s)
 {
 	u32 seen = 0;
+	usize n = 0;
+
+	while (n <= SETTINGS_WALLPAPER_MAX && s->wallpaper[n])
+		n++;
+	if (n > SETTINGS_WALLPAPER_MAX || !settings_wallpaper_ok(s->wallpaper, n))
+		return false;
 
 	if (!theme_settings_valid(&s->look) || s->zone < CLOCK_ZONE_MIN ||
 	    s->zone > CLOCK_ZONE_MAX || s->dock_pos > SETTINGS_DOCK_RIGHT ||
@@ -138,6 +186,7 @@ usize settings_format(const struct settings *s, char *buf, usize cap)
 	put_int(&o, s->look.glass);
 	put(&o, "\n");
 	put_line(&o, K_MOTION, s->look.motion ? "on" : "off");
+	put_line(&o, K_WALLPAPER, s->wallpaper);
 	put(&o, "zone ");
 	put_int(&o, s->zone);
 	put(&o, "\n");
@@ -231,6 +280,13 @@ static bool take(u32 key, const char *v, usize len, struct settings *s)
 	case K_MOTION:
 		c = pick(v, len, on_off);
 		s->look.motion = c == 1;
+		break;
+	case K_WALLPAPER:
+		if (!settings_wallpaper_ok(v, len))
+			return false;
+		for (usize i = 0; i < len; i++)
+			s->wallpaper[i] = v[i];
+		s->wallpaper[len] = '\0';
 		break;
 	case K_ZONE:
 		if (!number(v, len, &n))

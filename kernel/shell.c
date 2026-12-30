@@ -163,6 +163,10 @@ _Static_assert(SETTINGS_DOCK_ICON_MIN == WM_DOCK_ICON_MIN &&
 
 static struct settings kept;
 static bool kept_ready;
+/* The wallpaper chosen last (a scene's name or a photo's file name), for the file. */
+static char wall_choice[SETTINGS_WALLPAPER_MAX + 1] = "hills";
+
+static void cmd_wallpaper(const char *name);
 
 static void settings_read(void)
 {
@@ -180,19 +184,26 @@ static void settings_read(void)
 	kept_ready = true;
 	kprintf("Settings: %s%s\n", from[r],
 		shell_fs->dev->read_only ? "; changes are not kept (read-only disk)" : "");
+	for (usize i = 0; i <= SETTINGS_WALLPAPER_MAX; i++)
+		wall_choice[i] = kept.wallpaper[i];
 	if (r == SETTINGS_FROM_FILE || r == SETTINGS_FROM_NEW) {
 		console_set_appearance(&kept.look);
 		console_set_zone(kept.zone);
 	}
 }
 
-/* The desktop is on: give the dock its kept settings. */
-static void settings_dock(void)
+/* The desktop is on: give the dock and the wallpaper their kept settings (a photo is
+ * read again by the photo reader, with its usual messages). */
+static void settings_desktop(void)
 {
 	if (kept_ready && (!console_set_dock(kept.dock_pos, kept.dock_icon) ||
 			   !console_set_dock_apps(kept.dock_apps, kept.dock_count) ||
 			   !console_set_dock_hide(kept.dock_hide)))
 		kprintf("Settings: the dock's not used\n");
+	if (kept_ready && !equal(kept.wallpaper, "hills")) {
+		kprintf("Settings: wallpaper %s\n", kept.wallpaper);
+		cmd_wallpaper(kept.wallpaper);
+	}
 }
 
 /* After a change: write the settings as they are now, if they differ from kept. */
@@ -205,6 +216,8 @@ static void settings_write(void)
 		return;
 	console_appearance(&now.look);
 	now.zone = console_zone();
+	for (usize i = 0; i <= SETTINGS_WALLPAPER_MAX; i++)
+		now.wallpaper[i] = wall_choice[i];
 	if (console_desktop_on()) {
 		console_dock(&now.dock_pos, &now.dock_icon);
 		now.dock_count = console_dock_apps(now.dock_apps);
@@ -727,6 +740,18 @@ static void cmd_wallpaper(const char *name)
 						 : "wallpaper: needs the desktop (try desktop)\n");
 		return;
 	}
+	/* Kept for the settings file, when it may be written there. */
+	const char *keep = equal(name, "default") ? "hills" : name;
+	usize n = 0;
+
+	while (keep[n] && n < SETTINGS_WALLPAPER_MAX + 1)
+		n++;
+	if (settings_wallpaper_ok(keep, n)) {
+		for (usize i = 0; i < n; i++)
+			wall_choice[i] = keep[i];
+		wall_choice[n] = '\0';
+		settings_write();
+	}
 	if (px)
 		kprintf("wallpaper: %s, %ux%u (read and scaled by %s, no permissions)\n", name, w,
 			h, PHOTOLOAD_READER);
@@ -858,7 +883,7 @@ static void run_command(char *line)
 		if (!console_desktop())
 			kprintf("desktop: needs a screen with a back buffer\n");
 		else
-			settings_dock();
+			settings_desktop();
 	} else if (equal(argv[0], "about") && argc == 1) {
 		if (!console_about())
 			kprintf("about: only on the desktop\n");

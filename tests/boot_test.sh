@@ -1923,6 +1923,7 @@ corners square
 font serif
 glass 30
 motion off
+wallpaper aurora
 zone 540
 dock-position left
 dock-size 64
@@ -1932,6 +1933,7 @@ dock-apps terminal notes"
             printf '%s\n' "$start" > "$LOG_DIR/settings-$run.txt"
             settings_after="$LOG_DIR/settings-after-$run.txt"
             printf '%s\n' "$start" | sed 's/^accent green$/accent pink/; s/^zone 540$/zone -300/;
+                s/^wallpaper aurora$/wallpaper hills/;
                 s/^dock-position left$/dock-position right/; s/^dock-size 64$/dock-size 40/;
                 s/^dock-apps terminal notes$/dock-apps terminal notes files/' > "$settings_after"
         else
@@ -1946,16 +1948,19 @@ dock-apps terminal notes"
             pointer_steps="key:timezone%0a wait:1 key:desktop%0a wait:2 key:dock%0a wait:1
                 key:appearance%0a wait:1 key:appearance%20accent%20pink%0a wait:2
                 key:dock%20position%20right%20size%2040%0a wait:2 key:dock%20add%20files%0a
-                wait:2 key:timezone%20-05:00%0a wait:2 key:echo%20done%0a"
+                wait:2 key:timezone%20-05:00%0a wait:2 key:wallpaper%20hills%0a wait:3
+                key:echo%20done%0a"
             expect=$(printf '%s\n' "$expect" "$(first_program_expect "$board")" \
                 "Settings: read from SETTINGS.TXT" "${SHELL_PROMPT}timezone" "Time zone: +09:00" \
-                "Desktop: the console is in a window" \
+                "Desktop: the console is in a window" "Settings: wallpaper aurora" \
+                "wallpaper: aurora, drawn by Wyrm OS (a day and a night look)" \
                 "Dock: left, icons 64 pixels, always shown; apps: terminal notes" \
                 "Appearance: mode dark, accent green, corners square, font serif, glass 30" \
                 "Appearance: mode dark, accent pink, corners square, font serif, glass 30" \
                 "Dock: right, icons 40 pixels, always shown; apps: terminal notes" \
                 "Dock: right, icons 40 pixels, always shown; apps: terminal notes files" \
-                "Time zone: -05:00" "${SHELL_PROMPT}echo done" "done")
+                "Time zone: -05:00" "wallpaper: hills, drawn by Wyrm OS (a day and a night look)" \
+                "${SHELL_PROMPT}echo done" "done")
             forbid="Settings: could not be written to the disk"
         else
             pointer_steps="key:timezone%0a wait:1 key:desktop%0a wait:2 key:dock%0a wait:1

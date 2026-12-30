@@ -33,7 +33,8 @@ static bool same(const struct settings *a, const struct settings *b)
 	    a->look.corners != b->look.corners || a->look.font != b->look.font ||
 	    a->look.glass != b->look.glass || a->look.motion != b->look.motion ||
 	    a->zone != b->zone || a->dock_pos != b->dock_pos || a->dock_icon != b->dock_icon ||
-	    a->dock_hide != b->dock_hide || a->dock_count != b->dock_count)
+	    a->dock_hide != b->dock_hide || a->dock_count != b->dock_count ||
+	    strcmp(a->wallpaper, b->wallpaper) != 0)
 		return false;
 	for (u32 k = 0; k < a->dock_count; k++)
 		if (a->dock_apps[k] != b->dock_apps[k])
@@ -48,6 +49,7 @@ static const char good[] = "wyrm-settings 1\n"
 			   "font serif\n"
 			   "glass 0\n"
 			   "motion off\n"
+			   "wallpaper SUN-1.PNG\n"
 			   "zone -330\n"
 			   "dock-position left\n"
 			   "dock-size 64\n"
@@ -81,6 +83,19 @@ int main(void)
 	settings_defaults(&d);
 	check(settings_valid(&d), "the defaults are not valid");
 	check(d.look.motion == 1, "motion is not on by default");
+	check(strcmp(d.wallpaper, "hills") == 0, "the hills are not the default wallpaper");
+	check(settings_wallpaper_ok("aurora", 6) && settings_wallpaper_ok("A", 1) &&
+		  settings_wallpaper_ok("ABCDEFGH.PNG", 12) &&
+		  settings_wallpaper_ok("x_y-z.p", 7) && !settings_wallpaper_ok("A.", 2) &&
+		  !settings_wallpaper_ok(NULL, 1) && !settings_wallpaper_ok("A B", 3),
+	      "wallpaper names");
+	s = d;
+	s.wallpaper[0] = '/';
+	check(!settings_valid(&s), "a bad wallpaper name valid");
+	s = d;
+	for (u32 i = 0; i <= SETTINGS_WALLPAPER_MAX; i++)
+		s.wallpaper[i] = 'A'; /* no NUL at all */
+	check(!settings_valid(&s), "a wallpaper name without its end valid");
 	s = d;
 	s.look.motion = 2;
 	check(!settings_valid(&s) && settings_format(&s, buf, sizeof(buf)) == 0, "motion 2 taken");
@@ -92,9 +107,9 @@ int main(void)
 	check(settings_parse(good, strlen(good), &s), "a good file refused");
 	check(s.look.mode == THEME_DARK && s.look.accent == THEME_GREEN &&
 		  s.look.corners == THEME_SQUARE && s.look.font == THEME_SERIF &&
-		  s.look.glass == 0 && !s.look.motion && s.zone == -330 && s.dock_pos == 1 &&
-		  s.dock_icon == 64 && s.dock_hide && s.dock_count == 2 && s.dock_apps[0] == 1 &&
-		  s.dock_apps[1] == 3,
+		  s.look.glass == 0 && !s.look.motion && strcmp(s.wallpaper, "SUN-1.PNG") == 0 &&
+		  s.zone == -330 && s.dock_pos == 1 && s.dock_icon == 64 && s.dock_hide &&
+		  s.dock_count == 2 && s.dock_apps[0] == 1 && s.dock_apps[1] == 3,
 	      "a good file read wrong");
 	n = settings_format(&s, buf, sizeof(buf));
 	check(n == strlen(good) && memcmp(buf, good, n) == 0, "not written as the file was");
@@ -113,6 +128,14 @@ int main(void)
 	refused("glass 0", "glass -1", "glass below 0 taken");
 	refused("glass 0", "glass 0x10", "glass not a number taken");
 	refused("motion off", "motion maybe", "motion not on or off taken");
+	refused("wallpaper SUN-1.PNG\n", "", "no wallpaper setting taken");
+	refused("SUN-1.PNG", "../A.PNG", "a wallpaper path taken");
+	refused("SUN-1.PNG", "A/B.PNG", "a wallpaper in a folder taken");
+	refused("SUN-1.PNG", "NINECHARS.PNG", "a wallpaper name past 8 letters taken");
+	refused("SUN-1.PNG", "SUN.PNGS", "a wallpaper extension past 3 letters taken");
+	refused("SUN-1.PNG", "SUN.", "a wallpaper with an empty extension taken");
+	refused("SUN-1.PNG", ".PNG", "a wallpaper with no name taken");
+	refused("SUN-1.PNG", "A.B.C", "a wallpaper with two dots taken");
 	refused("motion off\n", "", "no motion setting taken");
 	refused("zone -330", "zone 841", "a zone past +14:00 taken");
 	refused("zone -330", "zone -721", "a zone before -12:00 taken");

@@ -17,6 +17,7 @@
  *   font sans             sans, rounded, serif or simple
  *   glass 80              0 to 100
  *   motion on             on or off (off: "Reduce motion", the wallpaper keeps still)
+ *   wallpaper hills       a drawn scene (hills, aurora) or a photo's file name, 8.3
  *   zone 540              minutes east of UTC, -720 to 840
  *   dock-position bottom  bottom, left or right
  *   dock-size 48          32, 40, 48, 56 or 64
@@ -43,9 +44,12 @@
 #define SETTINGS_DOCK_ICON_STEP 8
 #define SETTINGS_DOCK_APPS	6u
 
+#define SETTINGS_WALLPAPER_MAX 12u /* a scene's name or an 8.3 file name, at most */
+
 struct settings {
 	struct theme_settings look;
-	s32 zone; /* minutes east of UTC */
+	char wallpaper[SETTINGS_WALLPAPER_MAX + 1]; /* NUL-terminated */
+	s32 zone;				    /* minutes east of UTC */
 	u32 dock_pos;
 	s32 dock_icon;
 	bool dock_hide;
@@ -59,6 +63,11 @@ void settings_defaults(struct settings *out);
 /* Names, as the file and the dock command use them; NULL past the end. */
 const char *settings_dock_position_name(u32 i);
 const char *settings_dock_app_name(u32 i);
+
+/* True if name (len bytes) may be the wallpaper: a scene's name, or a file name of 1 to
+ * 8 letters, digits, '_' or '-', then maybe a dot and 1 to 3 more of them. Nothing that
+ * could reach another folder or device. */
+bool settings_wallpaper_ok(const char *name, usize len);
 
 /* True if every value in s is one offered (the dock's apps all different). */
 bool settings_valid(const struct settings *s);

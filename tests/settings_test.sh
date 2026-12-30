@@ -18,6 +18,6 @@ if ! echo 'int main(void){return 0;}' | $HOSTCC $SAN -x c - -o "$OUT/san_probe" 
 fi
 
 # shellcheck disable=SC2086 # SAN holds several words on purpose
-$HOSTCC -std=c17 -O2 -g -Wall -Wextra -Werror $SAN -Iinclude tests/settings_test.c lib/settings.c \
+$HOSTCC -std=c17 -O2 -g -Wall -Wextra -Werror $SAN -Iinclude tests/settings_test.c lib/settings.c lib/wallpaper.c \
     lib/theme.c lib/clock.c lib/stroke_font.c lib/stroke.c lib/gfx.c -o "$OUT/settings_test"
 "$OUT/settings_test"
