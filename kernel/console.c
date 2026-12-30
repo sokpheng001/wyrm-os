@@ -930,9 +930,10 @@ static void scene_tick(void)
 
 /*
  * The scene thread: each frame, the parts that move are drawn again into the wallpaper
- * and onto the screen, with the lock held (a frame is a few small parts). A part wholly
- * under a window is drawn only into the wallpaper: nothing moves where nobody sees it,
- * and the wallpaper is right when the window goes.
+ * and onto the screen, with the lock held (a frame is a few small parts: stars, clouds
+ * or one narrow strip of the northern lights). A part wholly under a window is drawn
+ * only into the wallpaper: nothing moves where nobody sees it, and the wallpaper is
+ * right when the window goes.
  */
 static void scene_main(void *arg)
 {

@@ -258,9 +258,9 @@ Each step is checked by boot runs with screen dumps.
   - [x] Part 2: "Reduce motion" in Appearance, kept in the settings file, stops all movement
   - [ ] Part 3: more of our own scenes (northern lights, slow sea, night city) and movement by day, following the time of day
     - [x] Part 3a: movement by day: soft clouds drifting across the hills' sky, the stars' machinery made general (the parts each frame changes, drawn at that frame), host-tested to mend each frame exactly
-    - [ ] Part 3b: the northern lights, a night scene of our own, chosen with `wallpaper` (with its day look)
+    - [x] Part 3b: the northern lights, a night scene of our own, chosen with `wallpaper` (with its day look)
       - [x] Part 3b-1: scenes to choose from (`wallpaper hills|aurora`), and the northern lights' still picture: high mountains, by night green and violet curtains of light with a small moon and stars, by day a cold clear sky and a low sun; host-tested
-      - [ ] Part 3b-2: the curtains' own slow movement, light enough for a Pi 4
+      - [x] Part 3b-2: the curtains' own slow movement, light enough for a Pi 4: a brighter surge runs along them, redrawing only a narrow strip each frame
       - [x] Part 3b-3: the chosen wallpaper (scene or photo file) kept in the settings file (done before 3b-2, which needs more care to stay light)
     - [ ] Part 3c: the slow sea, by day and by night
     - [ ] Part 3d: the night city (with its day look)

@@ -51,13 +51,15 @@ u32 wallpaper_pixel(u32 w, u32 h, u32 look, u32 x, u32 y);
  * The living wallpaper: slow movement over the picture drawn once. By night twelve
  * brighter stars brighten and fade, each in turn, each in a small square of the sky; by
  * day three soft clouds drift to the right across the sky, about five minutes from one
- * side to the other, between 20% and 44% of the height (above the hills and the sun). A
+ * side to the other, between 20% and 44% of the height (above the hills and the sun).
+ * Under the northern lights a brighter stretch also runs slowly along the curtains,
+ * about two minutes from one side to the other, in a strip of 12% of the width. A
  * frame changes only those parts, so a screen redraws only them, and the glass keeps
  * the blur of the still picture. Frames count from 0 to WALLPAPER_FRAMES - 1 and then
  * start again, the movement going on smoothly.
  */
 #define WALLPAPER_FRAMES      4800u /* frames in one whole cycle of every movement */
-#define WALLPAPER_CHANGES_MAX 12u   /* parts one frame changes, at most */
+#define WALLPAPER_CHANGES_MAX 14u   /* parts one frame changes, at most */
 #define WALLPAPER_TWINKLES    12u
 #define WALLPAPER_CLOUDS      3u
 

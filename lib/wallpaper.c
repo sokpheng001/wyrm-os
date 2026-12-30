@@ -203,13 +203,6 @@ static u32 light(const struct light *g, u32 w, u32 h, u32 x, u32 y, u32 c)
 	return c;
 }
 
-/* The tops of the three hill ranges in column x. */
-static void tops(const struct look *l, u32 w, u32 h, u32 x, s64 out[3])
-{
-	for (u32 i = 0; i < 3; i++)
-		out[i] = hill_top(&l->ranges[i], w, h, x);
-}
-
 /*
  * The northern lights: curtains of light hanging from a wavy lower edge, brightest at
  * that edge and fading upward from green to violet, streaked by fine rays and stronger
@@ -230,11 +223,37 @@ static s64 wave_at(u32 w, u32 x, u32 f, u32 p)
 	return ((s64)2 * x + 1) * HALF * f / w + p;
 }
 
-static u32 aurora(u32 w, u32 h, u32 x, u32 y, u32 c)
+/* What a pixel needs of its column, worked out once for the whole column: the hill
+ * ranges' tops, and the curtains' lower edge, rays, strength across the sky and gain
+ * (SUB in the still picture; more where a surge of light runs along the curtains). */
+struct column {
+	s64 top[3];
+	s64 edge, rays, across;
+	u32 gain;
+};
+
+/* Column x of look l in a w x h picture, the curtains at gain. */
+static void column_of(const struct look *l, u32 w, u32 h, u32 x, u32 gain, struct column *k)
 {
+	for (u32 i = 0; i < 3; i++)
+		k->top[i] = hill_top(&l->ranges[i], w, h, x);
+	k->gain = gain;
+	if (!l->aurora)
+		return;
+
 	s64 wave = 2 * isin(wave_at(w, x, 2, 150)) + isin(wave_at(w, x, 5, 700)); /* -3..3 */
-	s64 edge = (s64)h * AURORA_EDGE * SUB / PERMILLE -
-		   (s64)h * AURORA_WAVE * SUB * wave / (PERMILLE * 3 * SIN_ONE);
+
+	k->edge = (s64)h * AURORA_EDGE * SUB / PERMILLE -
+		  (s64)h * AURORA_WAVE * SUB * wave / (PERMILLE * 3 * SIN_ONE);
+	/* Rays: two fine waves multiplied; the strength across the sky: one slow wave. */
+	k->rays = 150 + 106 * isin(wave_at(w, x, 23, 100)) / SIN_ONE * isin(wave_at(w, x, 9, 400)) /
+			    SIN_ONE;
+	k->across = 160 + 96 * isin(wave_at(w, x, 1, 300)) / SIN_ONE;
+}
+
+static u32 aurora(u32 h, u32 y, const struct column *k, u32 c)
+{
+	s64 edge = k->edge;
 	s64 tall = (s64)h * AURORA_TALL * SUB / PERMILLE + 1;
 	s64 soft = (s64)h * AURORA_SOFT * SUB / PERMILLE + 1;
 	s64 py = ((s64)2 * y + 1) * SUB / 2; /* the row's middle */
@@ -248,17 +267,16 @@ static u32 aurora(u32 w, u32 h, u32 x, u32 y, u32 c)
 		v = (edge - py) * SUB / tall; /* 0 at the edge, SUB at the top */
 		prof = (SUB - v) * (SUB - v) / SUB;
 	}
-	/* Rays: two fine waves multiplied; the strength across the sky: one slow wave. */
-	s64 rays = 150 + 106 * isin(wave_at(w, x, 23, 100)) / SIN_ONE *
-			     isin(wave_at(w, x, 9, 400)) / SIN_ONE;
-	s64 across = 160 + 96 * isin(wave_at(w, x, 1, 300)) / SIN_ONE;
-	s64 alpha = prof * rays / SUB * across / SUB * (s64)AURORA_ALPHA / SUB;
+	s64 alpha = prof * k->rays / SUB * k->across / SUB * (s64)AURORA_ALPHA / SUB;
+
+	if (k->gain != SUB)
+		alpha = alpha * k->gain / SUB;
 
 	return mix(c, mix(AURORA_GREEN, AURORA_VIOLET, (u32)v), alpha > 0 ? (u32)alpha : 0);
 }
 
-/* Pixel x, y, with the column's hill tops already worked out. */
-static u32 pixel(const struct look *l, u32 w, u32 h, u32 x, u32 y, const s64 top[3])
+/* Pixel x, y, with its column already worked out. */
+static u32 pixel(const struct look *l, u32 w, u32 h, u32 x, u32 y, const struct column *k)
 {
 	u32 c = sky(l, h, y);
 
@@ -269,12 +287,12 @@ static u32 pixel(const struct look *l, u32 w, u32 h, u32 x, u32 y, const s64 top
 			c = mix(c, 0xffffffu, STAR_MIN + (v >> 24) % STAR_SPAN);
 	}
 	if (l->aurora)
-		c = aurora(w, h, x, y, c);
+		c = aurora(h, y, k, c);
 	c = light(&l->light, w, h, x, y, c);
 
 	/* Each range covers the part of the pixel's row below its top. */
 	for (u32 i = 0; i < 3; i++) {
-		s64 cover = ((s64)y + 1) * SUB - top[i];
+		s64 cover = ((s64)y + 1) * SUB - k->top[i];
 
 		if (cover > 0)
 			c = mix(c, l->hills[i], cover > SUB ? SUB : (u32)cover);
@@ -300,10 +318,10 @@ u32 wallpaper_pixel(u32 w, u32 h, u32 look, u32 x, u32 y)
 	if (!l || !size_ok(w, h) || x >= w || y >= h)
 		return 0;
 
-	s64 top[3];
+	struct column k;
 
-	tops(l, w, h, x, top);
-	return pixel(l, w, h, x, y, top);
+	column_of(l, w, h, x, SUB, &k);
+	return pixel(l, w, h, x, y, &k);
 }
 
 const char *wallpaper_scene_name(u32 scene)
@@ -322,12 +340,12 @@ bool wallpaper_draw_rect(struct gfx_surface *s, u32 look, struct gfx_rect r)
 
 	r = gfx_rect_intersect(r, (struct gfx_rect){0, 0, (s32)s->width, (s32)s->height});
 	for (s32 x = r.x; x < r.x + r.w; x++) {
-		s64 top[3];
+		struct column k;
 
-		tops(l, s->width, s->height, (u32)x, top);
+		column_of(l, s->width, s->height, (u32)x, SUB, &k);
 		for (s32 y = r.y; y < r.y + r.h; y++)
 			s->pixels[(usize)y * s->stride + (u32)x] =
-			    pixel(l, s->width, s->height, (u32)x, (u32)y, top);
+			    pixel(l, s->width, s->height, (u32)x, (u32)y, &k);
 	}
 	return true;
 }
@@ -339,14 +357,14 @@ bool wallpaper_draw(struct gfx_surface *s, u32 look)
 	if (!l || !s || !s->pixels || s->stride < s->width || !size_ok(s->width, s->height))
 		return false;
 
-	/* Column by column, so each column's hill tops are worked out once. */
+	/* Column by column, so each column's own part is worked out once. */
 	for (u32 x = 0; x < s->width; x++) {
-		s64 top[3];
+		struct column k;
 
-		tops(l, s->width, s->height, x, top);
+		column_of(l, s->width, s->height, x, SUB, &k);
 		for (u32 y = 0; y < s->height; y++)
 			s->pixels[(usize)y * s->stride + x] =
-			    pixel(l, s->width, s->height, x, y, top);
+			    pixel(l, s->width, s->height, x, y, &k);
 	}
 	return true;
 }
@@ -379,7 +397,22 @@ static const u16 cloud_row[WALLPAPER_CLOUDS] = {250, 320, 390}; /* centre, of th
 #define CLOUD_HALF_H 26u  /* the body's half height */
 #define CLOUD_TOP    40u  /* the box above the centre, for the puff */
 
-_Static_assert(WALLPAPER_FRAMES % TWINKLE_FRAMES == 0 && WALLPAPER_FRAMES % CLOUD_FRAMES == 0,
+/*
+ * The northern lights' surge: a brighter stretch of the curtains running slowly along
+ * them from left to right, once every SURGE_FRAMES, as real curtains brighten in waves.
+ * Only the columns it leaves and enters change in a frame: a narrow strip of the
+ * curtains' band, so a small computer redraws little. Its width is thousandths of the
+ * picture's width; its gain is the most light it adds (of 256).
+ */
+#define SURGE_FRAMES 480u /* 2 minutes at 4 frames a second */
+#define SURGE_HALF_W 60u  /* half its width, thousandths of the width */
+#define SURGE_GAIN   140u
+/* The rows the curtains can reach, thousandths of the height (and a pixel's margin). */
+#define SURGE_TOP    (AURORA_EDGE - AURORA_WAVE - AURORA_TALL)
+#define SURGE_BOTTOM (AURORA_EDGE + AURORA_WAVE + AURORA_SOFT)
+
+_Static_assert(WALLPAPER_FRAMES % TWINKLE_FRAMES == 0 && WALLPAPER_FRAMES % CLOUD_FRAMES == 0 &&
+		   WALLPAPER_FRAMES % SURGE_FRAMES == 0,
 	       "every movement repeats within the whole cycle");
 
 /* Star k's centre in a w x h picture. */
@@ -484,6 +517,48 @@ static u32 living(u32 w, u32 h, bool dark, u32 frame, s32 x, s32 y, u32 c)
 	return c;
 }
 
+/* The surge's half width in a w wide picture, in pixels (at least 1). */
+static s64 surge_half(u32 w)
+{
+	s64 v = (s64)w * SURGE_HALF_W / PERMILLE;
+
+	return v > 0 ? v : 1;
+}
+
+/* The surge's centre at frame, in half pixels: from wholly before the picture to wholly
+ * past it. */
+static s64 surge_centre(u32 w, u32 frame)
+{
+	s64 a = surge_half(w), span = (s64)w + 2 * a;
+
+	return 2 * (span * (frame % SURGE_FRAMES) / SURGE_FRAMES - a);
+}
+
+/* The curtains' gain in column x at frame: SUB, and up to SURGE_GAIN more under the
+ * surge, falling smoothly to none at its sides, as (1 - t^2)^2. */
+static u32 surge_gain(u32 w, u32 x, u32 frame)
+{
+	s64 a2 = 2 * surge_half(w), d = 2 * (s64)x + 1 - surge_centre(w, frame);
+
+	if (d <= -a2 || d >= a2)
+		return SUB;
+
+	s64 t = d * SUB / a2, f = SUB - t * t / SUB;
+
+	return SUB + (u32)(f * f / SUB * SURGE_GAIN / SUB);
+}
+
+/* The columns the surge lifts at frame, over the rows the curtains reach (a pixel's
+ * margin each way). */
+static struct gfx_rect surge_rect(u32 w, u32 h, u32 frame)
+{
+	s64 a = surge_half(w), c = surge_centre(w, frame) / 2;
+	s32 y0 = (s32)((u64)h * SURGE_TOP / PERMILLE) - 1;
+	s32 y1 = (s32)((u64)h * SURGE_BOTTOM / PERMILLE) + 2;
+
+	return (struct gfx_rect){(s32)(c - a - 1), y0, (s32)(2 * a + 3), y1 - y0};
+}
+
 /* The smallest rectangle holding both a and b. */
 static struct gfx_rect join(struct gfx_rect a, struct gfx_rect b)
 {
@@ -510,6 +585,18 @@ u32 wallpaper_changes(u32 w, u32 h, u32 look, u32 frame, struct gfx_rect *out)
 		/* Every star's square: some step of its light each frame. */
 		for (u32 k = 0; k < WALLPAPER_TWINKLES; k++)
 			out[n++] = gfx_rect_intersect(twinkle_rect(w, h, k), all);
+		if (look_of(look)->aurora) {
+			/* Where the surge was and where it is: one strip, or two when it starts
+			 * again at the left. */
+			struct gfx_rect was = surge_rect(w, h, last), now = surge_rect(w, h, frame);
+
+			if (now.x >= was.x && now.x <= was.x + was.w) {
+				out[n++] = gfx_rect_intersect(join(was, now), all);
+			} else {
+				out[n++] = gfx_rect_intersect(was, all);
+				out[n++] = gfx_rect_intersect(now, all);
+			}
+		}
 	} else {
 		/* Where each cloud was and where it is now, together. */
 		for (u32 k = 0; k < WALLPAPER_CLOUDS; k++)
@@ -536,11 +623,12 @@ bool wallpaper_draw_frame(struct gfx_surface *s, u32 look, struct gfx_rect r, u3
 	frame %= WALLPAPER_FRAMES;
 	r = gfx_rect_intersect(r, (struct gfx_rect){0, 0, (s32)s->width, (s32)s->height});
 	for (s32 x = r.x; x < r.x + r.w; x++) {
-		s64 top[3];
+		struct column k;
 
-		tops(l, s->width, s->height, (u32)x, top);
+		column_of(l, s->width, s->height, (u32)x,
+			  l->aurora ? surge_gain(s->width, (u32)x, frame) : SUB, &k);
 		for (s32 y = r.y; y < r.y + r.h; y++) {
-			u32 c = pixel(l, s->width, s->height, (u32)x, (u32)y, top);
+			u32 c = pixel(l, s->width, s->height, (u32)x, (u32)y, &k);
 
 			s->pixels[(usize)y * s->stride + (u32)x] =
 			    living(s->width, s->height, dark, frame, x, y, c);

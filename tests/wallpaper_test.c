@@ -264,7 +264,9 @@ static void draw_whole(u32 *to, u32 w, u32 h, u32 look, u32 frame)
 static void living_at(u32 w, u32 h, u32 look)
 {
 	bool dark = look & 1u;
-	static const u32 frames[] = {4798, 4799, 0, 1, 2, 31, 32, 33, 1199, 1200, 2400, 3600};
+	static const u32 frames[] = {4798, 4799, 0,   1,    2,	  31,	32,  33,
+				     479,  480,	 481, 1199, 1200, 2400, 3600};
+	bool lights = look == WALLPAPER_LOOK(WALLPAPER_AURORA, true);
 	const u32 stride = w + 3;
 	struct gfx_surface s = {pix, w, h, stride};
 	struct gfx_surface st = {still, w, h, stride};
@@ -284,7 +286,8 @@ static void living_at(u32 w, u32 h, u32 look)
 		u32 n = wallpaper_changes(w, h, look, frame, parts);
 
 		kept &= n <= WALLPAPER_CHANGES_MAX &&
-			(w < 64 || n == (dark ? 12u : 3u) || (!dark && n >= 1));
+			(w < 64 || n == (dark ? 12u : 3u) || (!dark && n >= 1) ||
+			 (lights && (n == 13 || n == 14)));
 		for (usize i = 0; i < (usize)stride * (h + 1); i++)
 			full[i] = pix[i]; /* the last frame, for "nothing outside" */
 		for (u32 k = 0; k < n; k++) {
@@ -292,9 +295,14 @@ static void living_at(u32 w, u32 h, u32 look)
 
 			inside &= !gfx_rect_empty(r) && r.x >= 0 && r.y >= 0 &&
 				  (u32)(r.x + r.w) <= w && (u32)(r.y + r.h) <= h;
-			if (w >= 64 && dark)
+			if (w >= 64 && dark && k < 12)
 				band &=
 				    r.w == 7 && r.h == 7 && (u64)(r.y + r.h) * 1000 < (u64)h * 450;
+			/* The surge: a narrow strip over the curtains' rows. */
+			if (w >= 64 && dark && k >= 12)
+				band &= lights && (u64)r.w * 1000 <= (u64)w * 130 + 8000 &&
+					(u64)r.y * 1000 >= (u64)h * 85 &&
+					(u64)(r.y + r.h) * 1000 <= (u64)h * 510;
 			if (w >= 64 && !dark)
 				band &= (u64)r.y * 1000 >= (u64)h * 195 &&
 					(u64)(r.y + r.h) * 1000 <= (u64)h * 445;
@@ -338,13 +346,19 @@ static void living_at(u32 w, u32 h, u32 look)
 	failures += !inside + !mends + !kept + !band + !lighter;
 }
 
-/* One pixel of the living wallpaper at frame. */
-static u32 living_pixel(u32 w, u32 h, bool dark, u32 x, u32 y, u32 frame)
+/* One pixel of the living wallpaper in look at frame. */
+static u32 living_look(u32 w, u32 h, u32 look, u32 x, u32 y, u32 frame)
 {
 	struct gfx_surface s = {pix, w, h, w};
 
-	(void)wallpaper_draw_frame(&s, dark, (struct gfx_rect){(s32)x, (s32)y, 1, 1}, frame);
+	(void)wallpaper_draw_frame(&s, look, (struct gfx_rect){(s32)x, (s32)y, 1, 1}, frame);
 	return pix[(usize)y * w + x];
+}
+
+/* One pixel of the dusk hills' living wallpaper at frame. */
+static u32 living_pixel(u32 w, u32 h, bool dark, u32 x, u32 y, u32 frame)
+{
+	return living_look(w, h, dark, x, y, frame);
 }
 
 static void test_living(void)
@@ -406,6 +420,25 @@ static void test_living(void)
 	check(repeat, "the living wallpaper does not repeat");
 	check(boot_stars, "a frame with none of the boot run's stars lit");
 	check(boot_clouds, "a frame with no cloud on the boot run's points");
+
+	/* The northern lights' surge: at frame 240 its middle is column 640 of 1280, where
+	 * the curtains are brighter than in the still picture; far from it (column 100 and
+	 * 1200) they are as still. */
+	const u32 lights = WALLPAPER_LOOK(WALLPAPER_AURORA, true);
+	u32 brighter = 0, moved = 0;
+
+	for (u32 y = 0; y < 800; y++) {
+		u32 still_c = wallpaper_pixel(1280, 800, lights, 640, y);
+		u32 c = living_look(1280, 800, lights, 640, y, 240);
+
+		brighter += lum(c) > lum(still_c) + 20;
+		moved += living_look(1280, 800, lights, 100, y, 240) !=
+			     wallpaper_pixel(1280, 800, lights, 100, y) ||
+			 living_look(1280, 800, lights, 1200, y, 240) !=
+			     wallpaper_pixel(1280, 800, lights, 1200, y);
+	}
+	check(brighter > 60, "the surge does not brighten the curtains");
+	check(moved == 0, "the curtains change away from the surge");
 
 	/* Refusals. */
 	struct gfx_rect parts[WALLPAPER_CHANGES_MAX];
