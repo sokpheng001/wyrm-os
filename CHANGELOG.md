@@ -13,6 +13,9 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+- A network card driver: virtio-net on the `virt` board (virtio 1.2 §5.1, over MMIO). The card's address and link are read from the device and shown in the boot report ("Net:    virtio-net at ..., address 52:54:00:12:34:56, link up"). Frames go through a small card list (`include/net.h`, `kernel/net.c`) that later network layers will use. The card is polled (no interrupts): 8 receive buffers of 2 KiB, one send buffer, and a send gives up after 1 second. Frames shorter than 14 bytes or longer than 1514 are refused; received frames with a bad length are dropped. New boot run `virt-net` (self-test `KERNEL_TEST=net`): it sends an ARP request for QEMU's gateway (10.0.2.2) on QEMU's user network and must get the answer within 3 seconds, and wrong sizes must be refused. A driver with no receive buffers, a broken header or no size check fails it
+
 ### Fixed
 - The `pc-scene` boot run failed once on the CI's slower machine: none of the three twinkling stars it watches differed from the still picture. Its screen was dumped as soon as "Appearance: mode dark ..." was printed, and switching to dark draws the still picture first; the dump came before the scene's next frame (a quarter of a second, longer on a slow machine). The runs that check movement (`pc-scene`, `pc-clouds`) now wait 2 seconds after their last line before the screen dump; every check stays the same
 - The `disk` self-test boot runs get 10 more seconds: QEMU's SD card is slow, and on the CI's slower machine `rpi4-disk` ran out of its 10 seconds twice (on 2026-12-28 and 2026-12-29) while loading HELLO.BIN, after the disk and FAT32 checks had passed. Only the waiting time changes; every check stays the same

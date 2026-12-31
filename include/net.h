@@ -1,0 +1,45 @@
+/*
+ * Project: Wyrm OS
+ * Date: 2026-12-31
+ * Authors: kwan, oda, sokpheng001
+ *
+ * Network cards (kernel/net.c): each driver registers its card with a way to send one
+ * Ethernet frame and to take one received frame. Nothing above the cards yet: the
+ * network stack (ARP, IPv4, ...) comes in later roadmap steps.
+ */
+
+#ifndef WYRM_NET_H
+#define WYRM_NET_H
+
+#include "types.h"
+
+#ifndef __ASSEMBLY__
+
+#define NET_MAC_SIZE  6u    /* bytes in an Ethernet (MAC) address */
+#define NET_FRAME_MIN 14u   /* an Ethernet header: two addresses and the type */
+#define NET_FRAME_MAX 1514u /* the largest frame without its checksum (IEEE 802.3) */
+#define NET_MAX_CARDS 4	    /* most cards registered at once */
+
+struct net_card {
+	const char *name; /* e.g. "virtio-net" */
+	u8 mac[NET_MAC_SIZE];
+	void *ctx; /* the driver's own state */
+	/* Send one frame of len bytes (NET_FRAME_MIN to NET_FRAME_MAX, starting with its
+	 * Ethernet header); false if the card did not take it. */
+	bool (*send)(void *ctx, const void *frame, u32 len);
+	/* Copy one received frame (at most max bytes) into buf: its length, or 0 if none
+	 * is waiting. A longer frame is cut to max. */
+	u32 (*recv)(void *ctx, void *buf, u32 max);
+};
+
+/* Add a card (the structure must stay valid); false if the table is full or the card
+ * lacks a function. */
+bool net_register(const struct net_card *card);
+
+/* Number of cards registered, and card i (NULL if there is none). */
+int net_count(void);
+const struct net_card *net_get(int i);
+
+#endif /* !__ASSEMBLY__ */
+
+#endif /* WYRM_NET_H */

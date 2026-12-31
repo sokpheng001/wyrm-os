@@ -29,6 +29,10 @@ void selftest_user(void);
 /* Reads a line typed by the test harness and prints it back (kernel/selftest_keyboard.c). */
 void selftest_keyboard(void);
 
+/* Sends an ARP request on QEMU's user network and waits for the reply
+ * (kernel/selftest_net.c). */
+void selftest_net(void);
+
 /* Prints where the pointer is at each button press the test harness makes
  * (kernel/selftest_pointer.c). */
 void selftest_pointer(void);

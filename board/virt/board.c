@@ -29,7 +29,9 @@
 #include "lib/aml.h"
 #include "lib/fdt.h"
 #include "lib/kprintf.h"
+#include "lib/string.h"
 #include "mem.h"
+#include "net.h"
 #include "random.h"
 #include "time.h"
 #include "vm.h"
@@ -153,7 +155,23 @@ int hal_mmio_ranges(const struct hal_mmio_range **ranges)
 static struct virtio_blk disk;
 static bool have_disk;
 static struct virtio_input keyboard;
+
+/* A virtio network card, once found, and its entry in the kernel's list of cards. */
+static struct virtio_net netcard;
+
+static bool net_send(void *ctx, const void *frame, u32 len)
+{
+	return virtio_net_send(ctx, frame, len);
+}
+
+static u32 net_recv(void *ctx, void *buf, u32 max)
+{
+	return virtio_net_recv(ctx, buf, max);
+}
+
+static struct net_card net_dev = {"virtio-net", {0}, &netcard, net_send, net_recv};
 static bool have_keyboard;
+static bool have_net;
 
 static int disk_read(void *ctx, u64 sector, void *buf, u32 count)
 {
@@ -964,6 +982,21 @@ void hal_devices_init(uptr dtb)
 			    (void *)disk.base, disk.irq, (unsigned long)disk.sectors,
 			    (unsigned long)(disk.sectors * VIRTIO_BLK_SECTOR_SIZE / 1024),
 			    disk.read_only ? ", read-only" : "");
+		}
+		if (id == (int)VIRTIO_ID_NET && !have_net &&
+		    virtio_net_probe((uptr)slot[i].base, slot[i].irq, &netcard)) {
+			have_net = true;
+			memcpy(net_dev.mac, netcard.mac, sizeof(net_dev.mac));
+			(void)net_register(&net_dev);
+			kprintf(
+			    "Net:    virtio-net at %p, address %02x:%02x:%02x:%02x:%02x:%02x%s, "
+			    "link %s\n",
+			    (void *)netcard.base, netcard.mac[0], netcard.mac[1], netcard.mac[2],
+			    netcard.mac[3], netcard.mac[4], netcard.mac[5],
+			    netcard.has_mac ? "" : " (none given)",
+			    !netcard.link_known ? "not reported"
+			    : netcard.link_up	? "up"
+						: "down");
 		}
 		if (id == (int)VIRTIO_ID_INPUT && !have_keyboard &&
 		    virtio_input_probe((uptr)slot[i].base, slot[i].irq, &keyboard)) {

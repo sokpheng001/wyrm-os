@@ -5,8 +5,7 @@
  *
  * virtio devices over the MMIO transport (OASIS "Virtual I/O Device (VIRTIO)
  * Version 1.2", section 4.2), as found on QEMU's virt board; block and input devices also
- * over PCI
- * (include/drivers/virtio_pci.h).
+ * over PCI (include/drivers/virtio_pci.h). Network cards so far over MMIO only.
  */
 
 #ifndef WYRM_DRIVERS_VIRTIO_H
@@ -18,6 +17,7 @@
 
 /* Device IDs (spec 5). 0 means an empty slot. */
 #define VIRTIO_ID_NONE	  0u
+#define VIRTIO_ID_NET	  1u
 #define VIRTIO_ID_BLOCK	  2u
 #define VIRTIO_ID_CONSOLE 3u
 #define VIRTIO_ID_ENTROPY 4u
@@ -102,6 +102,42 @@ bool virtio_input_probe(uptr base, u32 irq, struct virtio_input *in);
  * device's interrupt; on PCI (polled) the board calls it from the timer tick.
  */
 void virtio_input_poll(struct virtio_input *in);
+
+/*
+ * A network card (5.1): a receive queue kept full of frame buffers and a send queue
+ * that holds one frame at a time. VIRTIO_NET_QUEUE_SIZE entries in each.
+ */
+#define VIRTIO_NET_QUEUE_SIZE 8u
+
+struct virtio_net {
+	uptr base;	 /* MMIO registers */
+	u32 irq;	 /* interrupt number (unused: the card is polled) */
+	u8 mac[6];	 /* its address, from the configuration (or 0 if it gives none) */
+	bool has_mac;	 /* the card gave its address (VIRTIO_NET_F_MAC) */
+	bool link_known; /* the card reports its link (VIRTIO_NET_F_STATUS)... */
+	bool link_up;	 /* ...and the link was up when it was set up */
+	uptr rxq, txq;	 /* one page each: the queues' descriptors and rings */
+	uptr rxbuf[VIRTIO_NET_QUEUE_SIZE / 2];	  /* receive buffers, two to a page */
+	uptr txbuf;				  /* the frame being sent */
+	u16 rx_avail, rx_used, tx_avail, tx_used; /* indexes so far (they wrap) */
+	u64 received, sent;			  /* frames */
+	bool failed; /* a send was never finished: the card is not used again */
+};
+
+/*
+ * Set up the virtio network card at base (VIRTIO_ID_NET): features VERSION_1, MAC and
+ * STATUS, its address and link read, the receive queue filled with buffers. Returns
+ * false, leaving the card reset, if it cannot be set up (or out of memory).
+ */
+bool virtio_net_probe(uptr base, u32 irq, struct virtio_net *net);
+
+/* Send one Ethernet frame (NET_FRAME_MIN to NET_FRAME_MAX bytes), waiting until the card
+ * has taken it (at most a second). False if the length is wrong or the card failed. */
+bool virtio_net_send(struct virtio_net *net, const void *frame, u32 len);
+
+/* Copy one received frame (at most max bytes) into buf and give its buffer back: its
+ * length, or 0 if none has arrived. */
+u32 virtio_net_recv(struct virtio_net *net, void *buf, u32 max);
 
 #endif /* !__ASSEMBLY__ */
 
