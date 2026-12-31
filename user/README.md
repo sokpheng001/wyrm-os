@@ -64,6 +64,18 @@ decides whether to close). Keys typed into a program's window never reach the sh
 program gets another program's input. At most 4 windows per program,
 each usable only through its owner's handle, and all closed when the program ends.
 
+Programs started with the network permission can reach the network, outwards only:
+nothing listens for them. `SYS_NET_LOOKUP` (a host name and its length) returns its IPv4
+address as one number (`WYRM_IPV4(a, b, c, d)` in `user/rt/wyrm.h`), from the DNS server the
+network gave. `SYS_TCP_CONNECT` (address, port) opens a TCP connection and returns its
+handle; there is one connection at a time in the whole system, so a second gets `-EBUSY`.
+`SYS_TCP_SEND` sends up to 4096 bytes and returns once they are acknowledged,
+`SYS_TCP_RECV` reads up to 4096 received bytes, waiting at most the milliseconds given
+(up to 30 seconds), and returns 0 once the other end has closed; `SYS_TCP_CLOSE` closes it.
+Only the program that opened the connection can use it, and it is reset when that program
+ends. Without the permission every call but closing is refused (`-EPERM`; on the desktop
+the user is asked first).
+
 Programs:
 
 - `hello.S` (`HELLO.BIN`, both architectures): prints a greeting and exits with its argument
@@ -81,6 +93,10 @@ Programs:
 - `c/iotest.c` (`IOTEST.BIN`, both architectures): checks the input and output areas for
   the user-mode self-test (copies the input XOR 0xa5 into the output; with other arguments
   writes where it must not, or looks for areas it was not given).
+- `c/nettest.c` (`NETTEST.BIN`, both architectures): checks the network system calls for
+  the network self-test: looks names up and echoes 2000 bytes through the boot run's TCP
+  echo server with the network permission, is refused everything without it, and leaves a
+  connection open for the kernel to reset.
 - `window.S` (`WINDOW.BIN`, both architectures): opens a window, draws a bar, a line of
   text and an 8x8 picture in it, checks that a handle it was not given and pictures outside
   its memory are refused, and with an argument N waits

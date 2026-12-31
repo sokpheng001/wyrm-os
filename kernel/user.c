@@ -16,6 +16,7 @@
 #include "ipc.h"
 #include "keys.h"
 #include "lib/kprintf.h"
+#include "net.h"
 #include "perm.h"
 #include "pmm.h"
 #include "syscall.h"
@@ -239,6 +240,8 @@ static void user_end(int code)
 			console_win_close(p->windows[i]);
 			p->windows[i] = 0;
 		}
+
+	net_release(p->pid);
 
 	/* Leave p's space before freeing it; kernel code and stack are mapped in every space. */
 	unsigned long flags = arch_irq_save();
@@ -621,6 +624,46 @@ static long user_win_put(struct user_proc *p, u64 *a)
 	return 0;
 }
 
+/* net_lookup(name, len): the name copied in, NUL-terminated. */
+static long user_net_lookup(struct user_proc *p, u64 va, u64 len)
+{
+	char name[SYS_NET_NAME_MAX + 1];
+
+	if (len == 0 || len > SYS_NET_NAME_MAX)
+		return -SYS_EINVAL;
+	if (!user_range_ok(p, va, len))
+		return -SYS_EFAULT;
+	user_copy((u8 *)name, (const u8 *)(uptr)va, (usize)len);
+	name[len] = '\0';
+	return net_sys_lookup(name);
+}
+
+/* tcp_send and tcp_recv: the data through a kernel buffer. */
+static long user_tcp_io(struct user_proc *p, u64 nr, const u64 *regs)
+{
+	u64 va = regs[1], len = regs[2] > SYS_NET_CHUNK ? SYS_NET_CHUNK : regs[2];
+
+	if (nr == SYS_TCP_SEND ? !user_range_ok(p, va, len) : !user_range_writable(p, va, len))
+		return -SYS_EFAULT;
+	u8 *buf = kmalloc(SYS_NET_CHUNK);
+	long r;
+
+	if (!buf)
+		return -SYS_ENOMEM;
+	if (nr == SYS_TCP_SEND) {
+		user_copy(buf, (const u8 *)(uptr)va, (usize)len);
+		r = net_sys_send(p->pid, regs[0], buf, (u32)len);
+	} else {
+		u32 wait = regs[3] > SYS_NET_WAIT_MAX ? SYS_NET_WAIT_MAX : (u32)regs[3];
+
+		r = net_sys_recv(p->pid, regs[0], buf, (u32)len, wait);
+		if (r > 0)
+			user_copy((u8 *)(uptr)va, buf, (usize)r);
+	}
+	kfree(buf);
+	return r;
+}
+
 static long syscall_dispatch(u64 nr, u64 *regs);
 
 long user_syscall(u64 nr, u64 *regs)
@@ -742,6 +785,21 @@ static long syscall_dispatch(u64 nr, u64 *regs)
 		return p->out_len == 0	    ? 0
 		       : a1 == SYS_AREA_LEN ? (long)p->out_len
 					    : (long)USER_OUT_BASE;
+	case SYS_NET_LOOKUP:
+		if (!user_may(p, PERM_NETWORK))
+			return -SYS_EPERM;
+		return user_net_lookup(p, a0, a1);
+	case SYS_TCP_CONNECT:
+		if (!user_may(p, PERM_NETWORK))
+			return -SYS_EPERM;
+		return net_sys_connect(p->pid, a0, a1);
+	case SYS_TCP_SEND:
+	case SYS_TCP_RECV:
+		if (!user_may(p, PERM_NETWORK))
+			return -SYS_EPERM;
+		return user_tcp_io(p, nr, regs);
+	case SYS_TCP_CLOSE:
+		return net_sys_close(p->pid, a0);
 	case SYS_KEY_DESTROY:
 		if (a0 > 0xffffffffu)
 			return -SYS_EBADF;

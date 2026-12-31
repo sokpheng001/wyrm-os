@@ -288,7 +288,7 @@ Goal: wired networking in virtual machines, closed by default, with encrypted co
   - [x] Part 2: connections as a client (connect, send, receive, close), with a boot run against a test server on the host
     - [x] Part 2a: connect, send, receive and close in the stack, checked against hostile segments (RFC 5961); host tests only
     - [x] Part 2b: a boot run against a TCP echo server on the host, and a refused port
-- [ ] Socket system calls for programs, only with a new network permission; nothing listens unless asked
+- [x] Socket system calls for programs, only with a new network permission; nothing listens unless asked
 - [ ] Encrypted connections: TLS 1.3 with a post-quantum key exchange (ML-KEM) and 256-bit ciphers, following docs/SECURITY.md
 - [ ] Shell commands: `ping`, `ip`, and fetching a web page over HTTPS
 - [ ] USB Ethernet adapters (CDC-ECM/NCM), to get real laptops online without Wi-Fi

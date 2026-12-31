@@ -16,15 +16,24 @@
  * (lib/netstack_tcp.c): a connection to the boot run's echo server (tests/tcp_echo_server.py,
  * the host's 127.0.0.1:7777, the guest's 10.0.2.2:7777) sends a few kilobytes in several
  * segments, reads every byte back unchanged and closes from both ends; one to the port
- * after it, where nothing listens, is refused.
+ * after it, where nothing listens, is refused. Last, the network system calls from a
+ * program (NETTEST.BIN, user/c/nettest.c): with the network permission it looks names up
+ * and echoes through a connection; without it every call is refused; and a connection
+ * a program leaves open is reset when it ends, so the next one can connect.
  */
 
+#include "exec.h"
+#include "file.h"
 #include "lib/kprintf.h"
 #include "lib/netstack.h"
+#include "lib/string.h"
 #include "net.h"
+#include "perm.h"
 #include "random.h"
 #include "selftest.h"
+#include "thread.h"
 #include "time.h"
+#include "user.h"
 
 #if defined(KERNEL_TEST_NET)
 #define PING_WAIT_MS   3000u
@@ -66,6 +75,47 @@ static u8 tcp_byte(u32 i)
 	return (u8)(i * 7u + (i >> 8));
 }
 
+/* Run NETTEST.BIN with arg and perms to its end: its exit code, or -99 if it could not
+ * run or did not end in time. */
+static int selftest_program(u64 arg, u32 perms)
+{
+	struct user_proc *p = exec_file(file_get_volume(), "NETTEST.BIN", arg, perms);
+	int code = -99;
+
+	if (!p)
+		return code;
+	for (u32 spins = 0; thread_count() > 1 && spins < 100000; spins++)
+		thread_yield();
+	if (thread_count() == 1)
+		code = p->exit_code;
+	user_release(p);
+	return code;
+}
+
+/* The network system calls from programs, whose names go to the boot run's own DNS
+ * server (as the stack's DNS server, for this test only). */
+static void selftest_programs(struct netstack *s)
+{
+	u8 dns[4];
+	u16 dns_port = s->dns_server_port;
+
+	memcpy(dns, s->dns, sizeof(dns));
+	memcpy(s->dns, gateway_ip, sizeof(dns));
+	s->dns_server_port = TEST_DNS_PORT;
+	int with = selftest_program(0, PERM_NETWORK);
+	int without = selftest_program(1, PERM_NONE);
+	int left = selftest_program(2, PERM_NETWORK);
+	int again = left == 0 ? selftest_program(0, PERM_NETWORK) : -99;
+
+	memcpy(s->dns, dns, sizeof(dns));
+	s->dns_server_port = dns_port;
+
+	kprintf("Self-test: net programs: lookups and a TCP echo %d, without the permission %d, "
+		"a connection left open %d, then again %d%s\n",
+		with, without, left, again,
+		with == 0 && without == 0 && left == 0 && again == 0 ? "" : " FAILED");
+}
+
 /* A TCP echo through the host's echo server, then a refused port. */
 static void selftest_tcp(struct netstack *s)
 {
@@ -99,6 +149,8 @@ static void selftest_tcp(struct netstack *s)
 		have, TEST_TCP_PORT, mss, netstack_tcp_text(r), same ? "" : ", CHANGED",
 		closed ? "yes" : "no", TEST_TCP_PORT + 1u, netstack_tcp_text(refused),
 		ok ? "" : " FAILED");
+	if (ok)
+		selftest_programs(s);
 }
 
 void selftest_net(void)

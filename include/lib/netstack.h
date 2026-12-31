@@ -100,6 +100,7 @@ struct netstack {
 	/* From DHCP: the DNS server, the lease and the server that gave it. */
 	bool has_dns;
 	u8 dns[INET_IP_SIZE], dhcp_server[INET_IP_SIZE];
+	u16 dns_server_port; /* the DNS server's UDP port: DNS_PORT, unless a test changes it */
 	u32 lease_s;
 	/* While asking for an address: the transaction, the answer wanted and the one got. */
 	bool dhcp_wait, dhcp_got;

@@ -180,7 +180,8 @@
 #   nodhcp virt only: the normal kernel with a network card and no DHCP server
 #   net    self-test kernel (make KERNEL_TEST=net) with a virtio network card (MMIO on
 #          virt, PCI on pc): DHCP, ARP, ping, DNS (tests/dns_server.py) and a TCP echo
-#          (tests/tcp_echo_server.py) with a refused port
+#          (tests/tcp_echo_server.py) with a refused port, and the network system calls
+#          from a program (NETTEST.BIN)
 #   e1000, e1000-82545em, e1000e  pc only: the same self-test with QEMU's Intel
 #          e1000 (82540EM), e1000-82545em (VMware's e1000) or e1000e (82574L) card
 #          on QEMU's user network: the card is found (address, link up), an ARP request
@@ -1418,7 +1419,7 @@ for run in $RUNS; do
         expect=$(printf '%s\n' "$expect" "$(first_program_expect "$board")" \
             "${SHELL_PROMPT}date" "2026-12-22 21:45:" "UTC" \
             "${SHELL_PROMPT}version" "$BANNER" \
-            "$(ls_line CONTROL.TXT)" "$(ls_line HELLO.TXT)" "$(ls_line NOTES.TXT)" "12 files" \
+            "$(ls_line CONTROL.TXT)" "$(ls_line HELLO.TXT)" "$(ls_line NOTES.TXT)" "13 files" \
             "Hello from the Wyrm OS test disk!" \
             "A file with terminal control bytes: ?[2J? must reach the screen as ?[2J?." \
             "[HELLO.BIN exited with code 42]" \
@@ -2076,7 +2077,9 @@ dock-apps terminal notes"
             "ms, gateway at 52:55:0a:00:02:02" \
             "Self-test: net ping 10.0.2.99: no ARP answer (" \
             "Self-test: net DNS wyrm-test.example is 192.0.2.44, alias.wyrm-test.example is 192.0.2.44, missing.wyrm-test.example: no such name, bad..name: not a host name" \
-            "Self-test: net TCP echo of 3000 bytes from 10.0.2.2:7777 (MSS 1460): done, closed: yes, port 7778: refused")
+            "Self-test: net TCP echo of 3000 bytes from 10.0.2.2:7777 (MSS 1460): done, closed: yes, port 7778: refused" \
+            "perm: thread 2 (NETTEST.BIN) denied network" \
+            "Self-test: net programs: lookups and a TCP echo 0, without the permission 0, a connection left open 0, then again 0")
         ;;
     nodhcp)
         # virt only, the normal kernel with a virtio network card on a network where
@@ -2098,7 +2101,9 @@ dock-apps terminal notes"
         # QEMU's DHCP server, finds the gateway with ARP and pings it, and gets no ARP
         # answer for an unused address (10.0.2.99); looks up names at tests/dns_server.py,
         # and sends 3000 bytes over TCP to tests/tcp_echo_server.py, reads them back and
-        # closes, then is refused at the port after it, where nothing listens.
+        # closes, then is refused at the port after it, where nothing listens; then
+        # NETTEST.BIN (user/c/nettest.c) uses the network system calls with the network
+        # permission, is refused without it, and a connection it leaves open is reset.
         make_args="$make_args KERNEL_TEST=net"
         build_dir="build/$board-test-net"
         forbid="FAILED"
@@ -2125,7 +2130,9 @@ dock-apps terminal notes"
             "ms, gateway at 52:55:0a:00:02:02" \
             "Self-test: net ping 10.0.2.99: no ARP answer (" \
             "Self-test: net DNS wyrm-test.example is 192.0.2.44, alias.wyrm-test.example is 192.0.2.44, missing.wyrm-test.example: no such name, bad..name: not a host name" \
-            "Self-test: net TCP echo of 3000 bytes from 10.0.2.2:7777 (MSS 1460): done, closed: yes, port 7778: refused")
+            "Self-test: net TCP echo of 3000 bytes from 10.0.2.2:7777 (MSS 1460): done, closed: yes, port 7778: refused" \
+            "perm: thread 2 (NETTEST.BIN) denied network" \
+            "Self-test: net programs: lookups and a TCP echo 0, without the permission 0, a connection left open 0, then again 0")
         ;;
     keyburst)
         # virt only, with the virtio keyboard: the kernel says it is ready, then stays
@@ -2298,6 +2305,7 @@ f.seek(n); b = f.read(1); f.seek(n); f.write(bytes([b[0] ^ 1]))' "$refused/WYRM/
             "$(printf '%8s  WINDOW.BIN' "$(wc -c < "$build_dir/user/WINDOW.BIN" | tr -d ' ')")" \
             "$(printf '%8s  SPIN.BIN' "$(wc -c < "$build_dir/user/SPIN.BIN" | tr -d ' ')")" \
             "$(printf '%8s  PNGRD.BIN' "$(wc -c < "$build_dir/user/PNGRD.BIN" | tr -d ' ')")" \
+            "$(printf '%8s  NETTEST.BIN' "$(wc -c < "$build_dir/user/NETTEST.BIN" | tr -d ' ')")" \
             "$(printf '%8s  PHOTO.PNG' "$(wc -c < build/disk-files/PHOTO.PNG | tr -d ' ')")" \
             "bogus: unknown command or wrong arguments (try help)")
     fi

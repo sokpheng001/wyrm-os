@@ -403,6 +403,7 @@ static bool dhcp_apply(struct netstack *s, const struct dhcp_reply *r, const u8 
 	if (!netstack_set_address(s, r->yiaddr, r->mask, gateway))
 		return false;
 	s->has_dns = r->has_dns && !inet_same_ip(r->dns, no_ip);
+	s->dns_server_port = DNS_PORT;
 	memcpy(s->dns, r->dns, INET_IP_SIZE);
 	memcpy(s->dhcp_server, r->server, INET_IP_SIZE);
 	s->lease_s = r->has_lease ? r->lease_s : 0;
@@ -513,7 +514,7 @@ enum netstack_lookup netstack_lookup(struct netstack *s, const char *name, u16 i
 {
 	if (!s->has_dns)
 		return dns_name_ok(name) ? NETSTACK_LOOKUP_NO_SERVER : NETSTACK_LOOKUP_BAD_NAME;
-	return netstack_lookup_at(s, s->dns, DNS_PORT, name, id, port, wait_ms, ip);
+	return netstack_lookup_at(s, s->dns, s->dns_server_port, name, id, port, wait_ms, ip);
 }
 
 const char *netstack_lookup_text(enum netstack_lookup r)

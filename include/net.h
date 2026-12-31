@@ -53,6 +53,22 @@ void net_start(void);
 /* The stack net_start started, or NULL if there is no card. */
 struct netstack *net_stack(void);
 
+/*
+ * The network for programs (the system calls of include/syscall.h, after the caller's
+ * permission and memory are checked): kernel buffers only, results as there (a handle
+ * or a count, or a negated SYS_E* error). pid is the calling program's; the one TCP
+ * connection belongs to the program that opened it. The stack serves one call at a
+ * time: another program's call waits (yielding) until it is free.
+ */
+long net_sys_lookup(const char *name);
+long net_sys_connect(u32 pid, u64 ip, u64 port);
+long net_sys_send(u32 pid, u64 handle, const void *buf, u32 len);
+long net_sys_recv(u32 pid, u64 handle, void *buf, u32 max, u32 wait_ms);
+long net_sys_close(u32 pid, u64 handle);
+
+/* A program ends: reset its connection, if it has one. */
+void net_release(u32 pid);
+
 #endif /* !__ASSEMBLY__ */
 
 #endif /* WYRM_NET_H */
