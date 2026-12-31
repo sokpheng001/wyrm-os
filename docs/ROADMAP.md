@@ -256,7 +256,7 @@ Each step is checked by boot runs with screen dumps.
 - [ ] Wallpapers, part 2: living scenes drawn by Wyrm OS itself, at a low frame rate, paused on battery, when covered or when "Reduce motion" is on, and following the time of day
   - [x] Part 1: the first moving part, twinkling stars in the night hills: four frames a second, each only a few small squares of the screen (the glass keeps the blur of the still picture), stars under a window skipped; host-tested and checked on a screen dump
   - [x] Part 2: "Reduce motion" in Appearance, kept in the settings file, stops all movement
-  - [ ] Part 3: more of our own scenes (northern lights, slow sea, night city) and movement by day, following the time of day
+  - [x] Part 3: more of our own scenes (northern lights, slow sea, night city) and movement by day, following the time of day
     - [x] Part 3a: movement by day: soft clouds drifting across the hills' sky, the stars' machinery made general (the parts each frame changes, drawn at that frame), host-tested to mend each frame exactly
     - [x] Part 3b: the northern lights, a night scene of our own, chosen with `wallpaper` (with its day look)
       - [x] Part 3b-1: scenes to choose from (`wallpaper hills|aurora`), and the northern lights' still picture: high mountains, by night green and violet curtains of light with a small moon and stars, by day a cold clear sky and a low sun; host-tested
@@ -265,9 +265,9 @@ Each step is checked by boot runs with screen dumps.
     - [x] Part 3c: the slow sea, by day and by night
       - [x] Part 3c-1: the sea's still picture (`wallpaper sea`): a calm sea under a low sun by day and a moon by night, long swells in perspective, the light's path on the water; host-tested and checked on the pc's screen
       - [x] Part 3c-2: the sea's own slow movement (the path of light shimmering), light enough for a Pi 4: only the path is redrawn, in two strips
-    - [ ] Part 3d: the night city (with its day look)
+    - [x] Part 3d: the night city (with its day look)
       - [x] Part 3d-1: the city's still picture (`wallpaper city`): far and near towers, by night a third of their windows lit under a moon and stars, by day in a soft haze under a high sun; host-tested and checked on the pc's screen
-      - [ ] Part 3d-2: the city's own slow movement (windows lighting up and going dark), light enough for a Pi 4
+      - [x] Part 3d-2: the city's own slow movement (windows lighting up and going dark), light enough for a Pi 4: a frame changes at most two windows
   - [ ] Part 4: paused on battery, once a laptop's battery can be read
 - [ ] File browser: list the boot volume and open text files in a viewer window
 - [ ] Desktop checked in VMware, VirtualBox, UTM and Parallels by the owner; results and screenshots in docs/HARDWARE.md

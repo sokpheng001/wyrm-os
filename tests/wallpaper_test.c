@@ -358,6 +358,7 @@ static void living_at(u32 w, u32 h, u32 look)
 	bool lights = look == WALLPAPER_LOOK(WALLPAPER_AURORA, true);
 	bool sea = look / 2 == WALLPAPER_SEA; /* the last two parts: the light's path */
 	u32 paths = sea && w >= 64 ? 2 : 0;
+	bool city = look == WALLPAPER_LOOK(WALLPAPER_CITY, true); /* parts past 12: windows */
 	const u32 stride = w + 3;
 	struct gfx_surface s = {pix, w, h, stride};
 	struct gfx_surface st = {still, w, h, stride};
@@ -378,7 +379,8 @@ static void living_at(u32 w, u32 h, u32 look)
 
 		kept &= n <= WALLPAPER_CHANGES_MAX &&
 			(w < 64 || (n == (dark ? 12u : 3u) && !sea) || (!dark && n >= 1) ||
-			 (lights && (n == 13 || n == 14)) || (sea && dark && n == 14));
+			 (lights && (n == 13 || n == 14)) || (sea && dark && n == 14) ||
+			 (city && n >= 12 && n <= 14));
 		for (usize i = 0; i < (usize)stride * (h + 1); i++)
 			full[i] = pix[i]; /* the last frame, for "nothing outside" */
 		for (u32 k = 0; k < n; k++) {
@@ -391,6 +393,14 @@ static void living_at(u32 w, u32 h, u32 look)
 				 * the path's widest (26% of the height) and a margin. */
 				band &= (u64)r.y * 1000 >= (u64)h * 595 && (u32)(r.y + r.h) <= h &&
 					(u64)r.w * 1000 <= (u64)h * 260 + 8000;
+				(void)wallpaper_draw_frame(&s, look, r, frame);
+				continue;
+			}
+			if (w >= 64 && city && k >= 12) {
+				/* A window: small, in the near towers (below 54%). */
+				band &= (u64)r.w * 1000 <= (u64)h * 6 + 1000 &&
+					(u64)r.h * 1000 <= (u64)h * 8 + 1000 &&
+					(u64)r.y * 1000 >= (u64)h * 540;
 				(void)wallpaper_draw_frame(&s, look, r, frame);
 				continue;
 			}
@@ -540,6 +550,64 @@ static void test_living(void)
 	}
 	check(brighter > 60, "the surge does not brighten the curtains");
 	check(moved == 0, "the curtains change away from the surge");
+
+	/* The city's windows by night: most turns change a window (a frame that starts a turn
+	 * has more parts than the stars), none by day; and some time after the start, many
+	 * windows differ from the still picture (about 24 are changed at a time): only
+	 * windows' pixels, each now lit if it was dark or dark if it was lit. */
+	{
+		struct gfx_rect parts[WALLPAPER_CHANGES_MAX];
+		u32 night = WALLPAPER_LOOK(WALLPAPER_CITY, true), turns = 0, day_parts = 0;
+		struct gfx_surface s = {pix, 1280, 800, 1280}, st = {still, 1280, 800, 1280};
+		u32 differ = 0, high = 0, went_dark = 0;
+
+		bool windows_only = true;
+
+		/* Every turn's window is wholly a window of the still picture, at three sizes
+		 * (480 high: a tower beside a wide gap is narrower than its windows' grid). */
+		static const u32 sizes[3][2] = {{1280, 800}, {641, 399}, {768, 480}};
+
+		for (u32 z = 0; z < 3; z++) {
+			u32 zw = sizes[z][0], zh = sizes[z][1];
+			struct gfx_surface zs = {still, zw, zh, zw};
+
+			(void)wallpaper_draw(&zs, night);
+			for (u32 f = 0; f < WALLPAPER_FRAMES; f += 8) {
+				u32 n = wallpaper_changes(zw, zh, night, f, parts);
+
+				for (u32 k = 12; k < n; k++)
+					for (s32 y = parts[k].y; y < parts[k].y + parts[k].h; y++)
+						for (s32 x = parts[k].x;
+						     x < parts[k].x + parts[k].w; x++) {
+							u32 c = still[(u32)y * zw + (u32)x];
+
+							windows_only &=
+							    c == 0xffd48au || c == 0x161c30u;
+						}
+			}
+		}
+		(void)wallpaper_draw(&st, night);
+		for (u32 f = 0; f < WALLPAPER_FRAMES; f += 8) {
+			turns += wallpaper_changes(1280, 800, night, f, parts) > 12;
+			day_parts += wallpaper_changes(1280, 800, night - 1, f, parts) > 3;
+		}
+		check(turns > 300 && day_parts == 0, "the city's windows do not change by night");
+		check(windows_only, "a turn changes pixels that are not a window");
+		(void)wallpaper_draw_frame(&s, night, (struct gfx_rect){0, 0, 1280, 800}, 400);
+		for (u32 i = 0; i < 1280u * 800u; i++)
+			if (pix[i] != still[i] && i / 1280 >= 432) {
+				/* A changed pixel was a window's (lit or dark), and is the other.
+				 */
+				differ++;
+				went_dark += still[i] == 0xffd48au;
+				high += i / 1280 < 440 ||
+					!((still[i] == 0xffd48au && pix[i] == 0x161c30u) ||
+					  (still[i] == 0x161c30u && pix[i] == 0xffd48au));
+			}
+		check(differ > 200 && high == 0, "too few windows changed, or in the wrong place");
+		check(went_dark > 20 && went_dark < differ,
+		      "windows only light up or only go dark");
+	}
 
 	/* The sea's shimmer: by day and by night, glints in the light's path change from one
 	 * frame to the next, and the sea away from the path stays still (x 100 of 1280 by

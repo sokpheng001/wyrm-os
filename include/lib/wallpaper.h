@@ -59,7 +59,8 @@ u32 wallpaper_pixel(u32 w, u32 h, u32 look, u32 x, u32 y);
  * side to the other, between 20% and 44% of the height (above the hills and the sun).
  * Under the northern lights a brighter stretch also runs slowly along the curtains,
  * about two minutes from one side to the other, in a strip of 12% of the width; on the
- * slow sea the glints in the light's path shimmer, only the path changing. A
+ * slow sea the glints in the light's path shimmer, only the path changing; in the night
+ * city a window lights up or goes dark every two seconds, for 48 seconds. A
  * frame changes only those parts, so a screen redraws only them, and the glass keeps
  * the blur of the still picture. Frames count from 0 to WALLPAPER_FRAMES - 1 and then
  * start again, the movement going on smoothly.

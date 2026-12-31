@@ -680,8 +680,20 @@ static const u16 cloud_row[WALLPAPER_CLOUDS] = {250, 320, 390}; /* centre, of th
  */
 #define SHIMMER_FRAMES 16u /* 4 seconds at 4 frames a second */
 
+/*
+ * The city's windows by night: every WINDOW_STEP frames (a "turn") one window, picked by
+ * a hash of the turn's number, changes (a dark one lights up, a lit one goes dark) and
+ * stays changed for WINDOW_TURNS turns, then changes back. So about WINDOW_TURNS windows
+ * are changed at any time, and a frame changes at most two: the one a turn starts and
+ * the one it ends. A window picked twice in that time changes twice, back as it was.
+ */
+#define WINDOW_STEP  8u				      /* 2 seconds at 4 frames a second */
+#define WINDOW_TURNS 24u			      /* a window stays changed 48 seconds */
+#define WINDOW_ALL   (WALLPAPER_FRAMES / WINDOW_STEP) /* turns in the whole cycle */
+
 _Static_assert(WALLPAPER_FRAMES % TWINKLE_FRAMES == 0 && WALLPAPER_FRAMES % CLOUD_FRAMES == 0 &&
-		   WALLPAPER_FRAMES % SURGE_FRAMES == 0 && WALLPAPER_FRAMES % SHIMMER_FRAMES == 0,
+		   WALLPAPER_FRAMES % SURGE_FRAMES == 0 && WALLPAPER_FRAMES % SHIMMER_FRAMES == 0 &&
+		   WALLPAPER_FRAMES % WINDOW_STEP == 0 && WINDOW_TURNS < WINDOW_ALL,
 	       "every movement repeats within the whole cycle");
 
 /* Star k's centre in a w x h picture. */
@@ -845,6 +857,49 @@ static struct gfx_rect path_rect(const struct look *l, u32 w, u32 h, s32 y0, s32
 	return (struct gfx_rect){(s32)(lx - half), y0, (s32)(2 * half + 1), y1 - y0};
 }
 
+/* The window turn t (taken modulo WINDOW_ALL) changes in a w x h picture of look l: the
+ * window's own pixels (the lit or dark part of its cell) nearest a column the turn's
+ * hash picks, or an empty rectangle when that column is a gap between towers. */
+static struct gfx_rect window_of_turn(const struct look *l, u32 w, u32 h, u32 t)
+{
+	struct column k;
+	u32 v = place_hash(t % WINDOW_ALL, 7919u), x = v % w;
+	s32 cw = city_px(h, CITY_WIN_W, 3), ch = city_px(h, CITY_WIN_H, 4);
+
+	if (!l->city)
+		return (struct gfx_rect){0, 0, 0, 0};
+	column_of(l, w, h, x, SUB, 0, &k);
+
+	s32 cols = (city_px(h, CITY_NEAR_W, 8) * 3 / 4 - cw / 2) / cw;
+	s32 rows = ((s32)h - k.near_top - ch) / ch;
+
+	if (k.near_top >= (s32)h || cols <= 0 || rows <= 0)
+		return (struct gfx_rect){0, 0, 0, 0};
+
+	/* The window nearest the pick, in its tower's grid. */
+	s32 col = k.in_tower < cw / 2 ? 0 : (k.in_tower - cw / 2) / cw;
+	s32 row = (s32)((v >> 12) % (u32)rows);
+
+	if (col >= cols)
+		col = cols - 1;
+
+	struct gfx_rect r = {(s32)x - k.in_tower + cw / 2 + col * cw, k.near_top + ch + row * ch,
+			     cw * 55 / 100, ch * 55 / 100};
+	struct column end;
+
+	/* A narrow tower (a gap beside it) may end before its grid does. */
+	column_of(l, w, h, (u32)(r.x + r.w - 1), SUB, 0, &end);
+	if (end.near_top != k.near_top || end.tower != k.tower)
+		return (struct gfx_rect){0, 0, 0, 0};
+	return r;
+}
+
+/* Whether pixel x, y is inside r. */
+static bool in_rect(struct gfx_rect r, s32 x, s32 y)
+{
+	return x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h;
+}
+
 /* The smallest rectangle holding both a and b. */
 static struct gfx_rect join(struct gfx_rect a, struct gfx_rect b)
 {
@@ -889,6 +944,15 @@ u32 wallpaper_changes(u32 w, u32 h, u32 look, u32 frame, struct gfx_rect *out)
 			out[n++] = gfx_rect_intersect(
 			    join(cloud_rect(w, h, k, last), cloud_rect(w, h, k, frame)), all);
 	}
+	if (look_of(look)->city && dark && frame % WINDOW_STEP == 0) {
+		/* A turn starts: its window changes, and the one changed WINDOW_TURNS turns
+		 * ago changes back. */
+		u32 t = frame / WINDOW_STEP;
+
+		out[n++] = gfx_rect_intersect(window_of_turn(look_of(look), w, h, t), all);
+		out[n++] = gfx_rect_intersect(
+		    window_of_turn(look_of(look), w, h, t + WINDOW_ALL - WINDOW_TURNS), all);
+	}
 	if (look_of(look)->sea) {
 		/* The light's path, from the horizon's row down, in two halves. */
 		s32 y0 = (s32)((u64)h * SEA_HORIZON / PERMILLE), mid = y0 + ((s32)h - y0) / 2;
@@ -916,6 +980,18 @@ bool wallpaper_draw_frame(struct gfx_surface *s, u32 look, struct gfx_rect r, u3
 
 	frame %= WALLPAPER_FRAMES;
 	r = gfx_rect_intersect(r, (struct gfx_rect){0, 0, (s32)s->width, (s32)s->height});
+
+	/* By night, the city's windows changed now: those of the last WINDOW_TURNS turns. */
+	struct gfx_rect changed[WINDOW_TURNS];
+	u32 nchanged = 0;
+
+	for (u32 i = 0; l->city && dark && i < WINDOW_TURNS; i++) {
+		struct gfx_rect wr =
+		    window_of_turn(l, s->width, s->height, frame / WINDOW_STEP + WINDOW_ALL - i);
+
+		if (!gfx_rect_empty(gfx_rect_intersect(wr, r)))
+			changed[nchanged++] = wr;
+	}
 	for (s32 x = r.x; x < r.x + r.w; x++) {
 		struct column k;
 
@@ -925,6 +1001,9 @@ bool wallpaper_draw_frame(struct gfx_surface *s, u32 look, struct gfx_rect r, u3
 		for (s32 y = r.y; y < r.y + r.h; y++) {
 			u32 c = pixel(l, s->width, s->height, (u32)x, (u32)y, &k);
 
+			for (u32 i = 0; i < nchanged; i++)
+				if (in_rect(changed[i], x, y))
+					c = c == l->city->lit ? l->city->dark : l->city->lit;
 			s->pixels[(usize)y * s->stride + (u32)x] =
 			    living(s->width, s->height, dark, frame, x, y, c);
 		}
