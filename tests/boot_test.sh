@@ -179,7 +179,8 @@
 #          reported to it, and once it ends the shell gets the keyboard back
 #   nodhcp virt only: the normal kernel with a network card and no DHCP server
 #   net    self-test kernel (make KERNEL_TEST=net) with a virtio network card (MMIO on
-#          virt, PCI on pc)
+#          virt, PCI on pc): DHCP, ARP, ping, DNS (tests/dns_server.py) and a TCP echo
+#          (tests/tcp_echo_server.py) with a refused port
 #   e1000, e1000-82545em, e1000e  pc only: the same self-test with QEMU's Intel
 #          e1000 (82540EM), e1000-82545em (VMware's e1000) or e1000e (82574L) card
 #          on QEMU's user network: the card is found (address, link up), an ARP request
@@ -530,6 +531,7 @@ for run in $RUNS; do
     pc_extra=
     virt_extra=
     dns_port= # the network runs: tests/dns_server.py on 127.0.0.1 at this UDP port
+    tcp_port= # ...and tests/tcp_echo_server.py at this TCP port (the next one stays closed)
     virt_pci_only=
     virt_pci_direct=
     pc_boot= # default: the ESP folder of the variant's own build (set below)
@@ -2054,6 +2056,7 @@ dock-apps terminal notes"
         forbid="FAILED"
         timeout=$((timeout + 10)) # DHCP at boot (up to 4 s) and the pings
         dns_port=53535 # the self-test's names (tests/dns_server.py), at 10.0.2.2
+        tcp_port=7777  # the self-test's TCP echo (tests/tcp_echo_server.py), at 10.0.2.2
         pc_extra="-netdev user,id=n0 -device $variant,netdev=n0,addr=02.0"
         if [ "$variant" = e1000 ]; then
             model=82540EM pci_id=8086:100e
@@ -2072,7 +2075,8 @@ dock-apps terminal notes"
             "Self-test: net ping 10.0.2.2: reply in " \
             "ms, gateway at 52:55:0a:00:02:02" \
             "Self-test: net ping 10.0.2.99: no ARP answer (" \
-            "Self-test: net DNS wyrm-test.example is 192.0.2.44, alias.wyrm-test.example is 192.0.2.44, missing.wyrm-test.example: no such name, bad..name: not a host name")
+            "Self-test: net DNS wyrm-test.example is 192.0.2.44, alias.wyrm-test.example is 192.0.2.44, missing.wyrm-test.example: no such name, bad..name: not a host name" \
+            "Self-test: net TCP echo of 3000 bytes from 10.0.2.2:7777 (MSS 1460): done, closed: yes, port 7778: refused")
         ;;
     nodhcp)
         # virt only, the normal kernel with a virtio network card on a network where
@@ -2092,12 +2096,15 @@ dock-apps terminal notes"
         # are refused; the IPv4 stack pings nothing without an address and refuses a
         # mask with a hole; at boot it gets QEMU's address, gateway and DNS server from
         # QEMU's DHCP server, finds the gateway with ARP and pings it, and gets no ARP
-        # answer for an unused address (10.0.2.99).
+        # answer for an unused address (10.0.2.99); looks up names at tests/dns_server.py,
+        # and sends 3000 bytes over TCP to tests/tcp_echo_server.py, reads them back and
+        # closes, then is refused at the port after it, where nothing listens.
         make_args="$make_args KERNEL_TEST=net"
         build_dir="build/$board-test-net"
         forbid="FAILED"
         timeout=$((timeout + 10)) # DHCP at boot (up to 4 s) and the pings
         dns_port=53535 # the self-test's names (tests/dns_server.py), at 10.0.2.2
+        tcp_port=7777  # the self-test's TCP echo (tests/tcp_echo_server.py), at 10.0.2.2
         if [ "$board" = pc ]; then
             pc_extra="-netdev user,id=n0 -device virtio-net-pci,netdev=n0,addr=02.0"
             expect=$(printf '%s\n' "$expect" "Net:    virtio-net at 00:02.0, address" \
@@ -2117,7 +2124,8 @@ dock-apps terminal notes"
             "Self-test: net ping 10.0.2.2: reply in " \
             "ms, gateway at 52:55:0a:00:02:02" \
             "Self-test: net ping 10.0.2.99: no ARP answer (" \
-            "Self-test: net DNS wyrm-test.example is 192.0.2.44, alias.wyrm-test.example is 192.0.2.44, missing.wyrm-test.example: no such name, bad..name: not a host name")
+            "Self-test: net DNS wyrm-test.example is 192.0.2.44, alias.wyrm-test.example is 192.0.2.44, missing.wyrm-test.example: no such name, bad..name: not a host name" \
+            "Self-test: net TCP echo of 3000 bytes from 10.0.2.2:7777 (MSS 1460): done, closed: yes, port 7778: refused")
         ;;
     keyburst)
         # virt only, with the virtio keyboard: the kernel says it is ready, then stays
@@ -2327,6 +2335,16 @@ f.seek(n); b = f.read(1); f.seek(n); f.write(bytes([b[0] ^ 1]))' "$refused/WYRM/
         nvme_sum=$(cksum < "$nvme_img")
     fi
     dns_pid=
+    tcp_pid=
+    if [ -n "$tcp_port" ]; then
+        $PYTHON tests/tcp_echo_server.py "$tcp_port" > "$LOG_DIR/tcp-$run.log" 2>&1 &
+        tcp_pid=$!
+        n=0
+        while ! grep -q ready "$LOG_DIR/tcp-$run.log" 2>/dev/null && [ $n -lt 50 ]; do
+            sleep 0.1
+            n=$((n + 1))
+        done
+    fi
     if [ -n "$dns_port" ]; then
         $PYTHON tests/dns_server.py "$dns_port" > "$LOG_DIR/dns-$run.log" 2>&1 &
         dns_pid=$!
@@ -2383,6 +2401,10 @@ f.seek(n); b = f.read(1); f.seek(n); f.write(bytes([b[0] ^ 1]))' "$refused/WYRM/
     if [ -n "$dns_pid" ]; then
         kill "$dns_pid" 2>/dev/null
         wait "$dns_pid" 2>/dev/null
+    fi
+    if [ -n "$tcp_pid" ]; then
+        kill "$tcp_pid" 2>/dev/null
+        wait "$tcp_pid" 2>/dev/null
     fi
 
     missing=$(printf '%s\n' "$expect" | while IFS= read -r line; do
