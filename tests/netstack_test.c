@@ -19,7 +19,12 @@
  * server that answers, follows a CNAME, says no, or answers wrongly on purpose (another
  * identifier, question, port or address). TCP segments: built and read back, the
  * checksum against an independent sum, every malformed header or option refused, and
- * sequence numbers and the acceptability test compared across the 2^32 wrap.
+ * sequence numbers and the acceptability test compared across the 2^32 wrap. TCP
+ * connections against a pretend echo server: opened, data sent in pieces no larger than
+ * its MSS or window and echoed back, closed from either end; lost segments sent again,
+ * a closed port refusing, a closed window probed, a silent server timing out, and
+ * hostile segments (from another port or address, a guessed reset or SYN, a SYN-ACK for
+ * another SYN, data out of order or past the window) not believed.
  */
 
 #include "lib/dhcp.h"
@@ -86,6 +91,22 @@ static struct {
 	int dns;
 	u32 dns_queries;
 	int dhcp;
+	/* The pretend TCP server (the gateway, port 7, echoes what it gets; other ports
+	 * refuse): mode 0 honest, 1 silent, 2 SYN-ACK acknowledging another SYN, 3 closes
+	 * first (FIN after its first echo), 4 no echo (only acknowledges), 5 does not
+	 * answer our FIN, 6 answers a SYN with a reset without ACK (not a real refusal). */
+	int tcp;
+	u32 tcp_drop;	      /* drops this many client segments first (lost) */
+	u16 tcp_mss, tcp_wnd; /* what it tells the client */
+	u32 tcp_syns, tcp_segs, tcp_rsts, tcp_fins, tcp_acks; /* client segments seen */
+	u32 tcp_max_data;     /* the largest data in one client segment */
+	u32 tcp_first_data;   /* the data in the first client segment that had any */
+	u16 syn_mss;	      /* the MSS option of the client's last SYN */
+	u32 srv_nxt, cli_nxt; /* its next sequence number, and the client's expected */
+	u16 cli_port;
+	bool srv_fin; /* it has sent its FIN */
+	u8 got[4096]; /* bytes it received in order */
+	u32 got_len;
 	u32 discovers, requests;       /* client messages seen */
 	u8 last_client[DHCP_MSG_SIZE]; /* the last one, as sent */
 } net;
@@ -246,6 +267,122 @@ static bool dns_server(const u8 *f, u32 n)
 	return true;
 }
 
+#define TCP_ECHO_PORT 7u
+#define TCP_SRV_ISS   0xfffffff0u /* the server's numbers wrap during the tests */
+
+/* A TCP segment from the gateway (address src, port sport) to the stack. */
+static void tcp_in(const u8 src[4], u16 sport, u16 dport, u8 flags, u32 seq, u32 ack, u16 wnd,
+		   u16 mss, const u8 *data, u32 len)
+{
+	u8 r[NET_FRAME_MAX];
+	struct tcp_seg t = {.sport = sport,
+			    .dport = dport,
+			    .seq = seq,
+			    .ack = ack,
+			    .flags = flags,
+			    .window = wnd,
+			    .mss = mss};
+	u32 hdr = mss ? 24u : 20u;
+
+	eth_put(r, our_mac, gw_mac, ETH_TYPE_IPV4);
+	u32 l = ipv4_put(r + ETH_HDR_SIZE, src, our_ip, IP_PROTO_TCP, 3, hdr + len);
+
+	l += tcp_put(r + ETH_HDR_SIZE + l, src, our_ip, &t, data, len);
+	push(r, ETH_HDR_SIZE + l);
+}
+
+/* The pretend TCP server's answer to a client segment: whether f was one. */
+static bool tcp_server(const u8 *f, u32 n)
+{
+	struct ipv4_hdr h;
+	struct tcp_seg t;
+
+	if (!ipv4_parse(f + ETH_HDR_SIZE, n - ETH_HDR_SIZE, &h) || h.proto != IP_PROTO_TCP ||
+	    !tcp_parse(h.src, h.dst, f + ETH_HDR_SIZE + h.hdr_len, h.data_len, &t))
+		return false;
+	net.tcp_segs++;
+	if (t.flags & TCP_SYN)
+		net.tcp_syns++;
+	if (t.flags & TCP_RST)
+		net.tcp_rsts++;
+	if (t.flags & TCP_FIN)
+		net.tcp_fins++;
+	if (t.flags == TCP_ACK && t.data_len == 0)
+		net.tcp_acks++;
+	if (t.data_len > net.tcp_max_data)
+		net.tcp_max_data = t.data_len;
+	if (t.data_len && !net.tcp_first_data)
+		net.tcp_first_data = t.data_len;
+	if (t.flags & TCP_SYN)
+		net.syn_mss = t.mss;
+	if (net.tcp_drop) {
+		net.tcp_drop--;
+		return true;
+	}
+	if (net.tcp == 1 || (t.flags & TCP_RST))
+		return true;
+	u16 wnd = net.tcp_wnd ? net.tcp_wnd : 4096;
+
+	if (t.flags & TCP_SYN) {
+		if (net.tcp == 6) {
+			tcp_in(h.dst, t.dport, t.sport, TCP_RST, 0, 0, 0, 0, NULL, 0);
+			return true;
+		}
+		if (t.dport != TCP_ECHO_PORT) {
+			tcp_in(h.dst, t.dport, t.sport, TCP_RST | TCP_ACK, 0, t.seq + 1, 0, 0, NULL,
+			       0);
+			return true;
+		}
+		net.cli_port = t.sport;
+		net.cli_nxt = t.seq + 1;
+		net.srv_nxt = TCP_SRV_ISS + 1;
+		tcp_in(h.dst, TCP_ECHO_PORT, t.sport, TCP_SYN | TCP_ACK, TCP_SRV_ISS,
+		       net.tcp == 2 ? t.seq + 7 : t.seq + 1, wnd, net.tcp_mss, NULL, 0);
+		return true;
+	}
+	if (t.seq != net.cli_nxt) { /* not the next piece: acknowledge what it has */
+		tcp_in(h.dst, TCP_ECHO_PORT, t.sport, TCP_ACK, net.srv_nxt, net.cli_nxt, wnd, 0,
+		       NULL, 0);
+		return true;
+	}
+	u32 take = t.data_len > wnd ? wnd : t.data_len;
+
+	if (net.got_len + take <= sizeof(net.got)) {
+		memcpy(net.got + net.got_len, t.data, take);
+		net.got_len += take;
+	}
+	net.cli_nxt += take;
+	if (take && net.tcp != 4 && !net.srv_fin) {
+		u8 echo[NET_FRAME_MAX];
+
+		memcpy(echo, t.data, take);
+		tcp_in(h.dst, TCP_ECHO_PORT, t.sport, TCP_ACK | TCP_PSH, net.srv_nxt, net.cli_nxt,
+		       wnd, 0, echo, take);
+		net.srv_nxt += take;
+		if (net.tcp == 3) {
+			tcp_in(h.dst, TCP_ECHO_PORT, t.sport, TCP_FIN | TCP_ACK, net.srv_nxt,
+			       net.cli_nxt, wnd, 0, NULL, 0);
+			net.srv_nxt++;
+			net.srv_fin = true;
+		}
+	} else if (take) {
+		tcp_in(h.dst, TCP_ECHO_PORT, t.sport, TCP_ACK, net.srv_nxt, net.cli_nxt, wnd, 0,
+		       NULL, 0);
+	}
+	if ((t.flags & TCP_FIN) && take == t.data_len) {
+		net.cli_nxt++;
+		bool fin = net.tcp != 5 && !net.srv_fin;
+
+		tcp_in(h.dst, TCP_ECHO_PORT, t.sport, (u8)(TCP_ACK | (fin ? TCP_FIN : 0u)),
+		       net.srv_nxt, net.cli_nxt, wnd, 0, NULL, 0);
+		if (fin) {
+			net.srv_nxt++;
+			net.srv_fin = true;
+		}
+	}
+	return true;
+}
+
 /* The gateway answering what the stack sent. */
 static void network(const u8 *f, u32 n)
 {
@@ -279,6 +416,8 @@ static void network(const u8 *f, u32 n)
 	if (eh.type == ETH_TYPE_IPV4 && dhcp_server(f, n))
 		return;
 	if (eh.type == ETH_TYPE_IPV4 && dns_server(f, n))
+		return;
+	if (eh.type == ETH_TYPE_IPV4 && tcp_server(f, n))
 		return;
 	if (eh.type != ETH_TYPE_IPV4 || !net.answer_ping ||
 	    !ipv4_parse(f + ETH_HDR_SIZE, n - ETH_HDR_SIZE, &h) || h.proto != IP_PROTO_ICMP ||
@@ -1118,6 +1257,296 @@ static void test_tcp_segments(void)
 	      "data: start or end inside the window (across the wrap)");
 }
 
+#define CLIENT_PORT 49200u
+#define CLIENT_ISS  0x12345678u
+
+static void fill(u8 *b, u32 n, u32 seed)
+{
+	for (u32 i = 0; i < n; i++)
+		b[i] = (u8)(seed + i * 13u);
+}
+
+static bool same_bytes(const u8 *a, const u8 *b, u32 n)
+{
+	for (u32 i = 0; i < n; i++)
+		if (a[i] != b[i])
+			return false;
+	return true;
+}
+
+/* Read n bytes (in as many pieces as come) into b. */
+static bool read_all(u8 *b, u32 n)
+{
+	u32 have = 0, got;
+
+	while (have < n)
+		if (netstack_tcp_recv(&st, b + have, n - have, 2000, &got) != NETSTACK_TCP_OK)
+			return false;
+		else
+			have += got;
+	return true;
+}
+
+/* A stack connected to the pretend echo server. */
+static bool connected(u16 mss)
+{
+	fresh_stack(true);
+	net.tcp_mss = mss;
+	return netstack_tcp_connect(&st, gw_ip, TCP_ECHO_PORT, CLIENT_PORT, CLIENT_ISS, 5000) ==
+	       NETSTACK_TCP_OK;
+}
+
+static void test_tcp_connect(void)
+{
+	u8 out[300], back[300];
+	u32 got;
+
+	fresh_stack(false);
+	check(netstack_tcp_connect(&st, gw_ip, 7, CLIENT_PORT, 1, 1000) ==
+		      NETSTACK_TCP_NO_ADDRESS &&
+		  sent == 0,
+	      "no TCP connection without an address");
+	fresh_stack(true);
+	check(netstack_tcp_connect(&st, gw_ip, 0, CLIENT_PORT, 1, 1000) == NETSTACK_TCP_BAD_PORT &&
+		  netstack_tcp_connect(&st, gw_ip, 7, 0, 1, 1000) == NETSTACK_TCP_BAD_PORT &&
+		  sent == 0,
+	      "port 0 refused");
+	check(netstack_tcp_send(&st, "x", 1, 100) == NETSTACK_TCP_NOT_OPEN &&
+		  netstack_tcp_recv(&st, out, 1, 100, &got) == NETSTACK_TCP_NOT_OPEN &&
+		  netstack_tcp_close(&st, 100) == NETSTACK_TCP_NOT_OPEN,
+	      "nothing to send, read or close before connecting");
+
+	check(connected(100) && st.tcp.state == NETSTACK_TCP_ESTABLISHED && net.tcp_syns == 1 &&
+		  net.syn_mss == NETSTACK_TCP_MSS && st.tcp.snd_mss == 100 &&
+		  st.tcp.snd_una == CLIENT_ISS + 1 && st.tcp.rcv_nxt == TCP_SRV_ISS + 1,
+	      "connection opened, our MSS told, the server's taken");
+	check(netstack_tcp_connect(&st, gw_ip, 7, CLIENT_PORT + 1, 1, 1000) == NETSTACK_TCP_BUSY,
+	      "one connection at a time");
+	fill(out, sizeof(out), 1);
+	check(netstack_tcp_send(&st, out, 250, 5000) == NETSTACK_TCP_OK &&
+		  net.tcp_max_data == 100 && net.got_len == 250 && same_bytes(net.got, out, 250),
+	      "250 bytes sent in pieces of the server's MSS");
+	check(read_all(back, 250) && same_bytes(back, out, 250) && st.tcp.rx_len == 0,
+	      "the echo read back in order (server numbers across the wrap)");
+	check(netstack_tcp_close(&st, 5000) == NETSTACK_TCP_OK &&
+		  st.tcp.state == NETSTACK_TCP_TIME_WAIT && net.tcp_fins == 1,
+	      "closed: our FIN acknowledged, the server's taken");
+	u32 acks = net.tcp_acks;
+
+	tcp_in(gw_ip, TCP_ECHO_PORT, CLIENT_PORT, TCP_FIN | TCP_ACK, net.srv_nxt - 1, net.cli_nxt,
+	       4096, 0, NULL, 0);
+	netstack_poll(&st, NULL, 0, NULL);
+	check(net.tcp_acks == acks + 1 && st.tcp.state == NETSTACK_TCP_TIME_WAIT,
+	      "TIME-WAIT acknowledges the server's FIN sent again");
+	check(netstack_tcp_connect(&st, gw_ip, TCP_ECHO_PORT, CLIENT_PORT + 1, 99, 5000) ==
+		  NETSTACK_TCP_OK,
+	      "a new connection replaces TIME-WAIT");
+
+	fresh_stack(true);
+	check(netstack_tcp_connect(&st, gw_ip, 9, CLIENT_PORT, 1, 5000) == NETSTACK_TCP_REFUSED &&
+		  st.tcp.state == NETSTACK_TCP_CLOSED,
+	      "a closed port refuses");
+	check(netstack_tcp_connect(&st, far_ip, 9, CLIENT_PORT, 1, 5000) == NETSTACK_TCP_REFUSED,
+	      "far address reached through the gateway");
+
+	fresh_stack(true);
+	net.tcp = 1;
+	check(netstack_tcp_connect(&st, gw_ip, 7, CLIENT_PORT, 5, 5000) == NETSTACK_TCP_TIMEOUT &&
+		  net.tcp_syns == 3 && st.tcp.state == NETSTACK_TCP_CLOSED,
+	      "silent server: SYN sent at 0, 1 and 3 seconds (doubling), then timed out");
+	u64 unasked = st.stats.tcp_unasked;
+
+	tcp_in(gw_ip, 7, CLIENT_PORT, TCP_SYN | TCP_ACK, 1, 6, 4096, 0, NULL, 0);
+	netstack_poll(&st, NULL, 0, NULL);
+	check(st.stats.tcp_unasked == unasked + 1 && st.tcp.state == NETSTACK_TCP_CLOSED,
+	      "a SYN-ACK after the timeout not taken");
+
+	fresh_stack(true);
+	net.tcp = 2;
+	check(netstack_tcp_connect(&st, gw_ip, 7, CLIENT_PORT, 5, 2500) == NETSTACK_TCP_TIMEOUT &&
+		  net.tcp_rsts >= 1,
+	      "a SYN-ACK for another SYN answered with a reset, never taken");
+
+	fresh_stack(true);
+	net.tcp = 6;
+	check(netstack_tcp_connect(&st, gw_ip, 7, CLIENT_PORT, 5, 2500) == NETSTACK_TCP_TIMEOUT,
+	      "a reset without ACK does not refuse a SYN");
+
+	check(connected(9000) && st.tcp.snd_mss == NETSTACK_TCP_MSS,
+	      "a server MSS larger than a frame capped at ours");
+
+	fresh_stack(true);
+	net.tcp_drop = 1;
+	check(netstack_tcp_connect(&st, gw_ip, 7, CLIENT_PORT, 5, 5000) == NETSTACK_TCP_OK &&
+		  net.tcp_syns == 2,
+	      "a lost SYN sent again");
+}
+
+static void test_tcp_transfer(void)
+{
+	u8 out[100], back[100];
+	u32 got;
+
+	check(connected(0) && st.tcp.snd_mss == NETSTACK_TCP_DEFAULT_MSS,
+	      "no MSS option: 536 assumed");
+	net.tcp_drop = 1;
+	fill(out, 50, 7);
+	check(netstack_tcp_send(&st, out, 50, 5000) == NETSTACK_TCP_OK &&
+		  st.stats.tcp_resent == 1 && net.got_len == 50 && same_bytes(net.got, out, 50),
+	      "a lost segment sent again, taken once");
+	check(read_all(back, 50) && same_bytes(back, out, 50), "its echo read");
+
+	/* A window of 30: no segment larger. */
+	check(connected(100), "connected again");
+	net.tcp_wnd = 30;
+	tcp_in(gw_ip, 7, CLIENT_PORT, TCP_ACK, net.srv_nxt, net.cli_nxt, 30, 0, NULL, 0);
+	netstack_poll(&st, NULL, 0, NULL);
+	check(netstack_tcp_send(&st, out, 100, 5000) == NETSTACK_TCP_OK && net.tcp_max_data == 30 &&
+		  net.got_len == 100 && same_bytes(net.got, out, 100),
+	      "segments no larger than the server's window");
+
+	/* The server takes only 30 bytes of each segment without saying so first: the rest is
+	 * sent again from its first unacknowledged byte. */
+	check(connected(100), "connected again");
+	net.tcp_wnd = 30;
+	check(netstack_tcp_send(&st, out, 100, 9000) == NETSTACK_TCP_OK && net.got_len == 100 &&
+		  same_bytes(net.got, out, 100) && net.tcp_max_data == 100,
+	      "a partly acknowledged segment sent again from the first byte missing");
+
+	/* A closed window: probed one byte at a time until it opens. */
+	check(connected(100), "connected again");
+	tcp_in(gw_ip, 7, CLIENT_PORT, TCP_ACK, net.srv_nxt, net.cli_nxt, 0, 0, NULL, 0);
+	netstack_poll(&st, NULL, 0, NULL);
+	check(st.tcp.snd_wnd == 0, "closed window taken");
+	check(netstack_tcp_send(&st, out, 5, 5000) == NETSTACK_TCP_OK && net.tcp_first_data == 1 &&
+		  net.got_len == 5,
+	      "closed window probed with one byte");
+
+	/* The server closes first. */
+	check(connected(100), "connected again");
+	net.tcp = 3;
+	check(netstack_tcp_send(&st, out, 10, 5000) == NETSTACK_TCP_OK && read_all(back, 10) &&
+		  same_bytes(back, out, 10),
+	      "echo before the server closes");
+	check(netstack_tcp_recv(&st, back, 10, 2000, &got) == NETSTACK_TCP_NOT_OPEN && got == 0 &&
+		  st.tcp.state == NETSTACK_TCP_CLOSE_WAIT,
+	      "the server's FIN ends the reading");
+	check(netstack_tcp_send(&st, out, 4, 5000) == NETSTACK_TCP_OK && net.got_len == 14,
+	      "still sending after the server closed");
+	check(netstack_tcp_close(&st, 5000) == NETSTACK_TCP_OK &&
+		  st.tcp.state == NETSTACK_TCP_CLOSED,
+	      "closed after the server (LAST-ACK)");
+
+	/* The server never sends its FIN. */
+	check(connected(100), "connected again");
+	net.tcp = 5;
+	check(netstack_tcp_close(&st, 3000) == NETSTACK_TCP_TIMEOUT &&
+		  st.tcp.state == NETSTACK_TCP_CLOSED && net.tcp_rsts == 1,
+	      "no FIN from the server: reset after the wait");
+
+	/* A silent server while sending. */
+	check(connected(100), "connected again");
+	net.tcp = 1;
+	check(netstack_tcp_send(&st, out, 10, 4000) == NETSTACK_TCP_TIMEOUT &&
+		  st.tcp.state == NETSTACK_TCP_CLOSED && net.tcp_rsts == 1 &&
+		  st.stats.tcp_resent == 2,
+	      "unacknowledged data sent again at 1 and 3 seconds, then reset");
+	check(netstack_tcp_recv(&st, back, 1, 100, &got) == NETSTACK_TCP_NOT_OPEN,
+	      "nothing to read after the timeout");
+}
+
+static void test_tcp_hostile(void)
+{
+	u8 data[NETSTACK_TCP_MSS], back[NETSTACK_TCP_RX_SIZE];
+	u32 got;
+
+	check(connected(100), "connected for the hostile tests");
+	net.tcp = 4; /* only acknowledges */
+	u32 rn = st.tcp.rcv_nxt, una = st.tcp.snd_una;
+	u64 unasked = st.stats.tcp_unasked, challenged = st.stats.tcp_challenged;
+
+	fill(data, sizeof(data), 3);
+	tcp_in(gw_ip, 8, CLIENT_PORT, TCP_ACK, rn, una, 4096, 0, data, 10);
+	tcp_in(other_ip, 7, CLIENT_PORT, TCP_ACK, rn, una, 4096, 0, data, 10);
+	tcp_in(gw_ip, 7, CLIENT_PORT + 1, TCP_ACK, rn, una, 4096, 0, data, 10);
+	netstack_poll(&st, NULL, 0, NULL);
+	check(st.stats.tcp_unasked == unasked + 3 && st.tcp.rx_len == 0,
+	      "segments from another port or address, or to another port, ignored");
+
+	u32 acks = net.tcp_acks;
+
+	tcp_in(gw_ip, 7, CLIENT_PORT, TCP_RST, rn + 1, 0, 0, 0, NULL, 0);
+	tcp_in(gw_ip, 7, CLIENT_PORT, TCP_SYN, rn + 2, 0, 4096, 0, NULL, 0);
+	netstack_poll(&st, NULL, 0, NULL);
+	check(st.tcp.state == NETSTACK_TCP_ESTABLISHED &&
+		  st.stats.tcp_challenged == challenged + 2 && net.tcp_acks == acks + 2,
+	      "a guessed reset or SYN in the window answered with an ACK, not obeyed");
+	tcp_in(gw_ip, 7, CLIENT_PORT, TCP_RST, rn + 100000, 0, 0, 0, NULL, 0);
+	netstack_poll(&st, NULL, 0, NULL);
+	check(st.tcp.state == NETSTACK_TCP_ESTABLISHED && net.tcp_acks == acks + 2,
+	      "a reset outside the window ignored without an answer");
+
+	tcp_in(gw_ip, 7, CLIENT_PORT, TCP_ACK, rn + 5, una, 4096, 0, data, 10);
+	tcp_in(gw_ip, 7, CLIENT_PORT, TCP_ACK, rn + NETSTACK_TCP_RX_SIZE, una, 4096, 0, data, 10);
+	tcp_in(gw_ip, 7, CLIENT_PORT, TCP_ACK, rn, una + 100, 4096, 0, data, 10);
+	tcp_in(gw_ip, 7, CLIENT_PORT, TCP_PSH, rn, 0, 4096, 0, data, 10);
+	netstack_poll(&st, NULL, 0, NULL);
+	check(st.tcp.rx_len == 0 && st.tcp.rcv_nxt == rn && st.tcp.snd_una == una &&
+		  net.tcp_acks == acks + 5,
+	      "data out of order, past the window, acknowledging unsent bytes or without ACK: "
+	      "not taken");
+
+	tcp_in(gw_ip, 7, CLIENT_PORT, TCP_ACK, rn, una, 4096, 0, data, 10);
+	tcp_in(gw_ip, 7, CLIENT_PORT, TCP_ACK, rn, una, 4096, 0, data, 20);
+	netstack_poll(&st, NULL, 0, NULL);
+	check(st.tcp.rx_len == 20 && st.tcp.rcv_nxt == rn + 20 && read_all(back, 20) &&
+		  same_bytes(back, data, 20),
+	      "overlapping data taken once, in order");
+
+	tcp_in(gw_ip, 7, CLIENT_PORT, TCP_ACK | TCP_FIN, st.tcp.rcv_nxt + 5, una, 4096, 0, NULL, 0);
+	netstack_poll(&st, NULL, 0, NULL);
+	check(!st.tcp.peer_fin && st.tcp.state == NETSTACK_TCP_ESTABLISHED,
+	      "a FIN before data still missing not taken");
+
+	/* Fill the ring (the last segment 100 bytes longer than the room left, only partly
+	 * taken): then nothing more is taken until it is read. */
+	rn = st.tcp.rcv_nxt;
+	for (u32 i = 0; i * NETSTACK_TCP_MSS < NETSTACK_TCP_RX_SIZE; i++) {
+		u32 n = NETSTACK_TCP_RX_SIZE - i * NETSTACK_TCP_MSS;
+
+		tcp_in(gw_ip, 7, CLIENT_PORT, TCP_ACK, rn + i * NETSTACK_TCP_MSS, una, 4096, 0,
+		       data, n < NETSTACK_TCP_MSS ? n + 100 : NETSTACK_TCP_MSS);
+	}
+	tcp_in(gw_ip, 7, CLIENT_PORT, TCP_ACK, rn + NETSTACK_TCP_RX_SIZE, una, 4096, 0, data, 1);
+	netstack_poll(&st, NULL, 0, NULL);
+	check(st.tcp.rx_len == NETSTACK_TCP_RX_SIZE && st.tcp.wnd_sent == 0 &&
+		  st.tcp.rcv_nxt == rn + NETSTACK_TCP_RX_SIZE,
+	      "a full ring closes the window and takes no more");
+	acks = net.tcp_acks;
+	check(netstack_tcp_recv(&st, back, 2000, 100, &got) == NETSTACK_TCP_OK && got == 2000 &&
+		  same_bytes(back, data, NETSTACK_TCP_MSS) && net.tcp_acks == acks + 1 &&
+		  st.tcp.wnd_sent == 2000,
+	      "reading opens the window and tells the server");
+	check(netstack_tcp_recv(&st, back, sizeof(back), 100, &got) == NETSTACK_TCP_OK &&
+		  got == NETSTACK_TCP_RX_SIZE - 2000,
+	      "the rest of the ring read across its end");
+
+	/* A bad checksum is not a segment. */
+	unasked = st.stats.tcp_unasked;
+	tcp_in(gw_ip, 7, CLIENT_PORT, TCP_RST, st.tcp.rcv_nxt, 0, 0, 0, NULL, 0);
+	inbox[(in_tail - 1) % QUEUE].b[ETH_HDR_SIZE + IPV4_HDR_SIZE + 16] ^= 1;
+	netstack_poll(&st, NULL, 0, NULL);
+	check(st.stats.tcp_unasked == unasked + 1 && st.tcp.state == NETSTACK_TCP_ESTABLISHED,
+	      "a reset with a bad checksum ignored");
+
+	tcp_in(gw_ip, 7, CLIENT_PORT, TCP_RST, st.tcp.rcv_nxt, 0, 0, 0, NULL, 0);
+	netstack_poll(&st, NULL, 0, NULL);
+	check(st.tcp.state == NETSTACK_TCP_CLOSED &&
+		  netstack_tcp_recv(&st, back, 1, 100, &got) == NETSTACK_TCP_RESET &&
+		  netstack_tcp_send(&st, data, 1, 100) == NETSTACK_TCP_RESET,
+	      "a reset at the exact next number closes the connection");
+}
+
 int main(void)
 {
 	test_checksum();
@@ -1135,6 +1564,9 @@ int main(void)
 	test_dns_answers();
 	test_lookup();
 	test_tcp_segments();
+	test_tcp_connect();
+	test_tcp_transfer();
+	test_tcp_hostile();
 	if (failures) {
 		printf("netstack: %d check(s) failed\n", failures);
 		return 1;

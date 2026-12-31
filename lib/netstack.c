@@ -4,9 +4,9 @@
  * Authors: kwan, oda, sokpheng001
  *
  * A small IPv4 stack over one card: ARP (RFC 826) with a short table, ping (ICMP echo,
- * RFC 792), and a DHCP client (RFC 2131) and DNS lookups (RFC 1035) over UDP (RFC 768). See
- * include/lib/netstack.h for what it answers and what it refuses. Polled: every wait reads the card
- * itself, handling each frame as it comes.
+ * RFC 792), a DHCP client (RFC 2131) and DNS lookups (RFC 1035) over UDP (RFC 768), and TCP
+ * segments handed to lib/netstack_tcp.c. See include/lib/netstack.h for what it answers and
+ * what it refuses. Polled: every wait reads the card itself, handling each frame as it comes.
  */
 
 #include "lib/netstack.h"
@@ -139,8 +139,15 @@ static void handle_ipv4(struct netstack *s, u32 n, const u8 *want_ip, u16 want_s
 	struct icmp_echo e;
 	const u8 *p = s->frame + ETH_HDR_SIZE;
 
-	if (!ipv4_parse(p, n - ETH_HDR_SIZE, &h) || !inet_same_ip(h.dst, s->ip) ||
-	    h.proto != IP_PROTO_ICMP || !icmp_echo_parse(p + h.hdr_len, h.data_len, &e)) {
+	if (!ipv4_parse(p, n - ETH_HDR_SIZE, &h) || !inet_same_ip(h.dst, s->ip)) {
+		s->stats.dropped++;
+		return;
+	}
+	if (h.proto == IP_PROTO_TCP) {
+		netstack_tcp_input(s, &h, p + h.hdr_len);
+		return;
+	}
+	if (h.proto != IP_PROTO_ICMP || !icmp_echo_parse(p + h.hdr_len, h.data_len, &e)) {
 		s->stats.dropped++;
 		return;
 	}

@@ -286,6 +286,8 @@ Goal: wired networking in virtual machines, closed by default, with encrypted co
 - [ ] TCP
   - [x] Part 1: segments (RFC 9293): built and checked, with the MSS option, sequence numbers compared across the wrap and the receive acceptability test; host tests only
   - [ ] Part 2: connections as a client (connect, send, receive, close), with a boot run against a test server on the host
+    - [x] Part 2a: connect, send, receive and close in the stack, checked against hostile segments (RFC 5961); host tests only
+    - [ ] Part 2b: a boot run against a TCP echo server on the host, and a refused port
 - [ ] Socket system calls for programs, only with a new network permission; nothing listens unless asked
 - [ ] Encrypted connections: TLS 1.3 with a post-quantum key exchange (ML-KEM) and 256-bit ciphers, following docs/SECURITY.md
 - [ ] Shell commands: `ping`, `ip`, and fetching a web page over HTTPS

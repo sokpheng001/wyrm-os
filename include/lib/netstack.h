@@ -10,7 +10,9 @@
  * address it has just asked about, sent to its own Ethernet address, which keeps a stranger on the
  * network from filling the table with false entries unasked. DHCP answers are taken only while it
  * asks for an address, and only those that carry its own transaction number; a DNS
- * answer only from the server asked, to the random port and identifier it asked from.
+ * answer only from the server asked, to the random port and identifier it asked from. It
+ * opens TCP connections only when asked to (one at a time, as a client: lib/netstack_tcp.c) and
+ * listens on no port; segments for no connection are dropped without an answer.
  *
  * The card and the clock are passed in, so the host tests drive the same code with a
  * pretend card (tests/netstack_test.c).
@@ -32,6 +34,12 @@
 #define NETSTACK_ARP_RETRY_MS  1000u   /* a request unanswered this long is sent again */
 #define NETSTACK_DHCP_RETRY_MS 1000u   /* a DHCP message unanswered this long is sent again */
 
+#define NETSTACK_TCP_RX_SIZE	 8192u /* bytes received and not yet read, at most */
+#define NETSTACK_TCP_MSS	 1460u /* NET_FRAME_MAX less the Ethernet, IPv4 and TCP headers */
+#define NETSTACK_TCP_DEFAULT_MSS 536u  /* the peer's, when it sends none (RFC 9293 3.7.1) */
+#define NETSTACK_TCP_RTO_MS	 1000u /* first retransmission timeout (RFC 6298 2.1) */
+#define NETSTACK_TCP_RTO_MAX_MS	 8000u /* it doubles after each retransmission up to this */
+
 struct netstack_arp {
 	u8 ip[INET_IP_SIZE];
 	u8 mac[INET_MAC_SIZE];
@@ -41,11 +49,42 @@ struct netstack_arp {
 };
 
 struct netstack_stats {
-	u64 received;	  /* frames read from the card */
-	u64 dropped;	  /* of those, not for us or not understood */
-	u64 arp_answered; /* ARP requests for our address answered */
-	u64 arp_unasked;  /* ARP replies ignored because nothing was asked */
-	u64 echo_ignored; /* ping requests not answered (closed by default) */
+	u64 received;	    /* frames read from the card */
+	u64 dropped;	    /* of those, not for us or not understood */
+	u64 arp_answered;   /* ARP requests for our address answered */
+	u64 arp_unasked;    /* ARP replies ignored because nothing was asked */
+	u64 echo_ignored;   /* ping requests not answered (closed by default) */
+	u64 tcp_unasked;    /* TCP segments for no connection of ours, dropped unanswered */
+	u64 tcp_challenged; /* resets and SYNs not believed, answered with an ACK (RFC 5961) */
+	u64 tcp_resent;	    /* TCP segments sent again */
+};
+
+/* TCP connection states (RFC 9293 3.3.2), those a client goes through. */
+enum netstack_tcp_state {
+	NETSTACK_TCP_CLOSED,
+	NETSTACK_TCP_SYN_SENT,
+	NETSTACK_TCP_ESTABLISHED,
+	NETSTACK_TCP_FIN_WAIT_1,
+	NETSTACK_TCP_FIN_WAIT_2,
+	NETSTACK_TCP_CLOSE_WAIT,
+	NETSTACK_TCP_CLOSING,
+	NETSTACK_TCP_LAST_ACK,
+	NETSTACK_TCP_TIME_WAIT,
+};
+
+/* The one TCP connection (RFC 9293 3.3.1 names the sequence variables). */
+struct netstack_tcp {
+	enum netstack_tcp_state state;
+	u8 ip[INET_IP_SIZE], mac[INET_MAC_SIZE]; /* the peer, and the next hop towards it */
+	u16 port, local_port;
+	u32 iss, snd_una, snd_nxt, snd_wl1, snd_wl2;
+	u32 snd_wnd;  /* the peer's window */
+	u32 snd_mss;  /* the largest segment the peer takes */
+	u32 rcv_nxt;  /* the next byte expected */
+	u32 wnd_sent; /* the window last told to the peer */
+	bool fin_sent, peer_fin, refused, reset;
+	u8 rx[NETSTACK_TCP_RX_SIZE]; /* received bytes not yet read: a ring */
+	u32 rx_start, rx_len;
 };
 
 struct netstack {
@@ -77,6 +116,7 @@ struct netstack {
 	enum dns_result dns_result;
 	u8 dns_ip[INET_IP_SIZE];
 	u32 dns_ttl;
+	struct netstack_tcp tcp;
 };
 
 /* Start a stack on card with clock now_ms (milliseconds), without an address. */
@@ -163,6 +203,55 @@ enum netstack_lookup netstack_lookup_at(struct netstack *s, const u8 server_ip[4
 
 /* A short English text for a lookup result ("no such name", ...). */
 const char *netstack_lookup_text(enum netstack_lookup r);
+
+/* Results of the TCP calls. */
+enum netstack_tcp_result {
+	NETSTACK_TCP_OK,
+	NETSTACK_TCP_NO_ADDRESS, /* the stack has no address */
+	NETSTACK_TCP_NO_ROUTE,	 /* no route to the peer, or no ARP answer */
+	NETSTACK_TCP_BAD_PORT,	 /* port 0 */
+	NETSTACK_TCP_BUSY,	 /* a connection is already open */
+	NETSTACK_TCP_REFUSED,	 /* the peer answered the SYN with a reset: nothing listens */
+	NETSTACK_TCP_TIMEOUT,	 /* no answer in time (an open connection is then reset) */
+	NETSTACK_TCP_RESET,	 /* the peer reset the connection */
+	NETSTACK_TCP_NOT_OPEN,	 /* no connection to use, or the peer has finished sending */
+};
+
+/*
+ * Open a TCP connection to ip, port from local port local_port with initial sequence
+ * number iss (both should be random: RFC 6528, RFC 6056), the SYN sent again with a
+ * doubling timeout while unanswered, waiting at most wait_ms in all. A connection in
+ * TIME-WAIT is replaced (a new local port keeps the two apart). Only the peer's own
+ * answer, to the right ports, acknowledging our SYN, is taken.
+ */
+enum netstack_tcp_result netstack_tcp_connect(struct netstack *s, const u8 ip[4], u16 port,
+					      u16 local_port, u32 iss, u32 wait_ms);
+
+/* Send len bytes and wait until the peer has acknowledged all of them, in segments no
+ * larger than its MSS or window, each sent again while unacknowledged (probing a closed
+ * window one byte at a time). On timeout the connection is reset. */
+enum netstack_tcp_result netstack_tcp_send(struct netstack *s, const void *data, u32 len,
+					   u32 wait_ms);
+
+/* Read up to max received bytes into buf (their count to *got), waiting at most wait_ms
+ * for the first. NETSTACK_TCP_NOT_OPEN once the peer has closed and all is read. */
+enum netstack_tcp_result netstack_tcp_recv(struct netstack *s, void *buf, u32 max, u32 wait_ms,
+					   u32 *got);
+
+/* Close: send our FIN and wait for its acknowledgement and the peer's FIN (RFC 9293
+ * 3.6). The connection then stays in TIME-WAIT, acknowledging a FIN sent again, until
+ * the next connect. On timeout it is reset. */
+enum netstack_tcp_result netstack_tcp_close(struct netstack *s, u32 wait_ms);
+
+/* Reset the connection at once (a RST to the peer if it was open). */
+void netstack_tcp_abort(struct netstack *s);
+
+/* A short English text for a TCP result ("refused", ...). */
+const char *netstack_tcp_text(enum netstack_tcp_result r);
+
+/* Handle a TCP segment p for our address, carried in the IPv4 packet h (netstack_poll
+ * calls this). */
+void netstack_tcp_input(struct netstack *s, const struct ipv4_hdr *h, const u8 *p);
 
 #endif /* !__ASSEMBLY__ */
 
