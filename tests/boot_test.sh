@@ -177,7 +177,8 @@
 #   appinput (pc only) a program's window with the tablet and keyboard: keys typed while it
 #          has the focus and clicks in it reach only that program, its close button is
 #          reported to it, and once it ends the shell gets the keyboard back
-#   net    virt only: self-test kernel (make KERNEL_TEST=net) with a virtio network card
+#   net    self-test kernel (make KERNEL_TEST=net) with a virtio network card (MMIO on
+#          virt, PCI on pc)
 #          on QEMU's user network: the card is found (address, link up), an ARP request
 #          goes out and the gateway's reply comes back; wrong frame sizes are refused
 #   keyboard self-test kernel (make KERNEL_TEST=keyboard; virt, and pc with the PS/2
@@ -218,7 +219,7 @@ after_missing() {
     done
 }
 
-RUNS=${RUNS:-"virt virt-el2 rpi4 virt-fault rpi4-fault virt-abort rpi4-abort virt-irq rpi4-irq virt-timer rpi4-timer virt-pmm rpi4-pmm virt-rodata rpi4-rodata virt-nx rpi4-nx virt-null rpi4-null virt-heap rpi4-heap virt-thread rpi4-thread virt-sched rpi4-sched virt-user rpi4-user virt-disk rpi4-disk virt-keyboard virt-keyburst virt-net virt-shell virt-settings virt-badsettings virt-desktop virt-appwin virt-fonts virt-pci virt-nvme virt-usbkbd virt-usbtablet virt-sata virt-vconsole virt-xhciacpi pc pc-basecpu pc-fullhd pc-pci pc-fault pc-stack pc-pmm pc-rodata pc-nx pc-null pc-guard pc-irq pc-timer pc-ioapic pc-keyboard pc-disk pc-user pc-shell pc-desktop pc-appearance pc-daytime pc-windows pc-appwin pc-permission pc-photo pc-aurora pc-sea pc-city pc-scene pc-clouds pc-still pc-stillday pc-fonts pc-appinput pc-terminal pc-dock pc-dockset pc-poweroff pc-reboot pc-nvme pc-usb pc-usbkbd pc-usbmouse pc-usbtablet pc-usbstick pc-usbboot pc-virtio pc-virtkbd pc-image pc-vhd pc-badsig pc-nosig pc-otherkey virt-uefi virt-uefiimage virt-uefidt virt-uefibad virt-uefigic3 virt-uefipci virt-uefiboot virt-uefihvf virt-uefisata virt-gic3 virt-irqgic3 virt-smash rpi4-smash pc-smash virt-heapsmash rpi4-heapsmash pc-heapsmash virt-kstack rpi4-kstack pc-kstack"}
+RUNS=${RUNS:-"virt virt-el2 rpi4 virt-fault rpi4-fault virt-abort rpi4-abort virt-irq rpi4-irq virt-timer rpi4-timer virt-pmm rpi4-pmm virt-rodata rpi4-rodata virt-nx rpi4-nx virt-null rpi4-null virt-heap rpi4-heap virt-thread rpi4-thread virt-sched rpi4-sched virt-user rpi4-user virt-disk rpi4-disk virt-keyboard virt-keyburst virt-net virt-shell virt-settings virt-badsettings virt-desktop virt-appwin virt-fonts virt-pci virt-nvme virt-usbkbd virt-usbtablet virt-sata virt-vconsole virt-xhciacpi pc pc-basecpu pc-fullhd pc-pci pc-fault pc-stack pc-pmm pc-rodata pc-nx pc-null pc-guard pc-irq pc-timer pc-ioapic pc-keyboard pc-disk pc-user pc-shell pc-desktop pc-appearance pc-daytime pc-windows pc-appwin pc-permission pc-photo pc-aurora pc-sea pc-city pc-scene pc-clouds pc-still pc-stillday pc-fonts pc-appinput pc-terminal pc-dock pc-dockset pc-poweroff pc-reboot pc-nvme pc-usb pc-usbkbd pc-usbmouse pc-usbtablet pc-usbstick pc-usbboot pc-virtio pc-virtkbd pc-net pc-image pc-vhd pc-badsig pc-nosig pc-otherkey virt-uefi virt-uefiimage virt-uefidt virt-uefibad virt-uefigic3 virt-uefipci virt-uefiboot virt-uefihvf virt-uefisata virt-gic3 virt-irqgic3 virt-smash rpi4-smash pc-smash virt-heapsmash rpi4-heapsmash pc-heapsmash virt-kstack rpi4-kstack pc-kstack"}
 LOG_DIR=build/test
 MAKE=${MAKE:-make}
 QEMU_X86=${QEMU_X86:-qemu-system-x86_64}
@@ -2039,17 +2040,25 @@ dock-apps terminal notes"
         boots=2
         ;;
     net)
-        # virt only, with a virtio network card on QEMU's user network (the guest
-        # 10.0.2.15, the gateway 10.0.2.2 at 52:55:0a:00:02:02): the card is found with
-        # QEMU's default address and its link up, an ARP request built by hand goes out
-        # and the gateway's reply comes back; frames of a wrong size are refused.
+        # A virtio network card on QEMU's user network (the guest 10.0.2.15, the gateway
+        # 10.0.2.2 at 52:55:0a:00:02:02), over MMIO on virt and over PCI on pc: the card
+        # is found with QEMU's default address and its link up, an ARP request built by
+        # hand goes out and the gateway's reply comes back; frames of a wrong size are
+        # refused.
         make_args="$make_args KERNEL_TEST=net"
         build_dir="build/$board-test-net"
-        virt_extra="-netdev user,id=n0 -device virtio-net-device,netdev=n0"
         forbid="FAILED"
-        # the card is the third virtio device in use
-        expect=$(printf '%s\n' "$expect" | sed 's/virtio: 32 slots, 2 in use/virtio: 32 slots, 3 in use/')
-        expect=$(printf '%s\n' "$expect" "Net:    virtio-net at 0x" \
+        if [ "$board" = pc ]; then
+            pc_extra="-netdev user,id=n0 -device virtio-net-pci,netdev=n0,addr=02.0"
+            expect=$(printf '%s\n' "$expect" "Net:    virtio-net at 00:02.0, address" \
+                "PCI:    00:02.0 1af4:1000 network, driver virtio-net")
+        else
+            virt_extra="-netdev user,id=n0 -device virtio-net-device,netdev=n0"
+            # the card is the third virtio device in use
+            expect=$(printf '%s\n' "$expect" | sed 's/virtio: 32 slots, 2 in use/virtio: 32 slots, 3 in use/')
+            expect=$(printf '%s\n' "$expect" "Net:    virtio-net at 0x")
+        fi
+        expect=$(printf '%s\n' "$expect" \
             "address 52:54:00:12:34:56, link up" \
             "Self-test: net ARP reply from 10.0.2.2 at 52:55:0a:00:02:02 (" \
             "wrong sizes refused")

@@ -6,7 +6,8 @@
  * virtio devices over PCI (drivers/virtio_pci/virtio_pci.c): the modern transport of
  * OASIS "Virtual I/O Device (VIRTIO) Version 1.2", section 4.1, as on QEMU/KVM, Proxmox
  * and similar hosts: block devices (requests through virtio_blk_rw), keyboards,
- * entropy devices (random data) and consoles.
+ * network cards (frames through virtio_net_send and virtio_net_recv), entropy devices
+ * (random data) and consoles.
  */
 
 #ifndef WYRM_DRIVERS_VIRTIO_PCI_H
@@ -43,6 +44,17 @@ bool virtio_pci_is_input(const struct pci_dev *pci);
  */
 int virtio_pci_input_probe(const struct pci_dev *pci, bool (*map)(u64 addr, u64 size),
 			   struct virtio_input *in, const char **why);
+
+/* Whether pci is a virtio network card: modern (0x1041) or transitional (0x1000). */
+bool virtio_pci_is_net(const struct pci_dev *pci);
+
+/*
+ * Set up the virtio network card pci (5.1) as the MMIO probe does (virtio_net_probe):
+ * features VERSION_1, MAC and STATUS, its address and link read, both queues set up and
+ * the receive queue filled; polled. Returns 0, or -1 with a reason in *why.
+ */
+int virtio_pci_net_probe(const struct pci_dev *pci, bool (*map)(u64 addr, u64 size),
+			 struct virtio_net *net, const char **why);
 
 /* Most random bytes one virtio_pci_rng_read call returns. */
 #define VIRTIO_RNG_MAX 1024u

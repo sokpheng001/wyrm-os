@@ -42,6 +42,7 @@
 #include "lib/hypervisor.h"
 #include "lib/kprintf.h"
 #include "lib/string.h"
+#include "net.h"
 #include "perm.h"
 #include "pmm.h"
 #include "pointer.h"
@@ -660,6 +661,51 @@ static void stick_add(struct xhci *x, struct xhci_device *d)
 	mount_disk(disk_count++);
 }
 
+/* The first virtio network card over PCI (QEMU/KVM, UTM, Proxmox), polled; frames go
+ * through the card list (net.h). */
+static struct virtio_net netcard;
+
+static bool net_send(void *ctx, const void *frame, u32 len)
+{
+	return virtio_net_send(ctx, frame, len);
+}
+
+static u32 net_recv(void *ctx, void *buf, u32 max)
+{
+	return virtio_net_recv(ctx, buf, max);
+}
+
+static struct net_card net_dev = {"virtio-net", {0}, &netcard, net_send, net_recv};
+
+static void network_init(void)
+{
+	for (int i = 0; i < pci_count; i++) {
+		const struct pci_dev *p = &pci_devs[i];
+		const char *why;
+
+		if (!virtio_pci_is_net(p))
+			continue;
+		if (virtio_pci_net_probe(p, x86_mmu_map_device, &netcard, &why) != 0) {
+			pci_claim(p, "virtio-net", false);
+			kprintf("Net:    virtio-net %02x:%02x.%u cannot be used (%s)\n", p->bus,
+				p->dev, p->func, why);
+			continue;
+		}
+		pci_claim(p, "virtio-net", true);
+		memcpy(net_dev.mac, netcard.mac, sizeof(net_dev.mac));
+		(void)net_register(&net_dev);
+		kprintf("Net:    virtio-net at %02x:%02x.%u, address "
+			"%02x:%02x:%02x:%02x:%02x:%02x%s, link %s\n",
+			p->bus, p->dev, p->func, netcard.mac[0], netcard.mac[1], netcard.mac[2],
+			netcard.mac[3], netcard.mac[4], netcard.mac[5],
+			netcard.has_mac ? "" : " (none given)",
+			!netcard.link_known ? "not reported"
+			: netcard.link_up   ? "up"
+					    : "down");
+		return; /* one card for now */
+	}
+}
+
 /* virtio keyboards over PCI (QEMU/KVM, Proxmox), polled like the USB ones. */
 #define VKBD_MAX 2
 
@@ -1086,6 +1132,7 @@ void x86_start(const struct boot_info *bi)
 	disks_init();
 	usb_init();
 	virtio_keyboards_init();
+	network_init();
 	pci_report();
 	boot_volume_init(bi);
 	file_set_volume(program_volume() >= 0 ? &volumes[program_volume()] : NULL);
@@ -1202,6 +1249,8 @@ void x86_start(const struct boot_info *bi)
 	else
 		kprintf("Self-test: I/O APIC FAILED (vector %u, %u then %u interrupts)\n", vec,
 			seen, isa0_seen);
+#elif defined(KERNEL_TEST_NET)
+	selftest_net();
 #elif defined(KERNEL_TEST_KEYBOARD)
 	selftest_keyboard();
 #elif defined(KERNEL_TEST_POINTER)

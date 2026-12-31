@@ -3,7 +3,7 @@
  * Date: 2026-11-27
  * Authors: kwan, oda, sokpheng001
  *
- * virtio-mmio transport, block and input device setup, written from OASIS "Virtual I/O
+ * virtio-mmio transport, block, input and network device setup, written from OASIS "Virtual I/O
  * Device (VIRTIO) Version 1.2" (section numbers below refer to it). Only the
  * version 2 ("modern") register layout is supported. Every register is little-endian,
  * which is also the CPU's byte order on our targets.
@@ -211,5 +211,56 @@ bool virtio_input_probe(uptr base, u32 irq, struct virtio_input *in)
 	}
 	virtio_mmio_driver_ok(base);
 	virtio_input_start(in);
+	return true;
+}
+
+/* The card's address, read until the configuration generation holds still (2.5.1);
+ * false if it never does. */
+static bool read_mac(uptr base, u8 mac[6])
+{
+	for (int tries = 0; tries < CONFIG_READ_TRIES; tries++) {
+		u32 gen = mmio_read32(base + VIRTIO_MMIO_CONFIG_GENERATION);
+
+		for (u32 i = 0; i < 6; i++)
+			mac[i] = mmio_read8(base + VIRTIO_MMIO_CONFIG + VIRTIO_NET_CFG_MAC + i);
+		if (gen == mmio_read32(base + VIRTIO_MMIO_CONFIG_GENERATION))
+			return true;
+	}
+	return false;
+}
+
+bool virtio_net_probe(uptr base, u32 irq, struct virtio_net *net)
+{
+	u64 offered;
+
+	*net = (struct virtio_net){0};
+	if (mmio_read32(base + VIRTIO_MMIO_MAGIC) != VIRTIO_MMIO_MAGIC_VALUE ||
+	    mmio_read32(base + VIRTIO_MMIO_VERSION) != VIRTIO_MMIO_VERSION_2 ||
+	    mmio_read32(base + VIRTIO_MMIO_DEVICE_ID) != VIRTIO_ID_NET)
+		return false;
+	if (!virtio_mmio_negotiate(base, (1ull << VIRTIO_NET_F_MAC) | (1ull << VIRTIO_NET_F_STATUS),
+				   &offered))
+		return false;
+	net->base = base;
+	net->irq = irq;
+	net->has_mac = (offered & (1ull << VIRTIO_NET_F_MAC)) && read_mac(base, net->mac);
+	if (offered & (1ull << VIRTIO_NET_F_STATUS)) {
+		net->link_known = true;
+		net->link_up = (mmio_read16(base + VIRTIO_MMIO_CONFIG + VIRTIO_NET_CFG_STATUS) &
+				VIRTIO_NET_S_LINK_UP) != 0;
+	}
+	if (!virtio_net_fill_queues(net)) {
+		mark_failed(base);
+		return false;
+	}
+	if (!virtio_mmio_setup_queue(base, VIRTIO_NET_RXQ, net->rxq, VIRTIO_NET_QUEUE_SIZE) ||
+	    !virtio_mmio_setup_queue(base, VIRTIO_NET_TXQ, net->txq, VIRTIO_NET_QUEUE_SIZE)) {
+		/* The card may own the first queue already: reset before freeing. */
+		mmio_write32(base + VIRTIO_MMIO_STATUS, 0);
+		virtio_net_free(net);
+		return false;
+	}
+	virtio_mmio_driver_ok(base);
+	virtio_net_start(net);
 	return true;
 }

@@ -138,4 +138,28 @@ bool virtio_input_fill_queue(struct virtio_input *in);
 /* Notify the device of the buffers, once the queue is set up and DRIVER_OK is set. */
 void virtio_input_start(struct virtio_input *in);
 
+/* Network cards, shared with the PCI transport (drivers/virtio/virtio_net.c). */
+
+#define VIRTIO_NET_F_MAC      5u    /* the configuration holds the card's address (5.1.3) */
+#define VIRTIO_NET_F_STATUS   16u   /* the configuration holds the link status */
+#define VIRTIO_NET_CFG_MAC    0x00u /* configuration (5.1.4): the address... */
+#define VIRTIO_NET_CFG_STATUS 0x06u /* ...then the status (16 bits) */
+#define VIRTIO_NET_CFG_LEN    8u
+#define VIRTIO_NET_S_LINK_UP  1u
+#define VIRTIO_NET_RXQ	      0u /* receiveq1 (5.1.2) */
+#define VIRTIO_NET_TXQ	      1u /* transmitq1 */
+
+/* Allocate net's queue pages and buffers (zeroed), fill the receive queue with buffers
+ * all given to the card, and point the send queue's descriptor at the send buffer.
+ * Returns false, with nothing left allocated, if out of memory. */
+bool virtio_net_fill_queues(struct virtio_net *net);
+
+/* Free what virtio_net_fill_queues allocated; only once the card is reset (it may
+ * still own the buffers until then). */
+void virtio_net_free(struct virtio_net *net);
+
+/* Notify the card of its receive buffers, once the queues are set up and DRIVER_OK is
+ * set. */
+void virtio_net_start(struct virtio_net *net);
+
 #endif /* WYRM_DRIVERS_VIRTIO_MMIO_H */

@@ -3,13 +3,14 @@
  * Date: 2026-12-31
  * Authors: kwan, oda, sokpheng001
  *
- * virtio network card (OASIS "Virtual I/O Device (VIRTIO) Version 1.2", section 5.1)
- * over the MMIO transport. Two queues: the receive queue (0) is kept full of 2 KiB
- * buffers, each handed straight back once its frame is copied out; the send queue (1)
- * holds one frame at a time, and a send waits until the card has taken it. Every frame
- * starts with the 12-byte virtio-net header (5.1.6); this driver asks for no offloads,
- * so the header is all zeros on the way out and only its length matters on the way in.
- * The card is polled, its interrupts switched off (2.7.7).
+ * virtio network card (OASIS "Virtual I/O Device (VIRTIO) Version 1.2", section 5.1),
+ * the part shared by both transports: the MMIO one sets the card up in virtio_mmio.c,
+ * the PCI one in drivers/virtio_pci/virtio_pci.c. Two queues: the receive queue (0) is kept full of
+ * 2 KiB buffers, each handed straight back once its frame is copied out; the send queue (1) holds
+ * one frame at a time, and a send waits until the card has taken it. Every frame starts with the
+ * 12-byte virtio-net header (5.1.6); this driver asks for no offloads, so the header is all zeros
+ * on the way out and only its length matters on the way in. The card is polled, its interrupts
+ * switched off (2.7.7).
  */
 
 #include "drivers/virtio.h"
@@ -19,18 +20,6 @@
 #include "net.h"
 #include "pmm.h"
 #include "virtio_mmio.h"
-
-/* Feature bits (5.1.3). */
-#define VIRTIO_NET_F_MAC    5u	/* the configuration holds the card's address */
-#define VIRTIO_NET_F_STATUS 16u /* the configuration holds the link status */
-
-/* Configuration (5.1.4): the address, then the status (VIRTIO_NET_S_LINK_UP). */
-#define VIRTIO_NET_CFG_MAC    0x00u
-#define VIRTIO_NET_CFG_STATUS 0x06u
-#define VIRTIO_NET_S_LINK_UP  1u
-
-#define VIRTIO_NET_RXQ 0u /* receiveq1 (5.1.2) */
-#define VIRTIO_NET_TXQ 1u /* transmitq1 */
 
 /* The header before every frame, with VERSION_1 always 12 bytes (5.1.6). */
 #define VIRTIO_NET_HDR_SIZE 12u
@@ -44,7 +33,6 @@
 
 /* How long a send may take before the card counts as failed. */
 #define SEND_WAIT_MS 1000u
-#define CONFIG_TRIES 100
 
 _Static_assert(VIRTIO_NET_QUEUE_SIZE <= VIRTQ_MAX &&
 		   (VIRTIO_NET_QUEUE_SIZE & (VIRTIO_NET_QUEUE_SIZE - 1)) == 0,
@@ -75,28 +63,14 @@ static void notify(const struct virtio_net *net, u32 q)
 {
 	/* The new available index must be visible before the notification (2.7.13.4). */
 	mmio_barrier();
-	mmio_write32(net->base + VIRTIO_MMIO_QUEUE_NOTIFY, q);
+	if (net->pci)
+		mmio_write16(q == VIRTIO_NET_RXQ ? net->rx_notify : net->tx_notify, (u16)q);
+	else
+		mmio_write32(net->base + VIRTIO_MMIO_QUEUE_NOTIFY, q);
 }
 
-/* The card's address, read until the configuration generation holds still (2.5.1);
- * false if it never does. */
-static bool read_mac(uptr base, u8 mac[6])
+void virtio_net_free(struct virtio_net *net)
 {
-	for (int tries = 0; tries < CONFIG_TRIES; tries++) {
-		u32 gen = mmio_read32(base + VIRTIO_MMIO_CONFIG_GENERATION);
-
-		for (u32 i = 0; i < 6; i++)
-			mac[i] = mmio_read8(base + VIRTIO_MMIO_CONFIG + VIRTIO_NET_CFG_MAC + i);
-		if (gen == mmio_read32(base + VIRTIO_MMIO_CONFIG_GENERATION))
-			return true;
-	}
-	return false;
-}
-
-/* Free everything net holds and reset the card. */
-static void release(struct virtio_net *net)
-{
-	mmio_write32(net->base + VIRTIO_MMIO_STATUS, 0);
 	for (u32 i = 0; i < VIRTIO_NET_QUEUE_SIZE / 2; i++)
 		if (net->rxbuf[i])
 			pmm_free_page(net->rxbuf[i]);
@@ -106,6 +80,9 @@ static void release(struct virtio_net *net)
 		pmm_free_page(net->txq);
 	if (net->txbuf)
 		pmm_free_page(net->txbuf);
+	net->rxq = net->txq = net->txbuf = 0;
+	for (u32 i = 0; i < VIRTIO_NET_QUEUE_SIZE / 2; i++)
+		net->rxbuf[i] = 0;
 }
 
 /* A zeroed page, or 0. */
@@ -118,27 +95,9 @@ static uptr zeroed_page(void)
 	return p;
 }
 
-bool virtio_net_probe(uptr base, u32 irq, struct virtio_net *net)
+bool virtio_net_fill_queues(struct virtio_net *net)
 {
-	u64 offered;
-
-	*net = (struct virtio_net){0};
-	if (mmio_read32(base + VIRTIO_MMIO_MAGIC) != VIRTIO_MMIO_MAGIC_VALUE ||
-	    mmio_read32(base + VIRTIO_MMIO_VERSION) != VIRTIO_MMIO_VERSION_2 ||
-	    mmio_read32(base + VIRTIO_MMIO_DEVICE_ID) != VIRTIO_ID_NET)
-		return false;
-	if (!virtio_mmio_negotiate(base, (1ull << VIRTIO_NET_F_MAC) | (1ull << VIRTIO_NET_F_STATUS),
-				   &offered))
-		return false;
-	net->base = base;
-	net->irq = irq;
-	net->has_mac = (offered & (1ull << VIRTIO_NET_F_MAC)) && read_mac(base, net->mac);
-	if (offered & (1ull << VIRTIO_NET_F_STATUS)) {
-		net->link_known = true;
-		net->link_up = (mmio_read16(base + VIRTIO_MMIO_CONFIG + VIRTIO_NET_CFG_STATUS) &
-				VIRTIO_NET_S_LINK_UP) != 0;
-	}
-
+	net->rx_avail = net->rx_used = net->tx_avail = net->tx_used = 0;
 	net->rxq = zeroed_page();
 	net->txq = zeroed_page();
 	net->txbuf = zeroed_page();
@@ -149,7 +108,7 @@ bool virtio_net_probe(uptr base, u32 irq, struct virtio_net *net)
 		have_all &= net->rxbuf[i] != 0;
 	}
 	if (!have_all) {
-		release(net);
+		virtio_net_free(net); /* the card was given none of it yet */
 		return false;
 	}
 
@@ -172,15 +131,12 @@ bool virtio_net_probe(uptr base, u32 irq, struct virtio_net *net)
 	volatile struct virtq_desc *tx = (void *)(net->txq + QUEUE_OFF_DESC);
 
 	tx[0].addr = (u64)net->txbuf;
-
-	if (!virtio_mmio_setup_queue(base, VIRTIO_NET_RXQ, net->rxq, VIRTIO_NET_QUEUE_SIZE) ||
-	    !virtio_mmio_setup_queue(base, VIRTIO_NET_TXQ, net->txq, VIRTIO_NET_QUEUE_SIZE)) {
-		release(net);
-		return false;
-	}
-	virtio_mmio_driver_ok(base);
-	notify(net, VIRTIO_NET_RXQ);
 	return true;
+}
+
+void virtio_net_start(struct virtio_net *net)
+{
+	notify(net, VIRTIO_NET_RXQ);
 }
 
 bool virtio_net_send(struct virtio_net *net, const void *frame, u32 len)

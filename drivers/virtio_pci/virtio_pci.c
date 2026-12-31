@@ -8,13 +8,14 @@
  * Local Bus Specification 3.0 (capability list, BARs). The device describes where its
  * register blocks are with vendor-specific PCI capabilities; every one of them is checked
  * to lie inside its BAR before use. Requests then go through the shared block and input
- * code (drivers/virtio/virtio_blk.c, virtio_input.c); entropy devices and consoles
+ * code (drivers/virtio/virtio_blk.c, virtio_input.c, virtio_net.c); entropy devices and consoles
  * are driven here.
  */
 
 #include "drivers/virtio_pci.h"
 #include "../virtio/virtio_mmio.h"
 #include "mmio.h"
+#include "net.h"
 #include "pmm.h"
 
 /* PCI configuration space (PCI 3.0, 6.2, 6.7). */
@@ -45,6 +46,8 @@
 #define DEVICE_RNG_TRANSITIONAL 0x1005u
 #define DEVICE_CON_MODERN	(0x1040u + VIRTIO_ID_CONSOLE)
 #define DEVICE_CON_TRANSITIONAL 0x1003u
+#define DEVICE_NET_MODERN	(0x1040u + VIRTIO_ID_NET)
+#define DEVICE_NET_TRANSITIONAL 0x1000u
 
 /* virtio PCI capability (4.1.4): cfg_type, bar, offset, length; notify adds a
  * multiplier. */
@@ -126,6 +129,12 @@ bool virtio_pci_is_console(const struct pci_dev *pci)
 {
 	return pci->vendor == PCI_VENDOR_VIRTIO &&
 	       (pci->device == DEVICE_CON_MODERN || pci->device == DEVICE_CON_TRANSITIONAL);
+}
+
+bool virtio_pci_is_net(const struct pci_dev *pci)
+{
+	return pci->vendor == PCI_VENDOR_VIRTIO &&
+	       (pci->device == DEVICE_NET_MODERN || pci->device == DEVICE_NET_TRANSITIONAL);
 }
 
 bool virtio_pci_is_rng(const struct pci_dev *pci)
@@ -416,6 +425,63 @@ static bool reset(uptr common)
 	while (mmio_read8(common + COMMON_STATUS) != 0 && ++polls < RESET_POLLS)
 		;
 	return polls < RESET_POLLS;
+}
+
+/* The card's address, read until the configuration generation holds still (2.5.1,
+ * 4.1.4.3); false if it never does. */
+static bool read_mac(uptr common, uptr device, u8 mac[NET_MAC_SIZE])
+{
+	for (int tries = 0; tries < CONFIG_READ_TRIES; tries++) {
+		u8 gen = mmio_read8(common + COMMON_GENERATION);
+
+		for (u32 i = 0; i < NET_MAC_SIZE; i++)
+			mac[i] = mmio_read8(device + VIRTIO_NET_CFG_MAC + i);
+		if (gen == mmio_read8(common + COMMON_GENERATION))
+			return true;
+	}
+	return false;
+}
+
+int virtio_pci_net_probe(const struct pci_dev *pci, bool (*map)(u64 addr, u64 size),
+			 struct virtio_net *net, const char **why)
+{
+	struct layout l;
+	u64 accept;
+
+	*net = (struct virtio_net){0};
+	*why = "not a virtio network card";
+	if (!virtio_pci_is_net(pci) ||
+	    !begin(pci, map, VIRTIO_NET_CFG_LEN,
+		   (1ull << VIRTIO_NET_F_MAC) | (1ull << VIRTIO_NET_F_STATUS), &l, &accept, why))
+		return -1;
+	uptr common = l.r[CFG_COMMON].base, device = l.r[CFG_DEVICE].base;
+
+	net->base = common;
+	net->pci = true;
+	net->has_mac = (accept & (1ull << VIRTIO_NET_F_MAC)) && read_mac(common, device, net->mac);
+	if (accept & (1ull << VIRTIO_NET_F_STATUS)) {
+		net->link_known = true;
+		net->link_up =
+		    (mmio_read16(device + VIRTIO_NET_CFG_STATUS) & VIRTIO_NET_S_LINK_UP) != 0;
+	}
+	if (!virtio_net_fill_queues(net)) {
+		*net = (struct virtio_net){0};
+		return fail(common, why, "out of memory");
+	}
+	if (!setup_queue(&l, VIRTIO_NET_RXQ, VIRTIO_NET_QUEUE_SIZE, net->rxq, &net->rx_notify,
+			 why) ||
+	    !setup_queue(&l, VIRTIO_NET_TXQ, VIRTIO_NET_QUEUE_SIZE, net->txq, &net->tx_notify,
+			 why)) {
+		/* FAILED was set, but the card may still own a queue: reset it first, and
+		 * keep the pages (never reused) if it will not reset. */
+		if (reset(common))
+			virtio_net_free(net);
+		*net = (struct virtio_net){0};
+		return -1;
+	}
+	set_status(common, VIRTIO_STATUS_DRIVER_OK);
+	virtio_net_start(net);
+	return 0;
 }
 
 int virtio_pci_rng_read(const struct pci_dev *pci, bool (*map)(u64 addr, u64 size), u8 *out,

@@ -110,8 +110,11 @@ void virtio_input_poll(struct virtio_input *in);
 #define VIRTIO_NET_QUEUE_SIZE 8u
 
 struct virtio_net {
-	uptr base;	 /* MMIO registers */
+	uptr base;	 /* MMIO registers (on PCI: the common configuration block) */
 	u32 irq;	 /* interrupt number (unused: the card is polled) */
+	bool pci;	 /* on the PCI transport: notified through... */
+	uptr rx_notify;	 /* ...the receive queue's notify address and... */
+	uptr tx_notify;	 /* ...the send queue's (16-bit writes) */
 	u8 mac[6];	 /* its address, from the configuration (or 0 if it gives none) */
 	bool has_mac;	 /* the card gave its address (VIRTIO_NET_F_MAC) */
 	bool link_known; /* the card reports its link (VIRTIO_NET_F_STATUS)... */
@@ -125,8 +128,9 @@ struct virtio_net {
 };
 
 /*
- * Set up the virtio network card at base (VIRTIO_ID_NET): features VERSION_1, MAC and
- * STATUS, its address and link read, the receive queue filled with buffers. Returns
+ * Set up the virtio network card at base (VIRTIO_ID_NET, MMIO; virtio_pci_net_probe for
+ * PCI): features VERSION_1, MAC and STATUS, its address and link read, the receive
+ * queue filled with buffers. Returns
  * false, leaving the card reset, if it cannot be set up (or out of memory).
  */
 bool virtio_net_probe(uptr base, u32 irq, struct virtio_net *net);

@@ -274,9 +274,9 @@ Each step is checked by boot runs with screen dumps.
 
 ## Network (after the desktop)
 Goal: wired networking in virtual machines, closed by default, with encrypted connections.
-- [ ] Network card drivers, part 1: virtio-net (QEMU, UTM)
+- [x] Network card drivers, part 1: virtio-net (QEMU, UTM)
   - [x] Part 1a: virtio-net on the `virt` board (MMIO): the card is found, its address and link are in the boot report, and frames are sent and received through a small card list (`include/net.h`); the `virt-net` boot run sends an ARP request on QEMU's user network and gets the gateway's answer
-  - [ ] Part 1b: virtio-net over PCI (`pc`, and UTM's virtual machines)
+  - [x] Part 1b: virtio-net over PCI on `pc` (QEMU, UTM, Proxmox): the same driver code behind the PCI transport; the `pc-net` boot run gets the gateway's ARP answer through a virtio-net PCI card
 - [ ] Network card drivers, part 2: Intel e1000 and e1000e (VMware, VirtualBox)
 - [ ] Ethernet, ARP, IPv4 and ICMP (`ping`), with a boot run on QEMU's user network
 - [ ] UDP and DHCP: an address from the network at boot
