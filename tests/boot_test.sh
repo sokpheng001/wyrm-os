@@ -507,6 +507,7 @@ for run in $RUNS; do
     type_text=
     screen_lines=
     screen_pixels=
+    screen_settle=
     type_device=
     pointer_steps=
     must_exit=
@@ -1672,6 +1673,7 @@ for run in $RUNS; do
         # pc only: stars 4, 5 and 9 of lib/wallpaper.c (centres 972,112, 1126,80 and
         # 1075,264 on a 1280x800 screen) are right of the console's window, below the bar.
         type_when="$SHELL_PROMPT"
+        screen_settle=2
         type_text='desktop\nappearance mode dark\n'
         expect=$(printf '%s\n' "$expect" "$(first_program_expect pc)" \
             "Desktop: the console is in a window, 66x32 characters" \
@@ -1732,6 +1734,7 @@ for run in $RUNS; do
         # pc only: rows 250, 320 and 390 thousandths of the height (200, 256 and 312),
         # x from 840 to 1270 every 20 pixels: the points tests/wallpaper_test.c checks.
         type_when="$SHELL_PROMPT"
+        screen_settle=2
         type_text='desktop\n'
         expect=$(printf '%s\n' "$expect" "$(first_program_expect pc)" \
             "Desktop: the console is in a window, 66x32 characters")
@@ -2266,6 +2269,10 @@ f.seek(n); b = f.read(1); f.seek(n); f.write(bytes([b[0] ^ 1]))' "$refused/WYRM/
         waited=$((waited + 1))
     done
 
+    # Runs that check something moving: let the scene draw a few frames after the last
+    # line (a change of look draws the still picture first, and on a slow machine the
+    # next frame can come after the screen dump).
+    [ -n "$screen_settle" ] && sleep "$screen_settle"
     check_screen
     # Runs that switch the machine off: QEMU must exit by itself, soon.
     still_running=
