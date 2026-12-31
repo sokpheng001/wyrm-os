@@ -17,7 +17,9 @@
  * a cut option) refused. DNS: host names checked, hostile answers (pointer loops,
  * forward pointers, names and records cut off) refused, and lookups through a pretend
  * server that answers, follows a CNAME, says no, or answers wrongly on purpose (another
- * identifier, question, port or address).
+ * identifier, question, port or address). TCP segments: built and read back, the
+ * checksum against an independent sum, every malformed header or option refused, and
+ * sequence numbers and the acceptability test compared across the 2^32 wrap.
  */
 
 #include "lib/dhcp.h"
@@ -976,6 +978,146 @@ static void test_lookup(void)
 	      "no address: nothing asked");
 }
 
+/* An independent TCP checksum (pseudo-header with protocol 6), written into p. */
+static void tcp_refix(u8 *p, u32 n, const u8 src[4], const u8 dst[4])
+{
+	u32 sum = 0;
+
+	p[16] = p[17] = 0;
+	for (u32 i = 0; i < 4; i += 2)
+		sum += (u32)(src[i] << 8 | src[i + 1]) + (u32)(dst[i] << 8 | dst[i + 1]);
+	sum += 6 + n;
+	for (u32 i = 0; i < n; i += 2)
+		sum += (u32)p[i] << 8 | (i + 1 < n ? p[i + 1] : 0);
+	while (sum >> 16)
+		sum = (sum & 0xffff) + (sum >> 16);
+	sum = ~sum & 0xffff;
+	p[16] = (u8)(sum >> 8);
+	p[17] = (u8)sum;
+}
+
+static void test_tcp_segments(void)
+{
+	u8 p[128], q[128];
+	struct tcp_seg t, out;
+
+	t = (struct tcp_seg){.sport = 49152,
+			     .dport = 80,
+			     .seq = 0xfffffff0u,
+			     .ack = 0,
+			     .flags = TCP_SYN,
+			     .window = 4096,
+			     .mss = 1460};
+	u32 n = tcp_put(p, our_ip, gw_ip, &t, NULL, 0);
+
+	check(n == 24 && tcp_parse(our_ip, gw_ip, p, n, &out) && out.sport == 49152 &&
+		  out.dport == 80 && out.seq == 0xfffffff0u && out.flags == TCP_SYN &&
+		  out.window == 4096 && out.mss == 1460 && out.data_len == 0,
+	      "SYN with MSS round trip");
+	memcpy(q, p, n);
+	tcp_refix(q, n, our_ip, gw_ip);
+	check(q[16] == p[16] && q[17] == p[17], "TCP checksum matches an independent sum");
+	check(!tcp_parse(our_ip, other_ip, p, n, &out), "TCP checksum covers the addresses");
+
+	t = (struct tcp_seg){.sport = 49152,
+			     .dport = 80,
+			     .seq = 7,
+			     .ack = 9,
+			     .flags = TCP_ACK | TCP_PSH,
+			     .window = 512};
+	n = tcp_put(p, our_ip, gw_ip, &t, (const u8 *)"hello", 5);
+	check(n == 25 && tcp_parse(our_ip, gw_ip, p, n, &out) && out.data_len == 5 &&
+		  out.data[4] == 'o' && out.mss == 0 && out.ack == 9,
+	      "data segment round trip (odd length)");
+	check(!tcp_parse(our_ip, gw_ip, p, n - 1, &out), "TCP length is the IP data length");
+	p[22] ^= 1;
+	check(!tcp_parse(our_ip, gw_ip, p, n, &out), "TCP with a changed byte refused");
+	p[22] ^= 1;
+	check(!tcp_parse(our_ip, gw_ip, p, 19, &out), "shorter than a TCP header refused");
+
+	struct {
+		u32 at;
+		u8 value;
+		const char *what;
+	} bad[] = {
+	    {12, 0x40, "TCP header length 16 refused"},
+	    {12, 0x70, "TCP header length past the segment refused"},
+	    {13, TCP_SYN | TCP_FIN, "SYN with FIN refused"},
+	    {13, TCP_SYN | TCP_RST, "SYN with RST refused"},
+	};
+	for (u32 i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+		memcpy(q, p, n);
+		q[bad[i].at] = bad[i].value;
+		tcp_refix(q, n, our_ip, gw_ip);
+		check(!tcp_parse(our_ip, gw_ip, q, n, &out), bad[i].what);
+	}
+
+	/* A header claiming 28 bytes in a 25-byte segment whose last bytes are NOPs: refused
+	 * without reading past the segment (an exact-size copy, under the sanitizer). */
+	memcpy(q, p, 20);
+	memset(q + 20, 1, 5);
+	q[12] = 0x70;
+	tcp_refix(q, 25, our_ip, gw_ip);
+	{
+		u8 *exact = malloc(25);
+
+		memcpy(exact, q, 25);
+		check(!tcp_parse(our_ip, gw_ip, exact, 25, &out),
+		      "header longer than the segment refused");
+		free(exact);
+	}
+
+	/* Options in a 32-byte header (12 option bytes) before 5 data bytes. */
+	struct {
+		u8 opt[12];
+		bool ok;
+		u16 mss;
+		const char *what;
+	} opts[] = {
+	    {{1, 1, 2, 4, 5, 0xb4, 8, 6, 0, 0, 0, 0}, true, 1460, "NOPs, MSS, unknown skipped"},
+	    {{0, 2, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0}, true, 0, "END stops the options"},
+	    {{2, 3, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0}, false, 0, "MSS of length 3 refused"},
+	    {{8, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}, false, 0, "option length 1 refused"},
+	    {{1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 8, 10}, false, 0, "option past the header refused"},
+	    {{1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 8}, false, 0, "option cut by the header's end"},
+	};
+	for (u32 i = 0; i < sizeof(opts) / sizeof(opts[0]); i++) {
+		memcpy(q, p, 20);
+		q[12] = 0x80;
+		memcpy(q + 20, opts[i].opt, 12);
+		memcpy(q + 32, "hello", 5);
+		tcp_refix(q, 37, our_ip, gw_ip);
+		bool ok = tcp_parse(our_ip, gw_ip, q, 37, &out);
+
+		check(ok == opts[i].ok && (!ok || (out.mss == opts[i].mss && out.data_len == 5 &&
+						   out.data[0] == 'h')),
+		      opts[i].what);
+	}
+
+	check(tcp_seq_lt(0xfffffff0u, 0x10) && !tcp_seq_lt(0x10, 0xfffffff0u) &&
+		  !tcp_seq_lt(5, 5) && tcp_seq_le(5, 5) && tcp_seq_lt(1, 2) &&
+		  !tcp_seq_le(4, 0x80000005u) && tcp_seq_lt(0x80000005u, 4),
+	      "sequence numbers compared across the wrap");
+	t.flags = TCP_SYN;
+	t.data_len = 0;
+	check(tcp_seg_len(&t) == 1, "SYN counts one");
+	t.flags = TCP_FIN | TCP_ACK;
+	t.data_len = 5;
+	check(tcp_seg_len(&t) == 6, "data and FIN count");
+
+	u32 nx = 0xfffffffeu; /* the window 0xfffffffe .. 7 wraps */
+
+	check(tcp_acceptable(nx, 0, nx, 0) && !tcp_acceptable(nx + 1, 0, nx, 0),
+	      "empty segment, closed window: only rcv_nxt");
+	check(tcp_acceptable(3, 0, nx, 10) && !tcp_acceptable(8, 0, nx, 10) &&
+		  !tcp_acceptable(nx - 1, 0, nx, 10),
+	      "empty segment, open window (across the wrap)");
+	check(!tcp_acceptable(nx, 1, nx, 0), "data with a closed window refused");
+	check(tcp_acceptable(nx - 3, 5, nx, 10) && tcp_acceptable(7, 5, nx, 10) &&
+		  !tcp_acceptable(nx - 6, 5, nx, 10) && !tcp_acceptable(8, 5, nx, 10),
+	      "data: start or end inside the window (across the wrap)");
+}
+
 int main(void)
 {
 	test_checksum();
@@ -992,6 +1134,7 @@ int main(void)
 	test_dns_names();
 	test_dns_answers();
 	test_lookup();
+	test_tcp_segments();
 	if (failures) {
 		printf("netstack: %d check(s) failed\n", failures);
 		return 1;

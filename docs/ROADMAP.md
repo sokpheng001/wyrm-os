@@ -284,6 +284,8 @@ Goal: wired networking in virtual machines, closed by default, with encrypted co
 - [x] UDP and DHCP: an address from the network at boot
 - [x] DNS: names to addresses
 - [ ] TCP
+  - [x] Part 1: segments (RFC 9293): built and checked, with the MSS option, sequence numbers compared across the wrap and the receive acceptability test; host tests only
+  - [ ] Part 2: connections as a client (connect, send, receive, close), with a boot run against a test server on the host
 - [ ] Socket system calls for programs, only with a new network permission; nothing listens unless asked
 - [ ] Encrypted connections: TLS 1.3 with a post-quantum key exchange (ML-KEM) and 256-bit ciphers, following docs/SECURITY.md
 - [ ] Shell commands: `ping`, `ip`, and fetching a web page over HTTPS

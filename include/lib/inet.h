@@ -4,7 +4,8 @@
  * Authors: kwan, oda, sokpheng001
  *
  * Internet packets (lib/inet.c): the Ethernet header (IEEE 802.3), ARP for IPv4 over
- * Ethernet (RFC 826), the IPv4 header (RFC 791) and ICMP echo messages (RFC 792), with
+ * Ethernet (RFC 826), the IPv4 header (RFC 791), ICMP echo messages (RFC 792), UDP
+ * datagrams (RFC 768) and TCP segments (RFC 9293), with
  * the Internet checksum (RFC 1071). Only building and checking: no state. Everything is
  * in network byte order (big-endian) on the wire; the structures here hold plain values.
  */
@@ -31,10 +32,19 @@
 #define IPV4_MAX_TOTAL 1500u /* the most an Ethernet frame carries */
 #define IPV4_TTL       64u
 #define IP_PROTO_ICMP  1u
+#define IP_PROTO_TCP   6u
 
 #define IP_PROTO_UDP 17u
 
 #define UDP_HDR_SIZE 8u
+
+#define TCP_HDR_SIZE 20u /* without options; 24 with the MSS option */
+#define TCP_HDR_MAX  60u
+#define TCP_FIN	     0x01u
+#define TCP_SYN	     0x02u
+#define TCP_RST	     0x04u
+#define TCP_PSH	     0x08u
+#define TCP_ACK	     0x10u
 
 #define ICMP_HDR_SIZE	  8u
 #define ICMP_ECHO_REPLY	  0u
@@ -63,6 +73,16 @@ struct ipv4_hdr {
 struct udp_hdr {
 	u16 sport, dport;
 	const u8 *data; /* the bytes after the header, inside the packet given */
+	u32 data_len;
+};
+
+struct tcp_seg {
+	u16 sport, dport;
+	u32 seq, ack;
+	u8 flags; /* TCP_FIN ... TCP_ACK (URG and the rest kept but unused) */
+	u16 window;
+	u16 mss;	/* the maximum segment size option, or 0 if absent */
+	const u8 *data; /* the bytes after the header, inside the segment given */
 	u32 data_len;
 };
 
@@ -123,6 +143,31 @@ bool udp_parse(const u8 src[4], const u8 dst[4], const u8 *p, u32 n, struct udp_
 /* Write a UDP header at p for the len data bytes already at p + UDP_HDR_SIZE, with its
  * checksum (never 0: a sum of 0 is sent as ffff): its length (UDP_HDR_SIZE + len). */
 u32 udp_put(u8 *p, const u8 src[4], const u8 dst[4], u16 sport, u16 dport, u32 len);
+
+/* Read the TCP segment at p, exactly n bytes (the IPv4 data length: TCP has no length
+ * field of its own), sent from src to dst: false unless its header is 20 to 60 bytes
+ * and fits, its checksum over the pseudo-header is right, its options are well formed
+ * (each inside the header; MSS exactly 4 bytes), and it does not ask for SYN together
+ * with FIN or RST. */
+bool tcp_parse(const u8 src[4], const u8 dst[4], const u8 *p, u32 n, struct tcp_seg *t);
+
+/* Write a TCP segment at p from src to dst with len data bytes (copied from data; they
+ * may not overlap p), an MSS option if mss is not 0, and the checksum: its length. */
+u32 tcp_put(u8 *p, const u8 src[4], const u8 dst[4], const struct tcp_seg *t, const u8 *data,
+	    u32 len);
+
+/* Sequence numbers wrap at 2^32: whether a comes before b (or equals it), as RFC 9293
+ * 3.4 compares them (the shorter way round). */
+bool tcp_seq_lt(u32 a, u32 b);
+bool tcp_seq_le(u32 a, u32 b);
+
+/* The segment length that sequence numbers count: the data, and one each for SYN and
+ * FIN. */
+u32 tcp_seg_len(const struct tcp_seg *t);
+
+/* Whether a segment starting at seq and counting len sequence numbers is acceptable to
+ * a receiver expecting rcv_nxt with window wnd (RFC 9293 3.10.7.4, the four cases). */
+bool tcp_acceptable(u32 seq, u32 len, u32 rcv_nxt, u32 wnd);
 
 #endif /* !__ASSEMBLY__ */
 

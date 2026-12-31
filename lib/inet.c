@@ -53,14 +53,14 @@ u16 inet_checksum(const void *data, u32 len)
 	return fold(add_words(0, data, len));
 }
 
-/* The UDP checksum: the pseudo-header (addresses, protocol, length), then the datagram
- * (RFC 768). */
-static u16 udp_checksum(const u8 src[4], const u8 dst[4], const u8 *p, u32 len)
+/* The checksum of a UDP or TCP packet: the pseudo-header (addresses, protocol, length),
+ * then the packet (RFC 768, RFC 9293 3.1). */
+static u16 pseudo_checksum(const u8 src[4], const u8 dst[4], u32 proto, const u8 *p, u32 len)
 {
 	u32 sum = add_words(0, src, INET_IP_SIZE);
 
 	sum = add_words(sum, dst, INET_IP_SIZE);
-	sum += IP_PROTO_UDP + len;
+	sum += proto + len;
 	return fold(add_words(sum, p, len));
 }
 
@@ -206,7 +206,8 @@ bool udp_parse(const u8 src[4], const u8 dst[4], const u8 *p, u32 n, struct udp_
 		return false;
 	u32 len = get16(p + 4);
 
-	if (len < UDP_HDR_SIZE || len > n || (get16(p + 6) != 0 && udp_checksum(src, dst, p, len)))
+	if (len < UDP_HDR_SIZE || len > n ||
+	    (get16(p + 6) != 0 && pseudo_checksum(src, dst, IP_PROTO_UDP, p, len)))
 		return false;
 	u->sport = (u16)get16(p);
 	u->dport = (u16)get16(p + 2);
@@ -223,8 +224,123 @@ u32 udp_put(u8 *p, const u8 src[4], const u8 dst[4], u16 sport, u16 dport, u32 l
 	put16(p + 2, dport);
 	put16(p + 4, total);
 	put16(p + 6, 0);
-	u16 c = udp_checksum(src, dst, p, total);
+	u16 c = pseudo_checksum(src, dst, IP_PROTO_UDP, p, total);
 
 	put16(p + 6, c ? c : 0xffffu);
 	return total;
+}
+
+#define TCP_OPT_END 0u
+#define TCP_OPT_NOP 1u
+#define TCP_OPT_MSS 2u
+
+static u32 get32(const u8 *p)
+{
+	return (u32)p[0] << 24 | (u32)p[1] << 16 | (u32)p[2] << 8 | p[3];
+}
+
+static void put32(u8 *p, u32 v)
+{
+	p[0] = (u8)(v >> 24);
+	p[1] = (u8)(v >> 16);
+	p[2] = (u8)(v >> 8);
+	p[3] = (u8)v;
+}
+
+bool tcp_parse(const u8 src[4], const u8 dst[4], const u8 *p, u32 n, struct tcp_seg *t)
+{
+	if (n < TCP_HDR_SIZE)
+		return false;
+	u32 hdr = (u32)(p[12] >> 4) * 4u;
+	u8 flags = p[13];
+
+	if (hdr < TCP_HDR_SIZE || hdr > n || pseudo_checksum(src, dst, IP_PROTO_TCP, p, n) != 0 ||
+	    ((flags & TCP_SYN) && (flags & (TCP_FIN | TCP_RST))))
+		return false;
+	t->sport = (u16)get16(p);
+	t->dport = (u16)get16(p + 2);
+	t->seq = get32(p + 4);
+	t->ack = get32(p + 8);
+	t->flags = flags;
+	t->window = (u16)get16(p + 14);
+	t->mss = 0;
+	/* Options (RFC 9293 3.2): end, no-operation, or kind, length (2 or more) and data,
+	 * all inside the header. */
+	for (u32 i = TCP_HDR_SIZE; i < hdr;) {
+		u8 kind = p[i];
+
+		if (kind == TCP_OPT_END)
+			break;
+		if (kind == TCP_OPT_NOP) {
+			i++;
+			continue;
+		}
+		if (i + 2 > hdr || p[i + 1] < 2 || i + p[i + 1] > hdr)
+			return false;
+		if (kind == TCP_OPT_MSS) {
+			if (p[i + 1] != 4)
+				return false;
+			t->mss = (u16)get16(p + i + 2);
+		}
+		i += p[i + 1];
+	}
+	t->data = p + hdr;
+	t->data_len = n - hdr;
+	return true;
+}
+
+u32 tcp_put(u8 *p, const u8 src[4], const u8 dst[4], const struct tcp_seg *t, const u8 *data,
+	    u32 len)
+{
+	u32 hdr = t->mss ? TCP_HDR_SIZE + 4u : TCP_HDR_SIZE;
+
+	put16(p, t->sport);
+	put16(p + 2, t->dport);
+	put32(p + 4, t->seq);
+	put32(p + 8, t->ack);
+	p[12] = (u8)(hdr / 4u << 4);
+	p[13] = t->flags;
+	put16(p + 14, t->window);
+	put16(p + 16, 0);
+	put16(p + 18, 0); /* no urgent data */
+	if (t->mss) {
+		p[20] = TCP_OPT_MSS;
+		p[21] = 4;
+		put16(p + 22, t->mss);
+	}
+	if (len)
+		memcpy(p + hdr, data, len);
+	put16(p + 16, pseudo_checksum(src, dst, IP_PROTO_TCP, p, hdr + len));
+	return hdr + len;
+}
+
+bool tcp_seq_lt(u32 a, u32 b)
+{
+	return (u32)(a - b) >= 0x80000000u;
+}
+
+bool tcp_seq_le(u32 a, u32 b)
+{
+	return a == b || tcp_seq_lt(a, b);
+}
+
+u32 tcp_seg_len(const struct tcp_seg *t)
+{
+	return t->data_len + ((t->flags & TCP_SYN) ? 1u : 0u) + ((t->flags & TCP_FIN) ? 1u : 0u);
+}
+
+/* Whether rcv_nxt <= x < rcv_nxt + wnd, counted from rcv_nxt so it holds across the
+ * wrap. */
+static bool in_window(u32 x, u32 rcv_nxt, u32 wnd)
+{
+	return x - rcv_nxt < wnd;
+}
+
+bool tcp_acceptable(u32 seq, u32 len, u32 rcv_nxt, u32 wnd)
+{
+	if (len == 0)
+		return wnd == 0 ? seq == rcv_nxt : in_window(seq, rcv_nxt, wnd);
+	if (wnd == 0)
+		return false;
+	return in_window(seq, rcv_nxt, wnd) || in_window(seq + len - 1u, rcv_nxt, wnd);
 }
