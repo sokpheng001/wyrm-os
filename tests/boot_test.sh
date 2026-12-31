@@ -2045,8 +2045,8 @@ dock-apps terminal notes"
         # pc only: the network self-test with an Intel card as VMware and VirtualBox
         # give (QEMU's e1000 is the 82540EM as on VirtualBox, e1000-82545em VMware's
         # e1000, e1000e the 82574L as on VMware and QEMU), on QEMU's user
-        # network: found with QEMU's default address and its link up, the gateway's ARP
-        # reply comes back, frames of a wrong size are refused.
+        # network: found with QEMU's default address and its link up, then the network
+        # self-test as in the net run below.
         make_args="$make_args KERNEL_TEST=net"
         build_dir="build/$board-test-net"
         forbid="FAILED"
@@ -2061,15 +2061,18 @@ dock-apps terminal notes"
         expect=$(printf '%s\n' "$expect" \
             "Net:    e1000 ($model) at 00:02.0, address 52:54:00:12:34:56, link up" \
             "PCI:    00:02.0 $pci_id network, driver e1000" \
-            "Self-test: net ARP reply from 10.0.2.2 at 52:55:0a:00:02:02 (" \
-            "wrong sizes refused")
+            "Self-test: net wrong sizes refused, no ping without an address, mask with a hole refused" \
+            "Self-test: net ping 10.0.2.2: reply in " \
+            "ms, gateway at 52:55:0a:00:02:02" \
+            "Self-test: net ping 10.0.2.99: no ARP answer (")
         ;;
     net)
         # A virtio network card on QEMU's user network (the guest 10.0.2.15, the gateway
         # 10.0.2.2 at 52:55:0a:00:02:02), over MMIO on virt and over PCI on pc: the card
-        # is found with QEMU's default address and its link up, an ARP request built by
-        # hand goes out and the gateway's reply comes back; frames of a wrong size are
-        # refused.
+        # is found with QEMU's default address and its link up; frames of a wrong size
+        # are refused; the IPv4 stack pings nothing without an address and refuses a
+        # mask with a hole; with QEMU's address it finds the gateway with ARP and pings
+        # it, and gets no ARP answer for an unused address (10.0.2.99).
         make_args="$make_args KERNEL_TEST=net"
         build_dir="build/$board-test-net"
         forbid="FAILED"
@@ -2085,8 +2088,10 @@ dock-apps terminal notes"
         fi
         expect=$(printf '%s\n' "$expect" \
             "address 52:54:00:12:34:56, link up" \
-            "Self-test: net ARP reply from 10.0.2.2 at 52:55:0a:00:02:02 (" \
-            "wrong sizes refused")
+            "Self-test: net wrong sizes refused, no ping without an address, mask with a hole refused" \
+            "Self-test: net ping 10.0.2.2: reply in " \
+            "ms, gateway at 52:55:0a:00:02:02" \
+            "Self-test: net ping 10.0.2.99: no ARP answer (")
         ;;
     keyburst)
         # virt only, with the virtio keyboard: the kernel says it is ready, then stays

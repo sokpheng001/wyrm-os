@@ -4,8 +4,8 @@
  * Authors: kwan, oda, sokpheng001
  *
  * Network cards (kernel/net.c): each driver registers its card with a way to send one
- * Ethernet frame and to take one received frame. Nothing above the cards yet: the
- * network stack (ARP, IPv4, ...) comes in later roadmap steps.
+ * Ethernet frame and to take one received frame. The IPv4 stack above a card is
+ * lib/netstack.c.
  */
 
 #ifndef WYRM_NET_H

@@ -280,7 +280,7 @@ Goal: wired networking in virtual machines, closed by default, with encrypted co
 - [ ] Network card drivers, part 2: Intel e1000 and e1000e (VMware, VirtualBox)
   - [x] Part 2a: the driver for the 82540EM (VirtualBox, QEMU), 82545EM (VMware's e1000) and 82574L (VMware's and QEMU's e1000e) on `pc`; boot runs `pc-e1000`, `pc-e1000-82545em` and `pc-e1000e` get the gateway's ARP answer through each
   - [ ] Part 2b: checked on VMware and VirtualBox themselves (the owner's machines)
-- [ ] Ethernet, ARP, IPv4 and ICMP (`ping`), with a boot run on QEMU's user network
+- [x] Ethernet, ARP, IPv4 and ICMP (`ping`), with a boot run on QEMU's user network
 - [ ] UDP and DHCP: an address from the network at boot
 - [ ] DNS: names to addresses
 - [ ] TCP

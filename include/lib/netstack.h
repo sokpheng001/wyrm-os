@@ -1,0 +1,97 @@
+/*
+ * Project: Wyrm OS
+ * Date: 2026-12-31
+ * Authors: kwan, oda, sokpheng001
+ *
+ * A small IPv4 stack over one network card (lib/netstack.c): its address, an ARP table
+ * and ping. It is closed by default: with no address it sends and answers nothing; with
+ * one it answers only ARP requests for that address (without which nothing can reach
+ * it), and never pings. ARP replies are believed only for an address it has just asked
+ * about, sent to its own Ethernet address, which keeps a stranger on the network from
+ * filling the table with false entries unasked.
+ *
+ * The card and the clock are passed in, so the host tests drive the same code with a
+ * pretend card (tests/netstack_test.c).
+ */
+
+#ifndef WYRM_LIB_NETSTACK_H
+#define WYRM_LIB_NETSTACK_H
+
+#include "lib/inet.h"
+#include "net.h"
+#include "types.h"
+
+#ifndef __ASSEMBLY__
+
+#define NETSTACK_ARP_ENTRIES  8u
+#define NETSTACK_ARP_KEEP_MS  300000u /* an entry is asked for again after 5 minutes */
+#define NETSTACK_ARP_RETRY_MS 1000u   /* a request unanswered this long is sent again */
+
+struct netstack_arp {
+	u8 ip[INET_IP_SIZE];
+	u8 mac[INET_MAC_SIZE];
+	u64 at_ms;    /* when it was learnt, or when it was asked for (pending) */
+	bool valid;   /* mac is known */
+	bool pending; /* asked for, no answer yet */
+};
+
+struct netstack_stats {
+	u64 received;	  /* frames read from the card */
+	u64 dropped;	  /* of those, not for us or not understood */
+	u64 arp_answered; /* ARP requests for our address answered */
+	u64 arp_unasked;  /* ARP replies ignored because nothing was asked */
+	u64 echo_ignored; /* ping requests not answered (closed by default) */
+};
+
+struct netstack {
+	const struct net_card *card;
+	u64 (*now_ms)(void);
+	bool has_address;
+	u8 ip[INET_IP_SIZE], mask[INET_IP_SIZE], gateway[INET_IP_SIZE];
+	struct netstack_arp arp[NETSTACK_ARP_ENTRIES];
+	u16 next_id;		 /* IPv4 identification of the next packet sent */
+	u16 ping_id;		 /* echo identifier of this stack's pings */
+	u8 frame[NET_FRAME_MAX]; /* the frame being read or built */
+	struct netstack_stats stats;
+};
+
+/* Start a stack on card with clock now_ms (milliseconds), without an address. */
+void netstack_init(struct netstack *s, const struct net_card *card, u64 (*now_ms)(void));
+
+/* Give the stack its address, network mask and gateway (all zero: none); the ARP table
+ * is emptied. False if ip is all zero, or all ones, or the mask is not contiguous. */
+bool netstack_set_address(struct netstack *s, const u8 ip[4], const u8 mask[4],
+			  const u8 gateway[4]);
+
+/* Read and handle every frame waiting on the card: ARP requests for our address are
+ * answered, ARP replies we asked for are learnt, echo replies to our pings are counted
+ * through *echo (if not NULL: set when the reply to sequence want_seq from want_ip
+ * arrives); everything else is dropped. */
+void netstack_poll(struct netstack *s, const u8 *want_ip, u16 want_seq, bool *echo);
+
+/* The Ethernet address of the next hop towards ip, asking (and waiting at most wait_ms,
+ * handling other frames meanwhile) if it is not known. False if there is no route, no
+ * address, or no answer. */
+bool netstack_resolve(struct netstack *s, const u8 ip[4], u8 mac[6], u32 wait_ms);
+
+/* Results of netstack_ping. */
+enum netstack_ping {
+	NETSTACK_PING_OK,
+	NETSTACK_PING_NO_ADDRESS, /* the stack has no address */
+	NETSTACK_PING_NO_ROUTE,	  /* off our network and no gateway */
+	NETSTACK_PING_NO_ARP,	  /* the next hop did not answer ARP */
+	NETSTACK_PING_SEND,	  /* the card did not send */
+	NETSTACK_PING_TIMEOUT,	  /* no echo reply in time */
+};
+
+/* Send one echo request with sequence seq to ip and wait (at most wait_ms in all) for
+ * its reply; the time it took goes to *rtt_ms. */
+enum netstack_ping netstack_ping(struct netstack *s, const u8 ip[4], u16 seq, u32 wait_ms,
+				 u32 *rtt_ms);
+
+/* A short English text for a ping result ("no reply", ...). */
+const char *netstack_ping_text(enum netstack_ping r);
+
+#endif /* !__ASSEMBLY__ */
+
+#endif /* WYRM_LIB_NETSTACK_H */
