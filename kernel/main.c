@@ -21,6 +21,7 @@
 #include "heap.h"
 #include "kernel.h"
 #include "lib/kprintf.h"
+#include "net.h"
 #include "mem.h"
 #include "perm.h"
 #include "pointer.h"
@@ -240,6 +241,7 @@ void kernel_main(uptr dtb, uptr boot_info)
 			     : "NO TICK within " TICK_CHECK_TEXT " ms: check the timer "
 			       "interrupt");
 
+	net_start();
 	selftest_run();
 #if !defined(KERNEL_SELFTEST)
 	run_first_program();

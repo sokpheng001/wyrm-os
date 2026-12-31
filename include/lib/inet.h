@@ -32,6 +32,10 @@
 #define IPV4_TTL       64u
 #define IP_PROTO_ICMP  1u
 
+#define IP_PROTO_UDP 17u
+
+#define UDP_HDR_SIZE 8u
+
 #define ICMP_HDR_SIZE	  8u
 #define ICMP_ECHO_REPLY	  0u
 #define ICMP_ECHO_REQUEST 8u
@@ -54,6 +58,12 @@ struct ipv4_hdr {
 	u16 id;
 	u32 hdr_len;  /* bytes, options included */
 	u32 data_len; /* bytes after the header (total length less hdr_len) */
+};
+
+struct udp_hdr {
+	u16 sport, dport;
+	const u8 *data; /* the bytes after the header, inside the packet given */
+	u32 data_len;
 };
 
 struct icmp_echo {
@@ -105,6 +115,14 @@ bool icmp_echo_parse(const u8 *p, u32 n, struct icmp_echo *e);
 /* Write an echo message at p with len data bytes (copied from data), the checksum
  * filled in: its length (ICMP_HDR_SIZE + len). */
 u32 icmp_echo_put(u8 *p, u8 type, u16 id, u16 seq, const u8 *data, u32 len);
+
+/* Read the UDP datagram at p (n bytes, the whole IPv4 data) sent from src to dst (RFC
+ * 768): false unless its length is 8 to n bytes and its checksum, over the pseudo-header
+ * too, is right or absent (0: allowed in IPv4). Bytes after its length are ignored. */
+bool udp_parse(const u8 src[4], const u8 dst[4], const u8 *p, u32 n, struct udp_hdr *u);
+/* Write a UDP header at p for the len data bytes already at p + UDP_HDR_SIZE, with its
+ * checksum (never 0: a sum of 0 is sent as ffff): its length (UDP_HDR_SIZE + len). */
+u32 udp_put(u8 *p, const u8 src[4], const u8 dst[4], u16 sport, u16 dport, u32 len);
 
 #endif /* !__ASSEMBLY__ */
 

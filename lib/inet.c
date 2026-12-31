@@ -4,8 +4,8 @@
  * Authors: kwan, oda, sokpheng001
  *
  * Internet packets: Ethernet (IEEE 802.3 header), ARP (RFC 826), IPv4 (RFC 791), ICMP
- * echo (RFC 792) and the Internet checksum (RFC 1071), built and checked byte by byte
- * (no casts to packed structures, so no alignment or byte-order assumptions).
+ * echo (RFC 792), UDP (RFC 768) and the Internet checksum (RFC 1071), built and checked byte by
+ * byte (no casts to packed structures, so no alignment or byte-order assumptions).
  */
 
 #include "lib/inet.h"
@@ -29,19 +29,39 @@ static void put16(u8 *p, u32 v)
 	p[1] = (u8)v;
 }
 
-u16 inet_checksum(const void *data, u32 len)
+/* The ones' complement sum of len bytes added to sum, not yet folded (RFC 1071). Fine
+ * for any packet here: 0xffff * 32768 words still fits in 32 bits. */
+static u32 add_words(u32 sum, const u8 *p, u32 len)
 {
-	const u8 *p = data;
-	u32 sum = 0;
-
 	for (; len >= 2; p += 2, len -= 2)
 		sum += get16(p);
 	if (len)
 		sum += (u32)p[0] << 8;
+	return sum;
+}
+
+static u16 fold(u32 sum)
+{
 	/* Fold the carries back in (twice covers any 32-bit sum of 16-bit words). */
 	sum = (sum & 0xffffu) + (sum >> 16);
 	sum = (sum & 0xffffu) + (sum >> 16);
 	return (u16)~sum;
+}
+
+u16 inet_checksum(const void *data, u32 len)
+{
+	return fold(add_words(0, data, len));
+}
+
+/* The UDP checksum: the pseudo-header (addresses, protocol, length), then the datagram
+ * (RFC 768). */
+static u16 udp_checksum(const u8 src[4], const u8 dst[4], const u8 *p, u32 len)
+{
+	u32 sum = add_words(0, src, INET_IP_SIZE);
+
+	sum = add_words(sum, dst, INET_IP_SIZE);
+	sum += IP_PROTO_UDP + len;
+	return fold(add_words(sum, p, len));
 }
 
 bool inet_same_ip(const u8 *a, const u8 *b)
@@ -178,4 +198,33 @@ u32 icmp_echo_put(u8 *p, u8 type, u16 id, u16 seq, const u8 *data, u32 len)
 		memcpy(p + ICMP_HDR_SIZE, data, len);
 	put16(p + 2, inet_checksum(p, ICMP_HDR_SIZE + len));
 	return ICMP_HDR_SIZE + len;
+}
+
+bool udp_parse(const u8 src[4], const u8 dst[4], const u8 *p, u32 n, struct udp_hdr *u)
+{
+	if (n < UDP_HDR_SIZE)
+		return false;
+	u32 len = get16(p + 4);
+
+	if (len < UDP_HDR_SIZE || len > n || (get16(p + 6) != 0 && udp_checksum(src, dst, p, len)))
+		return false;
+	u->sport = (u16)get16(p);
+	u->dport = (u16)get16(p + 2);
+	u->data = p + UDP_HDR_SIZE;
+	u->data_len = len - UDP_HDR_SIZE;
+	return true;
+}
+
+u32 udp_put(u8 *p, const u8 src[4], const u8 dst[4], u16 sport, u16 dport, u32 len)
+{
+	u32 total = UDP_HDR_SIZE + len;
+
+	put16(p, sport);
+	put16(p + 2, dport);
+	put16(p + 4, total);
+	put16(p + 6, 0);
+	u16 c = udp_checksum(src, dst, p, total);
+
+	put16(p + 6, c ? c : 0xffffu);
+	return total;
 }

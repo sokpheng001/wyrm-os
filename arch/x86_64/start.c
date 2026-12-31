@@ -1188,6 +1188,7 @@ void x86_start(const struct boot_info *bi)
 	kprintf("User:   programs %s: %s\n", user_ok ? "allowed" : "refused", why);
 	keyboard_init();
 	kprintf("Hello from Wyrm OS on x86_64!\n");
+	net_start();
 #if !defined(KERNEL_SELFTEST)
 	run_first_program(user_ok);
 	/* The shell on the PC keyboard, the screen and COM1; it never returns. */

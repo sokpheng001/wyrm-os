@@ -6,9 +6,10 @@
  * Network self-test (make KERNEL_TEST=net), for a board whose first card sits on QEMU's
  * user network: the guest is 10.0.2.15 and the gateway 10.0.2.2. Frames of a wrong size
  * must be refused by the card's driver. Then the IPv4 stack (lib/netstack.c) on that
- * card: without an address it pings nothing, a mask with a hole is refused, and with
- * QEMU's address it asks the gateway's Ethernet address with ARP and pings it (ICMP
- * echo), and finds no one at an unused address.
+ * card: without an address it pings nothing and a mask with a hole is refused; the
+ * stack started at boot (net_start) must have QEMU's address, gateway and DNS server
+ * from its DHCP server; through it the gateway's Ethernet address is asked with ARP and
+ * the gateway pinged (ICMP echo), and no one is found at an unused address.
  */
 
 #include "lib/kprintf.h"
@@ -23,6 +24,7 @@
 
 static const u8 guest_ip[4] = {10, 0, 2, 15};
 static const u8 gateway_ip[4] = {10, 0, 2, 2};
+static const u8 dns_ip[4] = {10, 0, 2, 3};
 static const u8 nobody_ip[4] = {10, 0, 2, 99};
 static const u8 netmask[4] = {255, 255, 255, 0};
 static const u8 bad_mask[4] = {255, 0, 255, 0};
@@ -58,10 +60,21 @@ void selftest_net(void)
 	kprintf("Self-test: net wrong sizes refused, no ping without an address, mask with a "
 		"hole refused\n");
 
-	enum netstack_ping r = netstack_ping(&stack, gateway_ip, 1, PING_WAIT_MS, &rtt);
+	/* From here on the stack started at boot, with its address from DHCP. */
+	struct netstack *s = net_stack();
+
+	if (!s || !s->has_address || !inet_same_ip(s->ip, guest_ip) ||
+	    !inet_same_ip(s->mask, netmask) || !inet_same_ip(s->gateway, gateway_ip) ||
+	    !s->has_dns || !inet_same_ip(s->dns, dns_ip)) {
+		kprintf("Self-test: net FAILED, not QEMU's address, gateway and DNS from DHCP\n");
+		return;
+	}
+	kprintf("Self-test: net DHCP gave 10.0.2.15/24, gateway 10.0.2.2, DNS 10.0.2.3\n");
+
+	enum netstack_ping r = netstack_ping(s, gateway_ip, 1, PING_WAIT_MS, &rtt);
 	u8 mac[NET_MAC_SIZE] = {0};
 
-	if (r != NETSTACK_PING_OK || !netstack_resolve(&stack, gateway_ip, mac, 0)) {
+	if (r != NETSTACK_PING_OK || !netstack_resolve(s, gateway_ip, mac, 0)) {
 		kprintf("Self-test: net FAILED, ping 10.0.2.2: %s\n", netstack_ping_text(r));
 		return;
 	}
@@ -69,9 +82,9 @@ void selftest_net(void)
 		"%02x:%02x:%02x:%02x:%02x:%02x\n",
 		rtt, mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
 
-	r = netstack_ping(&stack, nobody_ip, 2, NOBODY_WAIT_MS, &rtt);
+	r = netstack_ping(s, nobody_ip, 2, NOBODY_WAIT_MS, &rtt);
 	kprintf("Self-test: net ping 10.0.2.99: %s%s (%lu frames read, %lu dropped)\n",
 		netstack_ping_text(r), r == NETSTACK_PING_NO_ARP ? "" : ", FAILED",
-		(unsigned long)stack.stats.received, (unsigned long)stack.stats.dropped);
+		(unsigned long)s->stats.received, (unsigned long)s->stats.dropped);
 }
 #endif

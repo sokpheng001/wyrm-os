@@ -3,12 +3,13 @@
  * Date: 2026-12-31
  * Authors: kwan, oda, sokpheng001
  *
- * A small IPv4 stack over one network card (lib/netstack.c): its address, an ARP table
- * and ping. It is closed by default: with no address it sends and answers nothing; with
- * one it answers only ARP requests for that address (without which nothing can reach
- * it), and never pings. ARP replies are believed only for an address it has just asked
+ * A small IPv4 stack over one network card (lib/netstack.c): its address (given, or
+ * from a DHCP server), an ARP table and ping. It is closed by default: with no address it sends and
+ * answers nothing; with one it answers only ARP requests for that address (without which nothing
+ * can reach it), and never pings. ARP replies are believed only for an address it has just asked
  * about, sent to its own Ethernet address, which keeps a stranger on the network from
- * filling the table with false entries unasked.
+ * filling the table with false entries unasked. DHCP answers are taken only while it
+ * asks for an address, and only those that carry its own transaction number.
  *
  * The card and the clock are passed in, so the host tests drive the same code with a
  * pretend card (tests/netstack_test.c).
@@ -17,15 +18,17 @@
 #ifndef WYRM_LIB_NETSTACK_H
 #define WYRM_LIB_NETSTACK_H
 
+#include "lib/dhcp.h"
 #include "lib/inet.h"
 #include "net.h"
 #include "types.h"
 
 #ifndef __ASSEMBLY__
 
-#define NETSTACK_ARP_ENTRIES  8u
-#define NETSTACK_ARP_KEEP_MS  300000u /* an entry is asked for again after 5 minutes */
-#define NETSTACK_ARP_RETRY_MS 1000u   /* a request unanswered this long is sent again */
+#define NETSTACK_ARP_ENTRIES   8u
+#define NETSTACK_ARP_KEEP_MS   300000u /* an entry is asked for again after 5 minutes */
+#define NETSTACK_ARP_RETRY_MS  1000u   /* a request unanswered this long is sent again */
+#define NETSTACK_DHCP_RETRY_MS 1000u   /* a DHCP message unanswered this long is sent again */
 
 struct netstack_arp {
 	u8 ip[INET_IP_SIZE];
@@ -53,6 +56,16 @@ struct netstack {
 	u16 ping_id;		 /* echo identifier of this stack's pings */
 	u8 frame[NET_FRAME_MAX]; /* the frame being read or built */
 	struct netstack_stats stats;
+	/* From DHCP: the DNS server, the lease and the server that gave it. */
+	bool has_dns;
+	u8 dns[INET_IP_SIZE], dhcp_server[INET_IP_SIZE];
+	u32 lease_s;
+	/* While asking for an address: the transaction, the answer wanted and the one got. */
+	bool dhcp_wait, dhcp_got;
+	u32 dhcp_xid;
+	u8 dhcp_want;
+	u8 dhcp_chosen[INET_IP_SIZE]; /* the server whose offer was taken */
+	struct dhcp_reply dhcp;
 };
 
 /* Start a stack on card with clock now_ms (milliseconds), without an address. */
@@ -91,6 +104,27 @@ enum netstack_ping netstack_ping(struct netstack *s, const u8 ip[4], u16 seq, u3
 
 /* A short English text for a ping result ("no reply", ...). */
 const char *netstack_ping_text(enum netstack_ping r);
+
+/* Results of netstack_dhcp. */
+enum netstack_dhcp {
+	NETSTACK_DHCP_OK,
+	NETSTACK_DHCP_NO_OFFER,	 /* no server offered an address */
+	NETSTACK_DHCP_NO_ACK,	 /* the server did not confirm it */
+	NETSTACK_DHCP_REFUSED,	 /* the server said no (NAK) */
+	NETSTACK_DHCP_BAD_LEASE, /* the confirmed lease cannot be used */
+};
+
+/*
+ * Ask a DHCP server for an address (RFC 2131: DISCOVER, OFFER, REQUEST, ACK) with
+ * transaction number xid (a random one), each message sent again every second while
+ * unanswered, waiting at most wait_ms in all. On success the address, mask and gateway
+ * are set (a router off the offered network is not used), and the DNS server and lease
+ * kept. A lease without a mask, or for another address than offered, is not used.
+ */
+enum netstack_dhcp netstack_dhcp(struct netstack *s, u32 xid, u32 wait_ms);
+
+/* A short English text for a DHCP result ("no offer", ...). */
+const char *netstack_dhcp_text(enum netstack_dhcp r);
 
 #endif /* !__ASSEMBLY__ */
 

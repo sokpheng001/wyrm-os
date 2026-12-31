@@ -3,9 +3,10 @@
  * Date: 2026-12-31
  * Authors: kwan, oda, sokpheng001
  *
- * A small IPv4 stack over one card: ARP (RFC 826) with a short table, and ping (ICMP
- * echo, RFC 792). See include/lib/netstack.h for what it answers and what it refuses.
- * Polled: every wait reads the card itself, handling each frame as it comes.
+ * A small IPv4 stack over one card: ARP (RFC 826) with a short table, ping (ICMP echo,
+ * RFC 792) and a DHCP client (RFC 2131) over UDP (RFC 768). See include/lib/netstack.h for what it
+ * answers and what it refuses. Polled: every wait reads the card itself, handling each frame as it
+ * comes.
  */
 
 #include "lib/netstack.h"
@@ -16,6 +17,8 @@
 #define PING_ID_BASE	0x5759u
 
 static const u8 broadcast[INET_MAC_SIZE] = {0xff, 0xff, 0xff, 0xff, 0xff, 0xff};
+static const u8 no_ip[INET_IP_SIZE];
+static const u8 all_ip[INET_IP_SIZE] = {255, 255, 255, 255};
 
 static u32 be32(const u8 a[4])
 {
@@ -54,6 +57,8 @@ bool netstack_set_address(struct netstack *s, const u8 ip[4], const u8 mask[4], 
 	memcpy(s->mask, mask, INET_IP_SIZE);
 	memcpy(s->gateway, gateway, INET_IP_SIZE);
 	memset(s->arp, 0, sizeof(s->arp));
+	s->has_dns = false;
+	s->lease_s = 0;
 	s->has_address = true;
 	return true;
 }
@@ -154,6 +159,34 @@ static void handle_ipv4(struct netstack *s, u32 n, const u8 *want_ip, u16 want_s
 		s->stats.dropped++;
 }
 
+/* Whether frame (n bytes, IPv4) is a DHCP server's message for our transaction: taken
+ * if it is the answer wanted (from the chosen server once one is chosen). */
+static bool take_dhcp(struct netstack *s, u32 n)
+{
+	struct ipv4_hdr h;
+	struct udp_hdr u;
+	struct dhcp_reply r;
+	const u8 *p = s->frame + ETH_HDR_SIZE;
+
+	if (!ipv4_parse(p, n - ETH_HDR_SIZE, &h) || h.proto != IP_PROTO_UDP ||
+	    !udp_parse(h.src, h.dst, p + h.hdr_len, h.data_len, &u) ||
+	    u.sport != DHCP_SERVER_PORT || u.dport != DHCP_CLIENT_PORT ||
+	    !dhcp_parse(u.data, u.data_len, s->dhcp_xid, s->card->mac, &r))
+		return false;
+	bool wanted = s->dhcp_want == DHCP_OFFER
+			  ? r.type == DHCP_OFFER && r.has_server
+			  : (r.type == DHCP_ACK || r.type == DHCP_NAK) && r.has_server &&
+				inet_same_ip(r.server, s->dhcp_chosen);
+
+	if (wanted && !s->dhcp_got) {
+		s->dhcp = r;
+		s->dhcp_got = true;
+	} else {
+		s->stats.dropped++;
+	}
+	return true;
+}
+
 void netstack_poll(struct netstack *s, const u8 *want_ip, u16 want_seq, bool *echo)
 {
 	for (u32 k = 0; k < POLL_MAX_FRAMES; k++) {
@@ -163,14 +196,19 @@ void netstack_poll(struct netstack *s, const u8 *want_ip, u16 want_seq, bool *ec
 		if (n == 0)
 			return;
 		s->stats.received++;
-		/* Nothing is answered without an address; frames to other cards are not ours
-		 * (a card may pass them on). */
-		if (!s->has_address || !eth_parse(s->frame, n, &eh) ||
+		/* Frames to other cards are not ours (a card may pass them on). */
+		if (!eth_parse(s->frame, n, &eh) ||
 		    (!inet_same_mac(eh.dst, s->card->mac) && !inet_same_mac(eh.dst, broadcast))) {
 			s->stats.dropped++;
 			continue;
 		}
-		if (eh.type == ETH_TYPE_ARP)
+		/* While asking for an address, the server's answers. */
+		if (eh.type == ETH_TYPE_IPV4 && s->dhcp_wait && take_dhcp(s, n))
+			continue;
+		/* Nothing else is answered without an address. */
+		if (!s->has_address)
+			s->stats.dropped++;
+		else if (eh.type == ETH_TYPE_ARP)
 			handle_arp(s, &eh, n);
 		else if (eh.type == ETH_TYPE_IPV4 && inet_same_mac(eh.dst, s->card->mac))
 			handle_ipv4(s, n, want_ip, want_seq, echo);
@@ -274,6 +312,105 @@ const char *netstack_ping_text(enum netstack_ping r)
 		return "not sent";
 	case NETSTACK_PING_TIMEOUT:
 		return "no reply";
+	}
+	return "unknown";
+}
+
+/* Broadcast a DHCP message of type from no address (RFC 2131, 4.1). */
+static bool dhcp_send(struct netstack *s, u8 type, const u8 *requested, const u8 *server)
+{
+	u8 *ip = s->frame + ETH_HDR_SIZE, *udp = ip + IPV4_HDR_SIZE;
+
+	eth_put(s->frame, broadcast, s->card->mac, ETH_TYPE_IPV4);
+	u32 len = dhcp_put(udp + UDP_HDR_SIZE, type, s->dhcp_xid, s->card->mac, requested, server);
+
+	len = udp_put(udp, no_ip, all_ip, DHCP_CLIENT_PORT, DHCP_SERVER_PORT, len);
+	len += ipv4_put(ip, no_ip, all_ip, IP_PROTO_UDP, s->next_id++, len);
+	return s->card->send(s->card->ctx, s->frame, ETH_HDR_SIZE + len);
+}
+
+/* Send type (again each second) until the answer want arrives, or start + wait_ms. */
+static bool dhcp_ask(struct netstack *s, u8 type, u8 want, const u8 *requested, const u8 *server,
+		     u64 start, u32 wait_ms)
+{
+	u64 asked = 0;
+	bool first = true;
+
+	s->dhcp_want = want;
+	s->dhcp_got = false;
+	for (;;) {
+		u64 now = s->now_ms();
+
+		if (s->dhcp_got)
+			return true;
+		if (now - start > wait_ms)
+			return false;
+		if (first || now - asked >= NETSTACK_DHCP_RETRY_MS) {
+			first = false;
+			asked = now;
+			(void)dhcp_send(s, type, requested, server);
+		}
+		netstack_poll(s, NULL, 0, NULL);
+	}
+}
+
+/* Use the confirmed lease r for the address offered. */
+static bool dhcp_apply(struct netstack *s, const struct dhcp_reply *r, const u8 offered[4])
+{
+	u8 gateway[INET_IP_SIZE] = {0}, hop[INET_IP_SIZE];
+
+	if (!r->has_mask || !inet_same_ip(r->yiaddr, offered))
+		return false;
+	/* The router must be on the offered network (else it could not be reached), and
+	 * not the address itself. */
+	if (r->has_router && !inet_same_ip(r->router, r->yiaddr) &&
+	    inet_next_hop(r->yiaddr, r->mask, no_ip, r->router, hop))
+		memcpy(gateway, r->router, INET_IP_SIZE);
+	if (!netstack_set_address(s, r->yiaddr, r->mask, gateway))
+		return false;
+	s->has_dns = r->has_dns && !inet_same_ip(r->dns, no_ip);
+	memcpy(s->dns, r->dns, INET_IP_SIZE);
+	memcpy(s->dhcp_server, r->server, INET_IP_SIZE);
+	s->lease_s = r->has_lease ? r->lease_s : 0;
+	return true;
+}
+
+enum netstack_dhcp netstack_dhcp(struct netstack *s, u32 xid, u32 wait_ms)
+{
+	u64 start = s->now_ms();
+	enum netstack_dhcp result = NETSTACK_DHCP_NO_OFFER;
+
+	s->dhcp_xid = xid;
+	s->dhcp_wait = true;
+	memset(s->dhcp_chosen, 0, INET_IP_SIZE);
+	if (dhcp_ask(s, DHCP_DISCOVER, DHCP_OFFER, NULL, NULL, start, wait_ms)) {
+		u8 offered[INET_IP_SIZE];
+
+		memcpy(offered, s->dhcp.yiaddr, INET_IP_SIZE);
+		memcpy(s->dhcp_chosen, s->dhcp.server, INET_IP_SIZE);
+		result = NETSTACK_DHCP_NO_ACK;
+		if (dhcp_ask(s, DHCP_REQUEST, DHCP_ACK, offered, s->dhcp_chosen, start, wait_ms))
+			result = s->dhcp.type == DHCP_NAK	    ? NETSTACK_DHCP_REFUSED
+				 : dhcp_apply(s, &s->dhcp, offered) ? NETSTACK_DHCP_OK
+								    : NETSTACK_DHCP_BAD_LEASE;
+	}
+	s->dhcp_wait = false;
+	return result;
+}
+
+const char *netstack_dhcp_text(enum netstack_dhcp r)
+{
+	switch (r) {
+	case NETSTACK_DHCP_OK:
+		return "address taken";
+	case NETSTACK_DHCP_NO_OFFER:
+		return "no offer";
+	case NETSTACK_DHCP_NO_ACK:
+		return "no confirmation";
+	case NETSTACK_DHCP_REFUSED:
+		return "refused by the server";
+	case NETSTACK_DHCP_BAD_LEASE:
+		return "lease not usable";
 	}
 	return "unknown";
 }

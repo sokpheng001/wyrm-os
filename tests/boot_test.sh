@@ -177,6 +177,7 @@
 #   appinput (pc only) a program's window with the tablet and keyboard: keys typed while it
 #          has the focus and clicks in it reach only that program, its close button is
 #          reported to it, and once it ends the shell gets the keyboard back
+#   nodhcp virt only: the normal kernel with a network card and no DHCP server
 #   net    self-test kernel (make KERNEL_TEST=net) with a virtio network card (MMIO on
 #          virt, PCI on pc)
 #   e1000, e1000-82545em, e1000e  pc only: the same self-test with QEMU's Intel
@@ -221,7 +222,7 @@ after_missing() {
     done
 }
 
-RUNS=${RUNS:-"virt virt-el2 rpi4 virt-fault rpi4-fault virt-abort rpi4-abort virt-irq rpi4-irq virt-timer rpi4-timer virt-pmm rpi4-pmm virt-rodata rpi4-rodata virt-nx rpi4-nx virt-null rpi4-null virt-heap rpi4-heap virt-thread rpi4-thread virt-sched rpi4-sched virt-user rpi4-user virt-disk rpi4-disk virt-keyboard virt-keyburst virt-net virt-shell virt-settings virt-badsettings virt-desktop virt-appwin virt-fonts virt-pci virt-nvme virt-usbkbd virt-usbtablet virt-sata virt-vconsole virt-xhciacpi pc pc-basecpu pc-fullhd pc-pci pc-fault pc-stack pc-pmm pc-rodata pc-nx pc-null pc-guard pc-irq pc-timer pc-ioapic pc-keyboard pc-disk pc-user pc-shell pc-desktop pc-appearance pc-daytime pc-windows pc-appwin pc-permission pc-photo pc-aurora pc-sea pc-city pc-scene pc-clouds pc-still pc-stillday pc-fonts pc-appinput pc-terminal pc-dock pc-dockset pc-poweroff pc-reboot pc-nvme pc-usb pc-usbkbd pc-usbmouse pc-usbtablet pc-usbstick pc-usbboot pc-virtio pc-virtkbd pc-net pc-e1000 pc-e1000-82545em pc-e1000e pc-image pc-vhd pc-badsig pc-nosig pc-otherkey virt-uefi virt-uefiimage virt-uefidt virt-uefibad virt-uefigic3 virt-uefipci virt-uefiboot virt-uefihvf virt-uefisata virt-gic3 virt-irqgic3 virt-smash rpi4-smash pc-smash virt-heapsmash rpi4-heapsmash pc-heapsmash virt-kstack rpi4-kstack pc-kstack"}
+RUNS=${RUNS:-"virt virt-el2 rpi4 virt-fault rpi4-fault virt-abort rpi4-abort virt-irq rpi4-irq virt-timer rpi4-timer virt-pmm rpi4-pmm virt-rodata rpi4-rodata virt-nx rpi4-nx virt-null rpi4-null virt-heap rpi4-heap virt-thread rpi4-thread virt-sched rpi4-sched virt-user rpi4-user virt-disk rpi4-disk virt-keyboard virt-keyburst virt-net virt-nodhcp virt-shell virt-settings virt-badsettings virt-desktop virt-appwin virt-fonts virt-pci virt-nvme virt-usbkbd virt-usbtablet virt-sata virt-vconsole virt-xhciacpi pc pc-basecpu pc-fullhd pc-pci pc-fault pc-stack pc-pmm pc-rodata pc-nx pc-null pc-guard pc-irq pc-timer pc-ioapic pc-keyboard pc-disk pc-user pc-shell pc-desktop pc-appearance pc-daytime pc-windows pc-appwin pc-permission pc-photo pc-aurora pc-sea pc-city pc-scene pc-clouds pc-still pc-stillday pc-fonts pc-appinput pc-terminal pc-dock pc-dockset pc-poweroff pc-reboot pc-nvme pc-usb pc-usbkbd pc-usbmouse pc-usbtablet pc-usbstick pc-usbboot pc-virtio pc-virtkbd pc-net pc-e1000 pc-e1000-82545em pc-e1000e pc-image pc-vhd pc-badsig pc-nosig pc-otherkey virt-uefi virt-uefiimage virt-uefidt virt-uefibad virt-uefigic3 virt-uefipci virt-uefiboot virt-uefihvf virt-uefisata virt-gic3 virt-irqgic3 virt-smash rpi4-smash pc-smash virt-heapsmash rpi4-heapsmash pc-heapsmash virt-kstack rpi4-kstack pc-kstack"}
 LOG_DIR=build/test
 MAKE=${MAKE:-make}
 QEMU_X86=${QEMU_X86:-qemu-system-x86_64}
@@ -2050,6 +2051,7 @@ dock-apps terminal notes"
         make_args="$make_args KERNEL_TEST=net"
         build_dir="build/$board-test-net"
         forbid="FAILED"
+        timeout=$((timeout + 10)) # DHCP at boot (up to 4 s) and the pings
         pc_extra="-netdev user,id=n0 -device $variant,netdev=n0,addr=02.0"
         if [ "$variant" = e1000 ]; then
             model=82540EM pci_id=8086:100e
@@ -2062,20 +2064,36 @@ dock-apps terminal notes"
             "Net:    e1000 ($model) at 00:02.0, address 52:54:00:12:34:56, link up" \
             "PCI:    00:02.0 $pci_id network, driver e1000" \
             "Self-test: net wrong sizes refused, no ping without an address, mask with a hole refused" \
+            "Net:    address 10.0.2.15/24 from DHCP server 10.0.2.2, lease 86400 s" \
+            "Net:    gateway 10.0.2.2, DNS 10.0.2.3" \
+            "Self-test: net DHCP gave 10.0.2.15/24, gateway 10.0.2.2, DNS 10.0.2.3" \
             "Self-test: net ping 10.0.2.2: reply in " \
             "ms, gateway at 52:55:0a:00:02:02" \
             "Self-test: net ping 10.0.2.99: no ARP answer (")
+        ;;
+    nodhcp)
+        # virt only, the normal kernel with a virtio network card on a network where
+        # nobody answers (a QEMU hub with nothing else on it): asking for an address
+        # gets no offer, which is reported, and the boot goes on to the first program.
+        # The kernel waits 4 s for an offer (NET_DHCP_WAIT_MS), so the run gets 10 s more.
+        virt_extra="-netdev hubport,id=n0,hubid=0 -device virtio-net-device,netdev=n0"
+        timeout=$((timeout + 10))
+        expect=$(printf '%s\n' "$expect" | sed 's/virtio: 32 slots, 2 in use/virtio: 32 slots, 3 in use/')
+        expect=$(printf '%s\n' "$expect" "Net:    no address on virtio-net (DHCP: no offer)" \
+            "$(first_program_expect virt)") # last: the boot went on
         ;;
     net)
         # A virtio network card on QEMU's user network (the guest 10.0.2.15, the gateway
         # 10.0.2.2 at 52:55:0a:00:02:02), over MMIO on virt and over PCI on pc: the card
         # is found with QEMU's default address and its link up; frames of a wrong size
         # are refused; the IPv4 stack pings nothing without an address and refuses a
-        # mask with a hole; with QEMU's address it finds the gateway with ARP and pings
-        # it, and gets no ARP answer for an unused address (10.0.2.99).
+        # mask with a hole; at boot it gets QEMU's address, gateway and DNS server from
+        # QEMU's DHCP server, finds the gateway with ARP and pings it, and gets no ARP
+        # answer for an unused address (10.0.2.99).
         make_args="$make_args KERNEL_TEST=net"
         build_dir="build/$board-test-net"
         forbid="FAILED"
+        timeout=$((timeout + 10)) # DHCP at boot (up to 4 s) and the pings
         if [ "$board" = pc ]; then
             pc_extra="-netdev user,id=n0 -device virtio-net-pci,netdev=n0,addr=02.0"
             expect=$(printf '%s\n' "$expect" "Net:    virtio-net at 00:02.0, address" \
@@ -2089,6 +2107,9 @@ dock-apps terminal notes"
         expect=$(printf '%s\n' "$expect" \
             "address 52:54:00:12:34:56, link up" \
             "Self-test: net wrong sizes refused, no ping without an address, mask with a hole refused" \
+            "Net:    address 10.0.2.15/24 from DHCP server 10.0.2.2, lease 86400 s" \
+            "Net:    gateway 10.0.2.2, DNS 10.0.2.3" \
+            "Self-test: net DHCP gave 10.0.2.15/24, gateway 10.0.2.2, DNS 10.0.2.3" \
             "Self-test: net ping 10.0.2.2: reply in " \
             "ms, gateway at 52:55:0a:00:02:02" \
             "Self-test: net ping 10.0.2.99: no ARP answer (")

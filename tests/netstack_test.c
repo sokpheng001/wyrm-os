@@ -10,9 +10,14 @@
  * wrongly on purpose: nothing sent or answered without an address, ARP requests for us
  * answered and others not, ARP replies nobody asked for not believed, pings to us not
  * answered, replies that do not match our ping ignored, far addresses reached through
- * the gateway, and an unanswered ARP request sent again.
+ * the gateway, and an unanswered ARP request sent again. UDP checked, and DHCP against a
+ * pretend server: an address taken, the client telling it nothing beyond its card's
+ * address, messages sent again while unanswered, and every wrong answer (another
+ * transaction or card, a NAK, another address, no mask, another server, a bad checksum,
+ * a cut option) refused.
  */
 
+#include "lib/dhcp.h"
 #include "lib/inet.h"
 #include "lib/netstack.h"
 
@@ -63,6 +68,13 @@ static struct {
 	bool answer_ping; /* answers echo requests */
 	int ping_tamper;  /* 0 honest, 1 wrong seq, 2 wrong id, 3 wrong data, 4 wrong source */
 	u32 arp_requests; /* ARP requests seen */
+	/* The pretend DHCP server (10.0.2.2): 0 silent, 1 honest, 2 NAK, 3 another
+	 * transaction, 4 acks another address, 5 no mask, 6 acks as another server, 7 bad
+	 * UDP checksum, 8 an option cut off, 9 a router off the network, 10 answers for
+	 * another card. */
+	int dhcp;
+	u32 discovers, requests;       /* client messages seen */
+	u8 last_client[DHCP_MSG_SIZE]; /* the last one, as sent */
 } net;
 
 static u64 now(void)
@@ -84,6 +96,81 @@ static void reset_net(void)
 	in_head = in_tail = sent = 0;
 	memset(&net, 0, sizeof(net));
 	net.answer_arp = net.answer_ping = true;
+}
+
+/* One option, written at *o. */
+static void opt(u8 **o, u8 code, u8 len, const u8 *v)
+{
+	*(*o)++ = code;
+	*(*o)++ = len;
+	memcpy(*o, v, len);
+	*o += len;
+}
+
+/* The pretend DHCP server's answer to a client message: whether f was one. */
+static bool dhcp_server(const u8 *f, u32 n)
+{
+	struct ipv4_hdr h;
+	struct udp_hdr u;
+
+	if (!ipv4_parse(f + ETH_HDR_SIZE, n - ETH_HDR_SIZE, &h) || h.proto != IP_PROTO_UDP ||
+	    !udp_parse(h.src, h.dst, f + ETH_HDR_SIZE + h.hdr_len, h.data_len, &u) ||
+	    u.dport != DHCP_SERVER_PORT || u.data_len < 243)
+		return false;
+	const u8 *c = u.data;
+	u8 type = c[242]; /* the client always puts its message type first */
+
+	memcpy(net.last_client, c, DHCP_MSG_SIZE);
+	if (type == DHCP_DISCOVER)
+		net.discovers++;
+	else
+		net.requests++;
+	if (net.dhcp == 0)
+		return true;
+
+	static const u8 offer_ip[4] = {10, 0, 2, 15}, other[4] = {10, 0, 2, 16};
+	static const u8 dns[4] = {10, 0, 2, 3}, lease[4] = {0, 1, 81, 128}; /* 86400 */
+	static const u8 rogue[4] = {10, 0, 2, 66}, far_router[4] = {192, 168, 9, 1};
+	u8 r[NET_FRAME_MAX] = {0};
+	u8 *ip = r + ETH_HDR_SIZE, *udp = ip + IPV4_HDR_SIZE, *m = udp + UDP_HDR_SIZE;
+	u8 reply = type == DHCP_DISCOVER ? DHCP_OFFER : net.dhcp == 2 ? DHCP_NAK : DHCP_ACK;
+
+	m[0] = 2; /* BOOTP reply */
+	m[1] = 1;
+	m[2] = 6;
+	memcpy(m + 4, c + 4, 4); /* xid */
+	if (net.dhcp == 3)
+		m[7] ^= 1;
+	memcpy(m + 16, net.dhcp == 4 && reply == DHCP_ACK ? other : offer_ip, 4);
+	memcpy(m + 28, c + 28, 6); /* chaddr */
+	if (net.dhcp == 10)
+		m[33] ^= 1;
+	m[236] = 99, m[237] = 130, m[238] = 83, m[239] = 99;
+	u8 *o = m + 240;
+
+	opt(&o, 53, 1, &reply);
+	opt(&o, 54, 4, net.dhcp == 6 && reply == DHCP_ACK ? rogue : gw_ip);
+	if (net.dhcp != 5)
+		opt(&o, 1, 4, mask24);
+	opt(&o, 3, 4, net.dhcp == 9 ? far_router : gw_ip);
+	opt(&o, 6, 4, dns);
+	opt(&o, 51, 4, lease);
+	if (net.dhcp == 8) {
+		*o++ = 6; /* DNS, claiming 40 bytes the message does not have */
+		*o++ = 40;
+	} else {
+		*o++ = 255;
+	}
+	u32 len = (u32)(o - m);
+
+	eth_put(r, bcast, gw_mac, ETH_TYPE_IPV4);
+	len = udp_put(udp, gw_ip, (const u8[]){255, 255, 255, 255}, DHCP_SERVER_PORT,
+		      DHCP_CLIENT_PORT, len);
+	if (net.dhcp == 7)
+		udp[7] ^= 1;
+	len += ipv4_put(ip, gw_ip, (const u8[]){255, 255, 255, 255}, IP_PROTO_UDP, 2, len);
+	push(r, ETH_HDR_SIZE + len);
+	return true;
 }
 
 /* The gateway answering what the stack sent. */
@@ -116,6 +203,8 @@ static void network(const u8 *f, u32 n)
 		push(r, ETH_HDR_SIZE + ARP_SIZE);
 		return;
 	}
+	if (eh.type == ETH_TYPE_IPV4 && dhcp_server(f, n))
+		return;
 	if (eh.type != ETH_TYPE_IPV4 || !net.answer_ping ||
 	    !ipv4_parse(f + ETH_HDR_SIZE, n - ETH_HDR_SIZE, &h) || h.proto != IP_PROTO_ICMP ||
 	    !icmp_echo_parse(f + ETH_HDR_SIZE + h.hdr_len, h.data_len, &e) ||
@@ -506,6 +595,126 @@ static void test_closed(void)
 	check(sent == 0 && st.stats.dropped == 3, "broken and foreign frames dropped");
 }
 
+static void test_udp(void)
+{
+	u8 p[64] = {0};
+	struct udp_hdr u;
+
+	memcpy(p + UDP_HDR_SIZE, "hello", 5);
+	u32 n = udp_put(p, our_ip, gw_ip, 1234, 53, 5);
+
+	check(n == 13 && udp_parse(our_ip, gw_ip, p, 20, &u) && u.sport == 1234 && u.dport == 53 &&
+		  u.data_len == 5 && u.data[0] == 'h',
+	      "UDP round trip, padding ignored");
+	check(!udp_parse(our_ip, other_ip, p, n, &u), "UDP checksum covers the addresses");
+	check(!udp_parse(our_ip, gw_ip, p, n - 1, &u), "UDP length past the bytes refused");
+	p[9] ^= 1;
+	check(!udp_parse(our_ip, gw_ip, p, n, &u), "UDP with a changed byte refused");
+	p[6] = p[7] = 0;
+	check(udp_parse(our_ip, gw_ip, p, n, &u), "UDP without a checksum (0) accepted");
+	p[4] = 0;
+	p[5] = 7;
+	check(!udp_parse(our_ip, gw_ip, p, n, &u), "UDP length below its header refused");
+}
+
+/* Whether the client message m has option code. */
+static bool has_option(const u8 *m, u8 code)
+{
+	for (u32 i = 240; i < DHCP_MSG_SIZE && m[i] != 255;)
+		if (m[i] == 0)
+			i++;
+		else if (m[i] == code)
+			return true;
+		else
+			i += 2u + m[i + 1];
+	return false;
+}
+
+static void test_dhcp(void)
+{
+	u32 rtt;
+	struct eth_hdr eh;
+	struct ipv4_hdr h;
+	struct udp_hdr u;
+	static const u8 dns[4] = {10, 0, 2, 3};
+
+	fresh_stack(false);
+	net.dhcp = 1;
+	check(netstack_dhcp(&st, 0xabcd1234u, 3000) == NETSTACK_DHCP_OK, "DHCP address taken");
+	check(st.has_address && inet_same_ip(st.ip, our_ip) && inet_same_ip(st.mask, mask24) &&
+		  inet_same_ip(st.gateway, gw_ip) && st.has_dns && inet_same_ip(st.dns, dns) &&
+		  st.lease_s == 86400 && inet_same_ip(st.dhcp_server, gw_ip),
+	      "DHCP lease used");
+	check(net.discovers == 1 && net.requests == 1, "one DISCOVER, one REQUEST");
+	check(eth_parse(outbox[0].b, outbox[0].n, &eh) && inet_same_mac(eh.dst, bcast) &&
+		  ipv4_parse(outbox[0].b + ETH_HDR_SIZE, outbox[0].n - ETH_HDR_SIZE, &h) &&
+		  inet_same_ip(h.src, zero_ip) && inet_same_ip(h.dst, bcast) &&
+		  udp_parse(h.src, h.dst, outbox[0].b + ETH_HDR_SIZE + h.hdr_len, h.data_len, &u) &&
+		  u.sport == DHCP_CLIENT_PORT && u.dport == DHCP_SERVER_PORT &&
+		  u.data_len == DHCP_MSG_SIZE,
+	      "DISCOVER broadcast from 0.0.0.0, port 68 to 67");
+	const u8 *m = net.last_client; /* the REQUEST */
+
+	check(m[4] == 0xab && m[7] == 0x34 && m[10] == 0x80 && inet_same_mac(m + 28, our_mac),
+	      "client message: transaction, broadcast flag, card address");
+	check(has_option(m, 50) && has_option(m, 54) && !has_option(m, 12) && !has_option(m, 61) &&
+		  !has_option(m, 60) && !has_option(m, 81),
+	      "REQUEST names address and server; no host name, client id or vendor class");
+	check(netstack_ping(&st, gw_ip, 1, 1000, &rtt) == NETSTACK_PING_OK, "ping after DHCP");
+
+	struct {
+		int mode;
+		enum netstack_dhcp want;
+		const char *what;
+	} bad[] = {
+	    {0, NETSTACK_DHCP_NO_OFFER, "silent server: no offer"},
+	    {2, NETSTACK_DHCP_REFUSED, "NAK: refused"},
+	    {3, NETSTACK_DHCP_NO_OFFER, "answers to another transaction ignored"},
+	    {4, NETSTACK_DHCP_BAD_LEASE, "ACK for another address not used"},
+	    {5, NETSTACK_DHCP_BAD_LEASE, "lease without a mask not used"},
+	    {6, NETSTACK_DHCP_NO_ACK, "ACK from another server ignored"},
+	    {7, NETSTACK_DHCP_NO_OFFER, "answer with a bad UDP checksum ignored"},
+	    {8, NETSTACK_DHCP_NO_OFFER, "answer with an option cut off ignored"},
+	    {10, NETSTACK_DHCP_NO_OFFER, "answer for another card ignored"},
+	};
+	for (u32 i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+		fresh_stack(false);
+		net.dhcp = bad[i].mode;
+		check(netstack_dhcp(&st, 7, 2500) == bad[i].want && !st.has_address, bad[i].what);
+	}
+	check(net.discovers == 3, "DISCOVER sent again each second while no offer is usable");
+
+	/* A router off the offered network is not used as the gateway. */
+	fresh_stack(false);
+	net.dhcp = 9;
+	check(netstack_dhcp(&st, 7, 2500) == NETSTACK_DHCP_OK && inet_same_ip(st.gateway, zero_ip),
+	      "router off the network not used");
+
+	/* An answer nobody asked for is not taken. */
+	fresh_stack(false);
+	net.dhcp = 1;
+	st.dhcp_xid = 7;	   /* even with the right transaction, outside an exchange... */
+	st.dhcp_want = DHCP_OFFER; /* ...as an exchange that got no offer leaves it */
+	u8 b[DHCP_MSG_SIZE];
+
+	(void)dhcp_put(b, DHCP_DISCOVER, 7, our_mac, NULL, NULL);
+	{
+		u8 f[NET_FRAME_MAX];
+		u8 *ip = f + ETH_HDR_SIZE, *udp = ip + IPV4_HDR_SIZE;
+
+		eth_put(f, our_mac, our_mac, ETH_TYPE_IPV4);
+		memcpy(udp + UDP_HDR_SIZE, b, DHCP_MSG_SIZE);
+		u32 l =
+		    udp_put(udp, zero_ip, bcast, DHCP_CLIENT_PORT, DHCP_SERVER_PORT, DHCP_MSG_SIZE);
+
+		l += ipv4_put(ip, zero_ip, bcast, IP_PROTO_UDP, 1, l);
+		network(f, ETH_HDR_SIZE + l); /* the server answers a DISCOVER */
+	}
+	netstack_poll(&st, NULL, 0, NULL);
+	check(!st.has_address && !st.dhcp_got && st.stats.dropped == 1,
+	      "DHCP answer outside an exchange dropped");
+}
+
 int main(void)
 {
 	test_checksum();
@@ -517,6 +726,8 @@ int main(void)
 	test_arp_unasked();
 	test_ping();
 	test_closed();
+	test_udp();
+	test_dhcp();
 	if (failures) {
 		printf("netstack: %d check(s) failed\n", failures);
 		return 1;

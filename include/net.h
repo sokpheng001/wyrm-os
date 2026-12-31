@@ -4,8 +4,8 @@
  * Authors: kwan, oda, sokpheng001
  *
  * Network cards (kernel/net.c): each driver registers its card with a way to send one
- * Ethernet frame and to take one received frame. The IPv4 stack above a card is
- * lib/netstack.c.
+ * Ethernet frame and to take one received frame. The IPv4 stack above the first card
+ * (lib/netstack.c) is started at boot by net_start.
  */
 
 #ifndef WYRM_NET_H
@@ -39,6 +39,19 @@ bool net_register(const struct net_card *card);
 /* Number of cards registered, and card i (NULL if there is none). */
 int net_count(void);
 const struct net_card *net_get(int i);
+
+/* How long net_start waits for a DHCP server at boot. */
+#define NET_DHCP_WAIT_MS 4000u
+
+struct netstack;
+
+/* Start the IPv4 stack on the first card, if there is one, and ask a DHCP server for an
+ * address (a random transaction number), reporting the result ("Net:    address ...").
+ * Does nothing without a card. */
+void net_start(void);
+
+/* The stack net_start started, or NULL if there is no card. */
+struct netstack *net_stack(void);
 
 #endif /* !__ASSEMBLY__ */
 
