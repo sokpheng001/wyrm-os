@@ -9,18 +9,24 @@
  * card: without an address it pings nothing and a mask with a hole is refused; the
  * stack started at boot (net_start) must have QEMU's address, gateway and DNS server
  * from its DHCP server; through it the gateway's Ethernet address is asked with ARP and
- * the gateway pinged (ICMP echo), and no one is found at an unused address.
+ * the gateway pinged (ICMP echo), and no one is found at an unused address. Last, names
+ * are looked up with DNS at the boot run's own server (tests/dns_server.py, on the
+ * host's 127.0.0.1:53535, which the guest reaches as 10.0.2.2:53535): a name, a name
+ * through a CNAME, a name that does not exist, and a bad name not asked at all.
  */
 
 #include "lib/kprintf.h"
 #include "lib/netstack.h"
 #include "net.h"
+#include "random.h"
 #include "selftest.h"
 #include "time.h"
 
 #if defined(KERNEL_TEST_NET)
 #define PING_WAIT_MS   3000u
 #define NOBODY_WAIT_MS 1500u
+#define DNS_WAIT_MS    3000u
+#define TEST_DNS_PORT  53535u
 
 static const u8 guest_ip[4] = {10, 0, 2, 15};
 static const u8 gateway_ip[4] = {10, 0, 2, 2};
@@ -86,5 +92,30 @@ void selftest_net(void)
 	kprintf("Self-test: net ping 10.0.2.99: %s%s (%lu frames read, %lu dropped)\n",
 		netstack_ping_text(r), r == NETSTACK_PING_NO_ARP ? "" : ", FAILED",
 		(unsigned long)s->stats.received, (unsigned long)s->stats.dropped);
+	if (r != NETSTACK_PING_NO_ARP)
+		return;
+
+	static const char *names[3] = {"wyrm-test.example", "alias.wyrm-test.example",
+				       "missing.wyrm-test.example"};
+	enum netstack_lookup got[4];
+	u8 ip[3][4] = {{0}};
+
+	for (u32 i = 0; i < 4; i++) {
+		u16 id_port[2];
+
+		random_bytes(id_port, sizeof(id_port));
+		/* A random port above the well-known and registered ones. */
+		got[i] = netstack_lookup_at(
+		    s, gateway_ip, TEST_DNS_PORT, i < 3 ? names[i] : "bad..name", id_port[0],
+		    (u16)(49152u + id_port[1] % 16384u), DNS_WAIT_MS, ip[i < 3 ? i : 0]);
+	}
+	bool ok = got[0] == NETSTACK_LOOKUP_OK && got[1] == NETSTACK_LOOKUP_OK &&
+		  got[2] == NETSTACK_LOOKUP_NO_NAME && got[3] == NETSTACK_LOOKUP_BAD_NAME;
+
+	kprintf("Self-test: net DNS %s is %u.%u.%u.%u, %s is %u.%u.%u.%u, %s: %s, bad..name: "
+		"%s%s\n",
+		names[0], ip[0][0], ip[0][1], ip[0][2], ip[0][3], names[1], ip[1][0], ip[1][1],
+		ip[1][2], ip[1][3], names[2], netstack_lookup_text(got[2]),
+		netstack_lookup_text(got[3]), ok ? "" : " FAILED");
 }
 #endif

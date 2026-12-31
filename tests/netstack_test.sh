@@ -20,6 +20,6 @@ if ! echo 'int main(void){return 0;}' | $HOSTCC $SAN -x c - -o "$OUT/san_probe" 
 fi
 
 $HOSTCC -std=c17 -O1 -g -Wall -Wextra -Werror -ffreestanding $SAN -Iinclude \
-    tests/netstack_test.c lib/inet.c lib/dhcp.c lib/netstack.c -o "$OUT/netstack_test"
+    tests/netstack_test.c lib/inet.c lib/dhcp.c lib/dns.c lib/netstack.c -o "$OUT/netstack_test"
 
 "$OUT/netstack_test"

@@ -4,9 +4,9 @@
  * Authors: kwan, oda, sokpheng001
  *
  * A small IPv4 stack over one card: ARP (RFC 826) with a short table, ping (ICMP echo,
- * RFC 792) and a DHCP client (RFC 2131) over UDP (RFC 768). See include/lib/netstack.h for what it
- * answers and what it refuses. Polled: every wait reads the card itself, handling each frame as it
- * comes.
+ * RFC 792), and a DHCP client (RFC 2131) and DNS lookups (RFC 1035) over UDP (RFC 768). See
+ * include/lib/netstack.h for what it answers and what it refuses. Polled: every wait reads the card
+ * itself, handling each frame as it comes.
  */
 
 #include "lib/netstack.h"
@@ -187,6 +187,32 @@ static bool take_dhcp(struct netstack *s, u32 n)
 	return true;
 }
 
+/* Whether frame (n bytes, IPv4 to our card) is UDP to the port a lookup asks from:
+ * the answer is taken if it comes from the server asked and answers our question. */
+static bool take_dns(struct netstack *s, u32 n)
+{
+	struct ipv4_hdr h;
+	struct udp_hdr u;
+	const u8 *p = s->frame + ETH_HDR_SIZE;
+
+	if (!ipv4_parse(p, n - ETH_HDR_SIZE, &h) || h.proto != IP_PROTO_UDP ||
+	    !inet_same_ip(h.dst, s->ip) ||
+	    !udp_parse(h.src, h.dst, p + h.hdr_len, h.data_len, &u) || u.dport != s->dns_port)
+		return false;
+	enum dns_result r = DNS_BAD;
+
+	if (inet_same_ip(h.src, s->dns_asked) && u.sport == s->dns_asked_port && !s->dns_got)
+		r = dns_answer_parse(u.data, u.data_len, s->dns_id, s->dns_name, s->dns_ip,
+				     &s->dns_ttl);
+	if (r == DNS_BAD) {
+		s->stats.dropped++;
+	} else {
+		s->dns_result = r;
+		s->dns_got = true;
+	}
+	return true;
+}
+
 void netstack_poll(struct netstack *s, const u8 *want_ip, u16 want_seq, bool *echo)
 {
 	for (u32 k = 0; k < POLL_MAX_FRAMES; k++) {
@@ -210,7 +236,8 @@ void netstack_poll(struct netstack *s, const u8 *want_ip, u16 want_seq, bool *ec
 			s->stats.dropped++;
 		else if (eh.type == ETH_TYPE_ARP)
 			handle_arp(s, &eh, n);
-		else if (eh.type == ETH_TYPE_IPV4 && inet_same_mac(eh.dst, s->card->mac))
+		else if (eh.type == ETH_TYPE_IPV4 && inet_same_mac(eh.dst, s->card->mac) &&
+			 !(s->dns_wait && take_dns(s, n)))
 			handle_ipv4(s, n, want_ip, want_seq, echo);
 		else
 			s->stats.dropped++;
@@ -411,6 +438,96 @@ const char *netstack_dhcp_text(enum netstack_dhcp r)
 		return "refused by the server";
 	case NETSTACK_DHCP_BAD_LEASE:
 		return "lease not usable";
+	}
+	return "unknown";
+}
+
+enum netstack_lookup netstack_lookup_at(struct netstack *s, const u8 server_ip[4], u16 server_port,
+					const char *name, u16 id, u16 port, u32 wait_ms, u8 ip[4])
+{
+	u8 mac[INET_MAC_SIZE];
+
+	if (!dns_name_ok(name))
+		return NETSTACK_LOOKUP_BAD_NAME;
+	if (!s->has_address || inet_same_ip(server_ip, no_ip))
+		return NETSTACK_LOOKUP_NO_SERVER;
+	u64 start = s->now_ms();
+
+	if (!netstack_resolve(s, server_ip, mac, wait_ms))
+		return NETSTACK_LOOKUP_NO_ROUTE;
+
+	memcpy(s->dns_asked, server_ip, INET_IP_SIZE);
+	s->dns_asked_port = server_port;
+	s->dns_port = port;
+	s->dns_id = id;
+	s->dns_name = name;
+	s->dns_got = false;
+	s->dns_wait = true;
+
+	u64 asked = 0;
+	bool first = true;
+
+	for (;;) {
+		u64 now = s->now_ms();
+
+		if (s->dns_got || now - start > wait_ms)
+			break;
+		if (first || now - asked >= NETSTACK_DHCP_RETRY_MS) {
+			u8 *ipp = s->frame + ETH_HDR_SIZE, *udp = ipp + IPV4_HDR_SIZE;
+			u32 len = dns_query_put(udp + UDP_HDR_SIZE, id, name);
+
+			first = false;
+			asked = now;
+			eth_put(s->frame, mac, s->card->mac, ETH_TYPE_IPV4);
+			len = udp_put(udp, s->ip, server_ip, port, server_port, len);
+			len += ipv4_put(ipp, s->ip, server_ip, IP_PROTO_UDP, s->next_id++, len);
+			(void)s->card->send(s->card->ctx, s->frame, ETH_HDR_SIZE + len);
+		}
+		netstack_poll(s, NULL, 0, NULL);
+	}
+	s->dns_wait = false;
+	if (!s->dns_got)
+		return NETSTACK_LOOKUP_NO_ANSWER;
+	switch (s->dns_result) {
+	case DNS_OK:
+		memcpy(ip, s->dns_ip, INET_IP_SIZE);
+		return NETSTACK_LOOKUP_OK;
+	case DNS_NO_NAME:
+		return NETSTACK_LOOKUP_NO_NAME;
+	case DNS_NO_ADDRESS:
+		return NETSTACK_LOOKUP_NO_IPV4;
+	default:
+		return NETSTACK_LOOKUP_FAILED;
+	}
+}
+
+enum netstack_lookup netstack_lookup(struct netstack *s, const char *name, u16 id, u16 port,
+				     u32 wait_ms, u8 ip[4])
+{
+	if (!s->has_dns)
+		return dns_name_ok(name) ? NETSTACK_LOOKUP_NO_SERVER : NETSTACK_LOOKUP_BAD_NAME;
+	return netstack_lookup_at(s, s->dns, DNS_PORT, name, id, port, wait_ms, ip);
+}
+
+const char *netstack_lookup_text(enum netstack_lookup r)
+{
+	switch (r) {
+	case NETSTACK_LOOKUP_OK:
+		return "found";
+	case NETSTACK_LOOKUP_BAD_NAME:
+		return "not a host name";
+	case NETSTACK_LOOKUP_NO_SERVER:
+		return "no DNS server";
+	case NETSTACK_LOOKUP_NO_ROUTE:
+		return "DNS server unreachable";
+	case NETSTACK_LOOKUP_NO_ANSWER:
+		return "no answer";
+	case NETSTACK_LOOKUP_NO_NAME:
+		return "no such name";
+	case NETSTACK_LOOKUP_NO_IPV4:
+		return "no IPv4 address";
+	case NETSTACK_LOOKUP_FAILED:
+		return "the server failed";
 	}
 	return "unknown";
 }

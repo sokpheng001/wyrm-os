@@ -14,10 +14,14 @@
  * pretend server: an address taken, the client telling it nothing beyond its card's
  * address, messages sent again while unanswered, and every wrong answer (another
  * transaction or card, a NAK, another address, no mask, another server, a bad checksum,
- * a cut option) refused.
+ * a cut option) refused. DNS: host names checked, hostile answers (pointer loops,
+ * forward pointers, names and records cut off) refused, and lookups through a pretend
+ * server that answers, follows a CNAME, says no, or answers wrongly on purpose (another
+ * identifier, question, port or address).
  */
 
 #include "lib/dhcp.h"
+#include "lib/dns.h"
 #include "lib/inet.h"
 #include "lib/netstack.h"
 
@@ -25,6 +29,8 @@ int puts(const char *s);
 int printf(const char *fmt, ...);
 void *memcpy(void *restrict dst, const void *restrict src, unsigned long n);
 void *memset(void *dst, int c, unsigned long n);
+void *malloc(unsigned long n);
+void free(void *p);
 
 static int failures;
 
@@ -72,6 +78,11 @@ static struct {
 	 * transaction, 4 acks another address, 5 no mask, 6 acks as another server, 7 bad
 	 * UDP checksum, 8 an option cut off, 9 a router off the network, 10 answers for
 	 * another card. */
+	/* The pretend DNS server (at the gateway, port 53): 0 silent, 1 honest, 2 NXDOMAIN,
+	 * 3 CNAME then A, 4 no A record, 5 another identifier, 6 another question, 7 from
+	 * another port, 8 from another address, 9 truncated (TC), 10 SERVFAIL. */
+	int dns;
+	u32 dns_queries;
 	int dhcp;
 	u32 discovers, requests;       /* client messages seen */
 	u8 last_client[DHCP_MSG_SIZE]; /* the last one, as sent */
@@ -173,6 +184,66 @@ static bool dhcp_server(const u8 *f, u32 n)
 	return true;
 }
 
+/* The pretend DNS server's answer to a query: whether f was one. */
+static bool dns_server(const u8 *f, u32 n)
+{
+	struct ipv4_hdr h;
+	struct udp_hdr u;
+	static const u8 addr[4] = {192, 0, 2, 44};
+
+	if (!ipv4_parse(f + ETH_HDR_SIZE, n - ETH_HDR_SIZE, &h) || h.proto != IP_PROTO_UDP ||
+	    !udp_parse(h.src, h.dst, f + ETH_HDR_SIZE + h.hdr_len, h.data_len, &u) ||
+	    u.dport != DNS_PORT || u.data_len < 17)
+		return false;
+	net.dns_queries++;
+	if (net.dns == 0)
+		return true;
+	u8 r[NET_FRAME_MAX] = {0};
+	u8 *ip = r + ETH_HDR_SIZE, *udp = ip + IPV4_HDR_SIZE, *m = udp + UDP_HDR_SIZE;
+	u32 len = u.data_len; /* the question, copied */
+
+	memcpy(m, u.data, len);
+	if (net.dns == 5)
+		m[1] ^= 1;
+	if (net.dns == 6)
+		m[13] ^= 1;			 /* a letter of the first label */
+	m[2] = 0x81 | (net.dns == 9 ? 0x02 : 0); /* QR, RD (and TC) */
+	m[3] = 0x80 | (net.dns == 2 ? 3 : net.dns == 10 ? 2 : 0);
+	m[6] = 0;
+	m[7] = net.dns == 3 ? 2 : net.dns == 4 ? 1 : (net.dns == 2 || net.dns >= 9) ? 0 : 1;
+	if (net.dns == 3 || net.dns == 4) { /* name CNAME alias.example (compressed) */
+		static const u8 cname[] = {0xc0, 12,  0,   5,	0,   1,	  0,   0,   0,
+					   60,	 0,   15,  5,	'a', 'l', 'i', 'a', 's',
+					   7,	 'e', 'x', 'a', 'm', 'p', 'l', 'e', 0};
+
+		memcpy(m + len, cname, sizeof(cname));
+		u32 alias = len + 12;
+
+		len += sizeof(cname);
+		if (net.dns == 3) { /* alias.example A, the owner a pointer to the alias */
+			u8 a[] = {0xc0, (u8)alias, 0, 1, 0, 1, 0, 0, 0, 30, 0, 4, 0, 0, 0, 0};
+
+			memcpy(a + 12, addr, 4);
+			memcpy(m + len, a, sizeof(a));
+			len += sizeof(a);
+		}
+	} else if (m[7]) { /* name A 192.0.2.44, the owner a pointer to the question */
+		u8 a[] = {0xc0, 12, 0, 1, 0, 1, 0, 0, 1, 44, 0, 4, 0, 0, 0, 0};
+
+		memcpy(a + 12, addr, 4);
+		memcpy(m + len, a, sizeof(a));
+		len += sizeof(a);
+	}
+	static const u8 other[4] = {10, 0, 2, 9};
+
+	eth_put(r, our_mac, gw_mac, ETH_TYPE_IPV4);
+	len = udp_put(udp, net.dns == 8 ? other : h.dst, h.src, net.dns == 7 ? 5353 : DNS_PORT,
+		      u.sport, len);
+	len += ipv4_put(ip, net.dns == 8 ? other : h.dst, h.src, IP_PROTO_UDP, 3, len);
+	push(r, ETH_HDR_SIZE + len);
+	return true;
+}
+
 /* The gateway answering what the stack sent. */
 static void network(const u8 *f, u32 n)
 {
@@ -204,6 +275,8 @@ static void network(const u8 *f, u32 n)
 		return;
 	}
 	if (eh.type == ETH_TYPE_IPV4 && dhcp_server(f, n))
+		return;
+	if (eh.type == ETH_TYPE_IPV4 && dns_server(f, n))
 		return;
 	if (eh.type != ETH_TYPE_IPV4 || !net.answer_ping ||
 	    !ipv4_parse(f + ETH_HDR_SIZE, n - ETH_HDR_SIZE, &h) || h.proto != IP_PROTO_ICMP ||
@@ -715,6 +788,194 @@ static void test_dhcp(void)
 	      "DHCP answer outside an exchange dropped");
 }
 
+static void test_dns_names(void)
+{
+	static const char *good[] = {"example.com", "a.b.", "x", "xn--bcher-kva.example",
+				     "a-b.c-d.e1"};
+	static const char *bad[] = {"",	     ".",	"a..b", "-a.com", "a-.com", "a b.com",
+				    "a.b..", "a_b.com", "a.-b", "..",	  "a.b.c-"};
+	char longlabel[70], longname[300];
+
+	for (u32 i = 0; i < sizeof(good) / sizeof(good[0]); i++)
+		check(dns_name_ok(good[i]), good[i]);
+	for (u32 i = 0; i < sizeof(bad) / sizeof(bad[0]); i++)
+		check(!dns_name_ok(bad[i]), bad[i]);
+	memset(longlabel, 'a', 64);
+	longlabel[64] = '\0';
+	check(!dns_name_ok(longlabel), "64-byte label refused");
+	longlabel[63] = '\0';
+	check(dns_name_ok(longlabel), "63-byte label taken");
+	/* 63 * 4 + 3 dots = 255 bytes: too long; 253 is the most. */
+	for (u32 i = 0; i < 255; i++)
+		longname[i] = (i % 64 == 63) ? '.' : 'b';
+	longname[255] = '\0';
+	check(!dns_name_ok(longname), "255-byte name refused");
+	longname[253] = '\0';
+	check(dns_name_ok(longname), "253-byte name taken");
+	longname[253] = '.';
+	longname[254] = '\0';
+	check(dns_name_ok(longname), "253 bytes and a last dot taken");
+
+	u8 q[DNS_MSG_MAX];
+	u32 n = dns_query_put(q, 0xbeef, "Wyrm.Example.");
+
+	static const u8 want[] = {0xbe, 0xef, 0x01, 0x00, 0,   1,   0,	 0, 0,	 0,
+				  0,	0,    4,    'W',  'y', 'r', 'm', 7, 'E', 'x',
+				  'a',	'm',  'p',  'l',  'e', 0,   0,	 1, 0,	 1};
+	bool same = n == sizeof(want);
+
+	for (u32 i = 0; same && i < n; i++)
+		same = q[i] == want[i];
+	check(same, "query bytes (recursion asked, one A question, last dot dropped)");
+	check(dns_query_put(q, 1, "a..b") == 0, "no query for a bad name");
+}
+
+/* A crafted answer to a query for "a.example" (id 7): header, question, then extra
+ * bytes. */
+static u32 answer(u8 *m, const u8 *extra, u32 extra_len, u16 count)
+{
+	static const u8 head[] = {0, 7,	  0x81, 0x80, 0,   1,	0,   0,	  0, 0, 0, 0, 1, 'a',
+				  7, 'e', 'x',	'a',  'm', 'p', 'l', 'e', 0, 0, 1, 0, 1};
+
+	memcpy(m, head, sizeof(head));
+	m[7] = (u8)count;
+	memcpy(m + sizeof(head), extra, extra_len);
+	return sizeof(head) + extra_len;
+}
+
+/* dns_answer_parse on an exact-size copy, so a read past the end is caught by the
+ * address sanitizer. */
+static enum dns_result parse(const u8 *m, u32 n, u16 id, const char *name, u8 ip[4], u32 *ttl)
+{
+	u8 *copy = malloc(n);
+
+	memcpy(copy, m, n);
+	enum dns_result r = dns_answer_parse(copy, n, id, name, ip, ttl);
+
+	free(copy);
+	return r;
+}
+
+static void test_dns_answers(void)
+{
+	u8 m[DNS_MSG_MAX], ip[4];
+	u32 ttl, n;
+	static const u8 good[] = {0xc0, 12, 0, 1, 0, 1, 0, 0, 0, 9, 0, 4, 1, 2, 3, 4};
+
+	n = answer(m, good, sizeof(good), 1);
+	check(parse(m, n, 7, "A.Example.", ip, &ttl) == DNS_OK && ip[0] == 1 && ip[3] == 4 &&
+		  ttl == 9,
+	      "answer read, case and last dot ignored");
+	check(parse(m, n, 8, "a.example", ip, &ttl) == DNS_BAD, "other identifier");
+	check(parse(m, n, 7, "b.example", ip, &ttl) == DNS_BAD, "other question");
+	check(parse(m, n - 1, 7, "a.example", ip, &ttl) == DNS_FAILED, "record cut off");
+	m[2] = 0x01;
+	check(parse(m, n, 7, "a.example", ip, &ttl) == DNS_BAD, "a query, not an answer");
+
+	/* A record for another name is not taken. */
+	static const u8 other[] = {1, 'b', 0xc0, 14, 0, 1, 0, 1, 0, 0, 0, 9, 0, 4, 1, 2, 3, 4};
+
+	n = answer(m, other, sizeof(other), 1);
+	check(parse(m, n, 7, "a.example", ip, &ttl) == DNS_NO_ADDRESS,
+	      "record for another name not taken");
+
+	/* Hostile names: a pointer to itself, a pointer forwards, a reserved label type, a
+	 * label running past the message. */
+	static const u8 loop[] = {0xc0, 27, 0, 1, 0, 1, 0, 0, 0, 9, 0, 4, 1, 2, 3, 4};
+	/* The A record's owner points forwards, to a good name in the next record's data. */
+	static const u8 fwd[] = {0xc0, 55, 0, 1,    0,	1,   0,	  0,   0,   9,	 0,   4,   1,
+				 2,    3,  4, 0xc0, 12, 0,   99,  0,   1,   0,	 0,   0,   0,
+				 0,    11, 1, 'a',  7,	'e', 'x', 'a', 'm', 'p', 'l', 'e', 0};
+	/* A label of length 64 (type bits 01, reserved), all inside the message. */
+	u8 resv[1 + 64 + 1 + 14];
+
+	resv[0] = 0x40;
+	memset(resv + 1, 'a', 64);
+	resv[65] = 0;
+	memcpy(resv + 66, good + 2, 14);
+	static const u8 past[] = {40, 'a'};
+
+	n = answer(m, loop, sizeof(loop), 1);
+	check(parse(m, n, 7, "a.example", ip, &ttl) == DNS_FAILED, "pointer to itself");
+	n = answer(m, fwd, sizeof(fwd), 2);
+	check(parse(m, n, 7, "a.example", ip, &ttl) == DNS_FAILED, "pointer forwards");
+	n = answer(m, resv, sizeof(resv), 1);
+	check(parse(m, n, 7, "a.example", ip, &ttl) == DNS_FAILED, "reserved label");
+	n = answer(m, past, sizeof(past), 1);
+	check(parse(m, n, 7, "a.example", ip, &ttl) == DNS_FAILED, "label past the end");
+
+	/* A chain of pointers, each pointing back to the one before, kept in the data of a
+	 * first record (an unknown type, skipped); the A record's owner is the chain's last
+	 * pointer: 41 hops to the question's name, more than the 32 allowed. */
+	u8 chain[12 + 80 + 16];
+	u32 data = 27 + 12; /* where the chain starts in the message */
+	static const u8 rr1[] = {0xc0, 12, 0, 99, 0, 1, 0, 0, 0, 0, 0, 80};
+	static const u8 rr2[] = {0, 1, 0, 1, 0, 0, 0, 9, 0, 4, 1, 2, 3, 4};
+
+	memcpy(chain, rr1, 12);
+	for (u32 i = 0; i < 40; i++) {
+		chain[12 + 2 * i] = 0xc0;
+		chain[12 + 2 * i + 1] = (u8)(i == 0 ? 12 : data + 2 * (i - 1));
+	}
+	chain[92] = 0xc0;
+	chain[93] = (u8)(data + 78);
+	memcpy(chain + 94, rr2, sizeof(rr2));
+	n = answer(m, chain, 94 + sizeof(rr2), 2);
+	check(parse(m, n, 7, "a.example", ip, &ttl) == DNS_FAILED,
+	      "more than 32 pointers in a name refused");
+	/* With 20 links (21 hops) the same answer is read. */
+	chain[93] = (u8)(data + 38);
+	n = answer(m, chain, 94 + sizeof(rr2), 2);
+	check(parse(m, n, 7, "a.example", ip, &ttl) == DNS_OK, "a name through 21 pointers read");
+}
+
+static void test_lookup(void)
+{
+	u8 ip[4];
+	struct {
+		int mode;
+		enum netstack_lookup want;
+		const char *what;
+	} cases[] = {
+	    {1, NETSTACK_LOOKUP_OK, "lookup answered"},
+	    {3, NETSTACK_LOOKUP_OK, "lookup through a CNAME"},
+	    {2, NETSTACK_LOOKUP_NO_NAME, "no such name"},
+	    {4, NETSTACK_LOOKUP_NO_IPV4, "CNAME without an address"},
+	    {10, NETSTACK_LOOKUP_FAILED, "server failure"},
+	    {9, NETSTACK_LOOKUP_FAILED, "truncated answer"},
+	    {0, NETSTACK_LOOKUP_NO_ANSWER, "silent server"},
+	    {5, NETSTACK_LOOKUP_NO_ANSWER, "answer with another identifier ignored"},
+	    {6, NETSTACK_LOOKUP_NO_ANSWER, "answer to another question ignored"},
+	    {7, NETSTACK_LOOKUP_NO_ANSWER, "answer from another port ignored"},
+	    {8, NETSTACK_LOOKUP_NO_ANSWER, "answer from another address ignored"},
+	};
+	for (u32 i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+		fresh_stack(true);
+		net.dns = cases[i].mode;
+		memset(ip, 0, 4);
+		enum netstack_lookup r = netstack_lookup_at(&st, gw_ip, DNS_PORT, "wyrm.example",
+							    0x1234, 40000, 2500, ip);
+
+		check(r == cases[i].want &&
+			  (r != NETSTACK_LOOKUP_OK || (ip[0] == 192 && ip[3] == 44)),
+		      cases[i].what);
+	}
+	check(net.dns_queries == 3, "unanswered query sent again each second");
+
+	fresh_stack(true);
+	net.dns = 1;
+	check(netstack_lookup(&st, "wyrm.example", 1, 40000, 1000, ip) == NETSTACK_LOOKUP_NO_SERVER,
+	      "no DNS server known: nothing asked");
+	check(netstack_lookup_at(&st, gw_ip, DNS_PORT, "bad..name", 1, 40000, 1000, ip) ==
+		      NETSTACK_LOOKUP_BAD_NAME &&
+		  net.dns_queries == 0,
+	      "bad name: nothing asked");
+	fresh_stack(false);
+	check(netstack_lookup_at(&st, gw_ip, DNS_PORT, "wyrm.example", 1, 40000, 1000, ip) ==
+		  NETSTACK_LOOKUP_NO_SERVER,
+	      "no address: nothing asked");
+}
+
 int main(void)
 {
 	test_checksum();
@@ -728,6 +989,9 @@ int main(void)
 	test_closed();
 	test_udp();
 	test_dhcp();
+	test_dns_names();
+	test_dns_answers();
+	test_lookup();
 	if (failures) {
 		printf("netstack: %d check(s) failed\n", failures);
 		return 1;

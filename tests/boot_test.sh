@@ -529,6 +529,7 @@ for run in $RUNS; do
     machine_opts=
     pc_extra=
     virt_extra=
+    dns_port= # the network runs: tests/dns_server.py on 127.0.0.1 at this UDP port
     virt_pci_only=
     virt_pci_direct=
     pc_boot= # default: the ESP folder of the variant's own build (set below)
@@ -2052,6 +2053,7 @@ dock-apps terminal notes"
         build_dir="build/$board-test-net"
         forbid="FAILED"
         timeout=$((timeout + 10)) # DHCP at boot (up to 4 s) and the pings
+        dns_port=53535 # the self-test's names (tests/dns_server.py), at 10.0.2.2
         pc_extra="-netdev user,id=n0 -device $variant,netdev=n0,addr=02.0"
         if [ "$variant" = e1000 ]; then
             model=82540EM pci_id=8086:100e
@@ -2069,7 +2071,8 @@ dock-apps terminal notes"
             "Self-test: net DHCP gave 10.0.2.15/24, gateway 10.0.2.2, DNS 10.0.2.3" \
             "Self-test: net ping 10.0.2.2: reply in " \
             "ms, gateway at 52:55:0a:00:02:02" \
-            "Self-test: net ping 10.0.2.99: no ARP answer (")
+            "Self-test: net ping 10.0.2.99: no ARP answer (" \
+            "Self-test: net DNS wyrm-test.example is 192.0.2.44, alias.wyrm-test.example is 192.0.2.44, missing.wyrm-test.example: no such name, bad..name: not a host name")
         ;;
     nodhcp)
         # virt only, the normal kernel with a virtio network card on a network where
@@ -2094,6 +2097,7 @@ dock-apps terminal notes"
         build_dir="build/$board-test-net"
         forbid="FAILED"
         timeout=$((timeout + 10)) # DHCP at boot (up to 4 s) and the pings
+        dns_port=53535 # the self-test's names (tests/dns_server.py), at 10.0.2.2
         if [ "$board" = pc ]; then
             pc_extra="-netdev user,id=n0 -device virtio-net-pci,netdev=n0,addr=02.0"
             expect=$(printf '%s\n' "$expect" "Net:    virtio-net at 00:02.0, address" \
@@ -2112,7 +2116,8 @@ dock-apps terminal notes"
             "Self-test: net DHCP gave 10.0.2.15/24, gateway 10.0.2.2, DNS 10.0.2.3" \
             "Self-test: net ping 10.0.2.2: reply in " \
             "ms, gateway at 52:55:0a:00:02:02" \
-            "Self-test: net ping 10.0.2.99: no ARP answer (")
+            "Self-test: net ping 10.0.2.99: no ARP answer (" \
+            "Self-test: net DNS wyrm-test.example is 192.0.2.44, alias.wyrm-test.example is 192.0.2.44, missing.wyrm-test.example: no such name, bad..name: not a host name")
         ;;
     keyburst)
         # virt only, with the virtio keyboard: the kernel says it is ready, then stays
@@ -2321,6 +2326,16 @@ f.seek(n); b = f.read(1); f.seek(n); f.write(bytes([b[0] ^ 1]))' "$refused/WYRM/
         cp "$build_dir/wyrm-pc.img" "$nvme_img"
         nvme_sum=$(cksum < "$nvme_img")
     fi
+    dns_pid=
+    if [ -n "$dns_port" ]; then
+        $PYTHON tests/dns_server.py "$dns_port" > "$LOG_DIR/dns-$run.log" 2>&1 &
+        dns_pid=$!
+        n=0
+        while ! grep -q ready "$LOG_DIR/dns-$run.log" 2>/dev/null && [ $n -lt 50 ]; do
+            sleep 0.1
+            n=$((n + 1))
+        done
+    fi
     $qemu_cmd $qemu_args -display none -monitor none -serial "file:$log" \
         -qmp "unix:$qmp,server=on,wait=off" 2> "$LOG_DIR/qemu-$run.err" &
     pid=$!
@@ -2365,6 +2380,10 @@ f.seek(n); b = f.read(1); f.seek(n); f.write(bytes([b[0] ^ 1]))' "$refused/WYRM/
     fi
     kill "$pid" 2>/dev/null
     wait "$pid" 2>/dev/null
+    if [ -n "$dns_pid" ]; then
+        kill "$dns_pid" 2>/dev/null
+        wait "$dns_pid" 2>/dev/null
+    fi
 
     missing=$(printf '%s\n' "$expect" | while IFS= read -r line; do
         grep -qF -- "$line" "$log" || echo "$line"

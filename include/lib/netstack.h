@@ -4,12 +4,13 @@
  * Authors: kwan, oda, sokpheng001
  *
  * A small IPv4 stack over one network card (lib/netstack.c): its address (given, or
- * from a DHCP server), an ARP table and ping. It is closed by default: with no address it sends and
- * answers nothing; with one it answers only ARP requests for that address (without which nothing
- * can reach it), and never pings. ARP replies are believed only for an address it has just asked
- * about, sent to its own Ethernet address, which keeps a stranger on the network from
- * filling the table with false entries unasked. DHCP answers are taken only while it
- * asks for an address, and only those that carry its own transaction number.
+ * from a DHCP server), an ARP table, ping and name lookups (DNS). It is closed by default: with no
+ * address it sends and answers nothing; with one it answers only ARP requests for that address
+ * (without which nothing can reach it), and never pings. ARP replies are believed only for an
+ * address it has just asked about, sent to its own Ethernet address, which keeps a stranger on the
+ * network from filling the table with false entries unasked. DHCP answers are taken only while it
+ * asks for an address, and only those that carry its own transaction number; a DNS
+ * answer only from the server asked, to the random port and identifier it asked from.
  *
  * The card and the clock are passed in, so the host tests drive the same code with a
  * pretend card (tests/netstack_test.c).
@@ -19,6 +20,7 @@
 #define WYRM_LIB_NETSTACK_H
 
 #include "lib/dhcp.h"
+#include "lib/dns.h"
 #include "lib/inet.h"
 #include "net.h"
 #include "types.h"
@@ -66,6 +68,15 @@ struct netstack {
 	u8 dhcp_want;
 	u8 dhcp_chosen[INET_IP_SIZE]; /* the server whose offer was taken */
 	struct dhcp_reply dhcp;
+	/* While looking up a name: whom it asked, from which port, with which identifier,
+	 * and the answer. */
+	bool dns_wait, dns_got;
+	u8 dns_asked[INET_IP_SIZE];
+	u16 dns_asked_port, dns_port, dns_id;
+	const char *dns_name;
+	enum dns_result dns_result;
+	u8 dns_ip[INET_IP_SIZE];
+	u32 dns_ttl;
 };
 
 /* Start a stack on card with clock now_ms (milliseconds), without an address. */
@@ -125,6 +136,33 @@ enum netstack_dhcp netstack_dhcp(struct netstack *s, u32 xid, u32 wait_ms);
 
 /* A short English text for a DHCP result ("no offer", ...). */
 const char *netstack_dhcp_text(enum netstack_dhcp r);
+
+/* Results of netstack_lookup. */
+enum netstack_lookup {
+	NETSTACK_LOOKUP_OK,
+	NETSTACK_LOOKUP_BAD_NAME,  /* not a host name (dns_name_ok) */
+	NETSTACK_LOOKUP_NO_SERVER, /* no address, or no DNS server known */
+	NETSTACK_LOOKUP_NO_ROUTE,  /* the server cannot be reached (no route, no ARP) */
+	NETSTACK_LOOKUP_NO_ANSWER, /* no answer in time */
+	NETSTACK_LOOKUP_NO_NAME,   /* the name does not exist */
+	NETSTACK_LOOKUP_NO_IPV4,   /* the name has no IPv4 address */
+	NETSTACK_LOOKUP_FAILED,	   /* the server could not answer */
+};
+
+/*
+ * Look up name's IPv4 address (into ip) with the DNS server from DHCP, asking from UDP
+ * port port with query identifier id (both random: RFC 5452), the query sent again each
+ * second while unanswered, waiting at most wait_ms in all.
+ */
+enum netstack_lookup netstack_lookup(struct netstack *s, const char *name, u16 id, u16 port,
+				     u32 wait_ms, u8 ip[4]);
+
+/* The same with the server server_ip at UDP port server_port. */
+enum netstack_lookup netstack_lookup_at(struct netstack *s, const u8 server_ip[4], u16 server_port,
+					const char *name, u16 id, u16 port, u32 wait_ms, u8 ip[4]);
+
+/* A short English text for a lookup result ("no such name", ...). */
+const char *netstack_lookup_text(enum netstack_lookup r);
 
 #endif /* !__ASSEMBLY__ */
 

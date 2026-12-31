@@ -282,7 +282,7 @@ Goal: wired networking in virtual machines, closed by default, with encrypted co
   - [ ] Part 2b: checked on VMware and VirtualBox themselves (the owner's machines)
 - [x] Ethernet, ARP, IPv4 and ICMP (`ping`), with a boot run on QEMU's user network
 - [x] UDP and DHCP: an address from the network at boot
-- [ ] DNS: names to addresses
+- [x] DNS: names to addresses
 - [ ] TCP
 - [ ] Socket system calls for programs, only with a new network permission; nothing listens unless asked
 - [ ] Encrypted connections: TLS 1.3 with a post-quantum key exchange (ML-KEM) and 256-bit ciphers, following docs/SECURITY.md
