@@ -31,6 +31,7 @@
 #include "random.h"
 #include "block.h"
 #include "drivers/ahci.h"
+#include "drivers/e1000.h"
 #include "drivers/nvme.h"
 #include "drivers/virtio.h"
 #include "drivers/virtio_pci.h"
@@ -677,6 +678,50 @@ static u32 net_recv(void *ctx, void *buf, u32 max)
 
 static struct net_card net_dev = {"virtio-net", {0}, &netcard, net_send, net_recv};
 
+/* Or the first Intel e1000-family card (VMware, VirtualBox, QEMU's e1000 and e1000e). */
+static struct e1000 e1000card;
+
+static bool e1000_net_send(void *ctx, const void *frame, u32 len)
+{
+	return e1000_send(ctx, frame, len);
+}
+
+static u32 e1000_net_recv(void *ctx, void *buf, u32 max)
+{
+	return e1000_recv(ctx, buf, max);
+}
+
+static struct net_card e1000_dev = {"e1000", {0}, &e1000card, e1000_net_send, e1000_net_recv};
+
+/* Whether an e1000-family card was found and set up (and reported). */
+static bool e1000_init(void)
+{
+	for (int i = 0; i < pci_count; i++) {
+		const struct pci_dev *p = &pci_devs[i];
+		const char *why;
+
+		if (!e1000_is_card(p))
+			continue;
+		if (e1000_probe(p, x86_mmu_map_device, &e1000card, &why) != 0) {
+			pci_claim(p, "e1000", false);
+			kprintf("Net:    e1000 %02x:%02x.%u cannot be used (%s)\n", p->bus, p->dev,
+				p->func, why);
+			continue;
+		}
+		pci_claim(p, "e1000", true);
+		memcpy(e1000_dev.mac, e1000card.mac, sizeof(e1000_dev.mac));
+		(void)net_register(&e1000_dev);
+		kprintf("Net:    e1000 (%s) at %02x:%02x.%u, address "
+			"%02x:%02x:%02x:%02x:%02x:%02x%s, link %s\n",
+			e1000card.model, p->bus, p->dev, p->func, e1000card.mac[0],
+			e1000card.mac[1], e1000card.mac[2], e1000card.mac[3], e1000card.mac[4],
+			e1000card.mac[5], e1000card.has_mac ? "" : " (none found)",
+			e1000card.link_up ? "up" : "down");
+		return true;
+	}
+	return false;
+}
+
 static void network_init(void)
 {
 	for (int i = 0; i < pci_count; i++) {
@@ -704,6 +749,7 @@ static void network_init(void)
 					    : "down");
 		return; /* one card for now */
 	}
+	(void)e1000_init();
 }
 
 /* virtio keyboards over PCI (QEMU/KVM, Proxmox), polled like the USB ones. */

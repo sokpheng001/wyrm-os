@@ -179,6 +179,8 @@
 #          reported to it, and once it ends the shell gets the keyboard back
 #   net    self-test kernel (make KERNEL_TEST=net) with a virtio network card (MMIO on
 #          virt, PCI on pc)
+#   e1000, e1000-82545em, e1000e  pc only: the same self-test with QEMU's Intel
+#          e1000 (82540EM), e1000-82545em (VMware's e1000) or e1000e (82574L) card
 #          on QEMU's user network: the card is found (address, link up), an ARP request
 #          goes out and the gateway's reply comes back; wrong frame sizes are refused
 #   keyboard self-test kernel (make KERNEL_TEST=keyboard; virt, and pc with the PS/2
@@ -219,7 +221,7 @@ after_missing() {
     done
 }
 
-RUNS=${RUNS:-"virt virt-el2 rpi4 virt-fault rpi4-fault virt-abort rpi4-abort virt-irq rpi4-irq virt-timer rpi4-timer virt-pmm rpi4-pmm virt-rodata rpi4-rodata virt-nx rpi4-nx virt-null rpi4-null virt-heap rpi4-heap virt-thread rpi4-thread virt-sched rpi4-sched virt-user rpi4-user virt-disk rpi4-disk virt-keyboard virt-keyburst virt-net virt-shell virt-settings virt-badsettings virt-desktop virt-appwin virt-fonts virt-pci virt-nvme virt-usbkbd virt-usbtablet virt-sata virt-vconsole virt-xhciacpi pc pc-basecpu pc-fullhd pc-pci pc-fault pc-stack pc-pmm pc-rodata pc-nx pc-null pc-guard pc-irq pc-timer pc-ioapic pc-keyboard pc-disk pc-user pc-shell pc-desktop pc-appearance pc-daytime pc-windows pc-appwin pc-permission pc-photo pc-aurora pc-sea pc-city pc-scene pc-clouds pc-still pc-stillday pc-fonts pc-appinput pc-terminal pc-dock pc-dockset pc-poweroff pc-reboot pc-nvme pc-usb pc-usbkbd pc-usbmouse pc-usbtablet pc-usbstick pc-usbboot pc-virtio pc-virtkbd pc-net pc-image pc-vhd pc-badsig pc-nosig pc-otherkey virt-uefi virt-uefiimage virt-uefidt virt-uefibad virt-uefigic3 virt-uefipci virt-uefiboot virt-uefihvf virt-uefisata virt-gic3 virt-irqgic3 virt-smash rpi4-smash pc-smash virt-heapsmash rpi4-heapsmash pc-heapsmash virt-kstack rpi4-kstack pc-kstack"}
+RUNS=${RUNS:-"virt virt-el2 rpi4 virt-fault rpi4-fault virt-abort rpi4-abort virt-irq rpi4-irq virt-timer rpi4-timer virt-pmm rpi4-pmm virt-rodata rpi4-rodata virt-nx rpi4-nx virt-null rpi4-null virt-heap rpi4-heap virt-thread rpi4-thread virt-sched rpi4-sched virt-user rpi4-user virt-disk rpi4-disk virt-keyboard virt-keyburst virt-net virt-shell virt-settings virt-badsettings virt-desktop virt-appwin virt-fonts virt-pci virt-nvme virt-usbkbd virt-usbtablet virt-sata virt-vconsole virt-xhciacpi pc pc-basecpu pc-fullhd pc-pci pc-fault pc-stack pc-pmm pc-rodata pc-nx pc-null pc-guard pc-irq pc-timer pc-ioapic pc-keyboard pc-disk pc-user pc-shell pc-desktop pc-appearance pc-daytime pc-windows pc-appwin pc-permission pc-photo pc-aurora pc-sea pc-city pc-scene pc-clouds pc-still pc-stillday pc-fonts pc-appinput pc-terminal pc-dock pc-dockset pc-poweroff pc-reboot pc-nvme pc-usb pc-usbkbd pc-usbmouse pc-usbtablet pc-usbstick pc-usbboot pc-virtio pc-virtkbd pc-net pc-e1000 pc-e1000-82545em pc-e1000e pc-image pc-vhd pc-badsig pc-nosig pc-otherkey virt-uefi virt-uefiimage virt-uefidt virt-uefibad virt-uefigic3 virt-uefipci virt-uefiboot virt-uefihvf virt-uefisata virt-gic3 virt-irqgic3 virt-smash rpi4-smash pc-smash virt-heapsmash rpi4-heapsmash pc-heapsmash virt-kstack rpi4-kstack pc-kstack"}
 LOG_DIR=build/test
 MAKE=${MAKE:-make}
 QEMU_X86=${QEMU_X86:-qemu-system-x86_64}
@@ -2038,6 +2040,29 @@ dock-apps terminal notes"
         forbid="Restart: trying"
         expect=$(printf '%s\n' "$expect" "${SHELL_PROMPT}reboot" "Restarting")
         boots=2
+        ;;
+    e1000 | e1000-82545em | e1000e)
+        # pc only: the network self-test with an Intel card as VMware and VirtualBox
+        # give (QEMU's e1000 is the 82540EM as on VirtualBox, e1000-82545em VMware's
+        # e1000, e1000e the 82574L as on VMware and QEMU), on QEMU's user
+        # network: found with QEMU's default address and its link up, the gateway's ARP
+        # reply comes back, frames of a wrong size are refused.
+        make_args="$make_args KERNEL_TEST=net"
+        build_dir="build/$board-test-net"
+        forbid="FAILED"
+        pc_extra="-netdev user,id=n0 -device $variant,netdev=n0,addr=02.0"
+        if [ "$variant" = e1000 ]; then
+            model=82540EM pci_id=8086:100e
+        elif [ "$variant" = e1000-82545em ]; then
+            model=82545EM pci_id=8086:100f
+        else
+            model=82574L pci_id=8086:10d3
+        fi
+        expect=$(printf '%s\n' "$expect" \
+            "Net:    e1000 ($model) at 00:02.0, address 52:54:00:12:34:56, link up" \
+            "PCI:    00:02.0 $pci_id network, driver e1000" \
+            "Self-test: net ARP reply from 10.0.2.2 at 52:55:0a:00:02:02 (" \
+            "wrong sizes refused")
         ;;
     net)
         # A virtio network card on QEMU's user network (the guest 10.0.2.15, the gateway
