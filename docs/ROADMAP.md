@@ -290,6 +290,11 @@ Goal: wired networking in virtual machines, closed by default, with encrypted co
     - [x] Part 2b: a boot run against a TCP echo server on the host, and a refused port
 - [x] Socket system calls for programs, only with a new network permission; nothing listens unless asked
 - [ ] Encrypted connections: TLS 1.3 with a post-quantum key exchange (ML-KEM) and 256-bit ciphers, following docs/SECURITY.md
+  - [x] Part 1: SHA-384 and SHA-512, HMAC and HKDF (the key schedule's hashes), checked against Python's hashlib and hmac
+  - [ ] Part 2: X25519 (RFC 7748) in constant time, for the hybrid key exchange
+  - [ ] Part 3: the hybrid key exchange group and the cipher suite (needs the owner's choice: docs/SECURITY.md asks for ML-KEM-1024 with X25519, which has no TLS code point; servers offer X25519MLKEM768, and SecP384r1MLKEM1024 needs P-384)
+  - [ ] Part 4: certificates: X.509 reading, the signature checks servers use (ECDSA, RSA-PSS) and which roots to trust (needs the owner's choice)
+  - [ ] Part 5: the TLS 1.3 handshake and record layer over TCP, with a boot run against a test server on the host
 - [ ] Shell commands: `ping`, `ip`, and fetching a web page over HTTPS
 - [ ] USB Ethernet adapters (CDC-ECM/NCM), to get real laptops online without Wi-Fi
 - [ ] Wi-Fi: research first (laptop chips need closed firmware), then split into steps
