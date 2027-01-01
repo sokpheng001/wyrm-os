@@ -535,6 +535,7 @@ for run in $RUNS; do
     dns_port= # the network runs: tests/dns_server.py on 127.0.0.1 at this UDP port
     tcp_port= # ...and tests/tcp_echo_server.py at this TCP port (the next one stays closed)
     virt_pci_only=
+    virt_pci_net= # virt-uefipci: a network card over PCI as well
     virt_pci_direct=
     pc_boot= # default: the ESP folder of the variant's own build (set below)
     pc_boot_fmt=raw
@@ -562,15 +563,18 @@ for run in $RUNS; do
             # Only PCI devices, and no firmware: the kernel must number the root
             # port's bus and place every BAR itself, then use the disk behind the port.
             # The test disk behind a root port, a keyboard and a transitional virtio
-            # RNG on bus 0.
+            # RNG on bus 0, and a modern virtio network card on QEMU's user network (as
+            # UTM gives it), which must get an address from DHCP.
             virt_pci_direct="-device pcie-root-port,id=rp1,chassis=1,bus=pcie.0,addr=0x2
               -device virtio-blk-pci,drive=disk0,bus=rp1,disable-legacy=on
-              -device virtio-keyboard-pci,addr=0x3 -device virtio-rng-pci,addr=0x4"
+              -device virtio-keyboard-pci,addr=0x3 -device virtio-rng-pci,addr=0x4
+              -netdev user,id=n0 -device virtio-net-pci,netdev=n0,addr=0x5,disable-legacy=on"
+            timeout=$((timeout + 10)) # DHCP at boot
             expect=$(printf '%s\n' "$expect" | grep -vF -e "virtio: 32 slots" \
                 -e "Keys:   QEMU" -e "Disk:   virtio block device at 0x")
             expect=$(printf '%s\n' "$expect" "virtio: 32 slots, 0 in use" \
                 "PCI:    set up without firmware: 1 bridge bus, memory window 0x0000000010000000, 751 MiB" \
-                "PCI:    5 devices, configuration space at 0x0000004010000000, buses 0-255" \
+                "PCI:    6 devices, configuration space at 0x0000004010000000, buses 0-255" \
                 "PCI:    2 memory windows: 0x0000000010000000 751 MiB 0x0000008000000000 524288 MiB" \
                 'Keys:   virtio keyboard "QEMU Virtio Keyboard" at 00:03.0, polled' \
                 "Disk:   virtio block device at 01:00.0, 131072 sectors (65536 KiB)" \
@@ -580,6 +584,9 @@ for run in $RUNS; do
                 "Random: 256 bits from virtio-rng at 00:04.0, keys allowed" \
                 "PCI:    00:04.0 1af4:1005 other, driver virtio-rng" \
                 "PCI:    01:00.0 1af4:1042 storage, driver virtio-blk" \
+                "Net:    virtio-net at 00:05.0, address 52:54:00:12:34:56, link up" \
+                "PCI:    00:05.0 1af4:1041 network, driver virtio-net" \
+                "Net:    address 10.0.2.15/24 from DHCP server 10.0.2.2, lease 86400 s" \
                 'FS:     FAT32 volume "WYRMOS TEST" on vda' \
                 "$(first_program_expect virt)") # last: the run waits for it
             forbid="(MCFG)"
@@ -1104,6 +1111,20 @@ for run in $RUNS; do
                         "PCI:    00:02.0 1af4:1052 other, driver virtio-input" \
                         "PCI:    00:04.0 1af4:1001 storage, no driver" \
                         "$(first_program_expect virt)") # last: the run waits for it
+                fi
+                if [ "$variant" = uefipci ]; then
+                    # A network card over PCI too, its BAR placed by the firmware, as UTM
+                    # gives it: found, and an address from DHCP before the first program.
+                    virt_pci_net="-netdev user,id=n0 -device virtio-net-pci,netdev=n0,addr=0x5"
+                    timeout=$((timeout + 10)) # DHCP at boot
+                    expect=$(printf '%s\n' "$expect" | grep -vF -e "PCI:    4 devices" \
+                        -e "$(first_program_expect virt)")
+                    expect=$(printf '%s\n' "$expect" \
+                        "PCI:    5 devices, configuration space at 0x0000004010000000, buses 0-255 (MCFG)" \
+                        "Net:    virtio-net at 00:05.0, address 52:54:00:12:34:56, link up" \
+                        "PCI:    00:05.0 1af4:1000 network, driver virtio-net" \
+                        "Net:    address 10.0.2.15/24 from DHCP server 10.0.2.2, lease 86400 s" \
+                        "$(first_program_expect virt)")
                 fi
                 if [ "$variant" = uefiboot ] || [ "$variant" = uefihvf ]; then
                     # The disk image alone, at 00:01.0: its GPT partition is the volume.
@@ -2254,7 +2275,7 @@ dock-apps terminal notes"
               -device virtio-blk-pci,drive=esp,addr=0x4,bootindex=0
               -drive if=none,format=raw,file=build/virt/disk.img,id=disk0
               -device virtio-blk-pci,drive=disk0,addr=0x1,disable-legacy=on
-              -device virtio-keyboard-pci,addr=0x2 -device ramfb"
+              -device virtio-keyboard-pci,addr=0x2 -device ramfb $virt_pci_net"
         elif [ -n "$uefi_aa64" ]; then
             # The kernel's devices too, as the plain virt run (uefidt starts the kernel).
             qemu_args="-M virt$machine_opts -cpu cortex-a72 -m 1G -nic none

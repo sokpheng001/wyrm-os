@@ -878,6 +878,25 @@ static void pci_drivers(void)
 			pci_driver[i] = "virtio-console";
 			kprintf("Serial: virtio console at %02x:%02x.%u, also the console\n",
 				p->bus, p->dev, p->func);
+		} else if (!have_net && virtio_pci_is_net(p)) {
+			/* UTM and other hosts give the network card over PCI. */
+			if (virtio_pci_net_probe(p, pci_map_bar, &netcard, &why) != 0) {
+				kprintf("Net:    virtio-net %02x:%02x.%u cannot be used (%s)\n",
+					p->bus, p->dev, p->func, why);
+				continue;
+			}
+			have_net = true;
+			pci_driver[i] = "virtio-net";
+			memcpy(net_dev.mac, netcard.mac, sizeof(net_dev.mac));
+			(void)net_register(&net_dev);
+			kprintf("Net:    virtio-net at %02x:%02x.%u, address "
+				"%02x:%02x:%02x:%02x:%02x:%02x%s, link %s\n",
+				p->bus, p->dev, p->func, netcard.mac[0], netcard.mac[1],
+				netcard.mac[2], netcard.mac[3], netcard.mac[4], netcard.mac[5],
+				netcard.has_mac ? "" : " (none given)",
+				!netcard.link_known ? "not reported"
+				: netcard.link_up   ? "up"
+						    : "down");
 		} else if (!have_rng && virtio_pci_is_rng(p)) {
 			have_rng = rng_seed(p);
 			if (have_rng)
