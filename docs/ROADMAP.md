@@ -301,7 +301,7 @@ Goal: wired networking in virtual machines, closed by default, with encrypted co
   - [ ] Part 2: fetching a web page over HTTPS (after TLS)
 - [ ] USB Ethernet adapters (CDC-ECM/NCM), to get real laptops online without Wi-Fi
   - [x] Part 1: reading a CDC ECM adapter's descriptors and MAC address, host-tested
-  - [ ] Part 2: bulk endpoints on xHCI and the ECM card driver, with a boot run on QEMU's `usb-net`
+  - [x] Part 2: the ECM card driver on xHCI (PC), with a boot run on QEMU's `usb-net`
   - [ ] Part 3: CDC NCM (most newer adapters)
 - [ ] Wi-Fi: research first (laptop chips need closed firmware), then split into steps
 

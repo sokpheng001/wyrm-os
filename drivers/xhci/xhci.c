@@ -174,6 +174,21 @@
 #define MSC_DATA_AT		    512u /* and command data */
 #define MSC_READY_TRIES		    5u
 #define MSC_READY_WAIT_MS	    100u
+#define USB_DIR_OUT_STANDARD_IFACE  0x01u
+#define USB_SET_INTERFACE	    11u
+#define USB_DESC_STRING		    3u
+#define USB_LANG_EN_US		    0x0409u /* the language asked for if none is listed */
+#define ETH_CONFIGS_MAX		    4u	    /* configurations searched for CDC ECM */
+#define ETH_MAC_STRING_LEN	    26u	    /* 12 digits in UTF-16LE and the header */
+#define CDC_SET_PACKET_FILTER	    0x43u   /* CDC ECM 1.2, 6.2.4 */
+#define CDC_FILTER_DIRECTED	    (1u << 2)
+#define CDC_FILTER_BROADCAST	    (1u << 3)
+#define ETH_RX_LEN		    PMM_PAGE_SIZE /* asked for per frame: a short packet ends it */
+#define ETH_FRAME_MIN		    14u		  /* an Ethernet header */
+#define ETH_FRAME_MAX		    1514u	  /* the largest frame without its checksum */
+#define ETH_SLOT		    2048u	  /* a queued frame: its length, then its bytes */
+#define ETH_PAGES		    XHCI_ETH_PAGES
+#define ETH_QUEUE		    (ETH_PAGES * (PMM_PAGE_SIZE / ETH_SLOT))
 #define HID_REPORT_MAX		    64u /* largest report buffer asked for */
 #define PORT_RESET_MS		    500u
 #define TRB_CODE(status)	    ((status) >> 24)
@@ -718,6 +733,7 @@ static bool device_init(struct xhci *x, struct xhci_device *d, u32 port)
 	d->protocol = desc[6];
 	d->vendor = le16(desc + 8);
 	d->product = le16(desc + 10);
+	d->num_configs = desc[17];
 	return true;
 }
 
@@ -736,6 +752,10 @@ static void device_release(struct xhci *x, struct xhci_device *d)
 	free_page(d->msc_in_ring);
 	free_page(d->msc_out_ring);
 	free_page(d->msc_buf);
+	free_page(d->eth_rx_buf);
+	free_page(d->eth_tx_buf);
+	for (u32 i = 0; i < ETH_PAGES; i++)
+		free_page(d->eth_queue[i]);
 	*d = (struct xhci_device){0};
 }
 
@@ -754,13 +774,15 @@ static u32 interval_of(enum xhci_speed s, u8 b)
 }
 
 /*
- * Read the device's first configuration descriptor into x->data: its first 9 bytes give
- * its whole length (USB 2.0, 9.6.3), of which at most USB_CONFIG_MAX bytes are read.
- * Returns how many bytes to search, or 0.
+ * Read the device's configuration descriptor number index (0: the first) into x->data:
+ * its first 9 bytes give its whole length (USB 2.0, 9.6.3), of which at most
+ * USB_CONFIG_MAX bytes are read. Returns how many bytes to search, or 0.
  */
-static u32 read_config(struct xhci *x, struct xhci_device *d)
+static u32 read_config_at(struct xhci *x, struct xhci_device *d, u32 index)
 {
-	if (!control(x, d, USB_DIR_IN_STANDARD_DEVICE, USB_GET_DESCRIPTOR, USB_DESC_CONFIG << 8, 0,
+	u32 value = USB_DESC_CONFIG << 8 | index;
+
+	if (!control(x, d, USB_DIR_IN_STANDARD_DEVICE, USB_GET_DESCRIPTOR, value, 0,
 		     USB_CONFIG_DESC_LEN))
 		return 0;
 	u32 total = le16(x->data + 2);
@@ -769,10 +791,14 @@ static u32 read_config(struct xhci *x, struct xhci_device *d)
 		return 0;
 	if (total > USB_CONFIG_MAX)
 		total = USB_CONFIG_MAX;
-	if (!control(x, d, USB_DIR_IN_STANDARD_DEVICE, USB_GET_DESCRIPTOR, USB_DESC_CONFIG << 8, 0,
-		     total))
+	if (!control(x, d, USB_DIR_IN_STANDARD_DEVICE, USB_GET_DESCRIPTOR, value, 0, total))
 		return 0;
 	return total;
+}
+
+static u32 read_config(struct xhci *x, struct xhci_device *d)
+{
+	return read_config_at(x, d, 0);
 }
 
 /* Start an input context for Configure Endpoint (4.6.6): the slot context as the
@@ -1013,6 +1039,108 @@ static int msc_init(struct xhci *x, struct xhci_device *d, u32 total)
 	return 1;
 }
 
+/*
+ * If the device is a USB Ethernet adapter (CDC ECM): find the function in its first
+ * configuration or, as adapters that also speak a vendor protocol put it, a later one;
+ * read its Ethernet address (the string descriptor it names, in the first language the
+ * device lists); configure the bulk pair, select the configuration and the data
+ * interface's setting with the endpoints (which starts the adapter, CDC ECM 1.2, 3.3),
+ * and ask for frames to us and broadcasts (optional for the adapter). Returns 1 for an
+ * adapter, 0 if it is not one, -1 if setting it up failed half way.
+ */
+static int eth_init(struct xhci *x, struct xhci_device *d, u32 total)
+{
+	struct usb_cdc_ecm e;
+	u32 lang = USB_LANG_EN_US;
+
+	for (u32 index = 0; usb_cdc_ecm_find(x->data, total, &e) != 0;) {
+		if (++index >= d->num_configs || index >= ETH_CONFIGS_MAX)
+			return 0;
+		total = read_config_at(x, d, index);
+		if (!total)
+			return 0;
+	}
+	/* string 0 lists the languages (USB 2.0, 9.6.7) */
+	if (control(x, d, USB_DIR_IN_STANDARD_DEVICE, USB_GET_DESCRIPTOR, USB_DESC_STRING << 8, 0,
+		    4) &&
+	    x->data[0] >= 4 && x->data[1] == USB_DESC_STRING)
+		lang = le16(x->data + 2);
+	if (!control(x, d, USB_DIR_IN_STANDARD_DEVICE, USB_GET_DESCRIPTOR,
+		     USB_DESC_STRING << 8 | e.mac_string, lang, ETH_MAC_STRING_LEN) ||
+	    !usb_cdc_mac(x->data, ETH_MAC_STRING_LEN, d->mac))
+		return 0;
+
+	d->ecm = e;
+	d->msc_in_dci = (e.bulk_in.address & 0x0fu) * 2 + 1;
+	d->msc_out_dci = (e.bulk_out.address & 0x0fu) * 2;
+	d->msc_in_ring = zeroed_page();
+	d->msc_out_ring = zeroed_page();
+	d->eth_rx_buf = zeroed_page();
+	d->eth_tx_buf = zeroed_page();
+	if (!d->msc_in_ring || !d->msc_out_ring || !d->eth_rx_buf || !d->eth_tx_buf)
+		return -1;
+	for (u32 i = 0; i < ETH_PAGES; i++)
+		if (!(d->eth_queue[i] = zeroed_page()))
+			return -1;
+	d->msc_in_cycle = d->msc_out_cycle = true;
+	add_contexts(x, d, d->msc_in_dci > d->msc_out_dci ? d->msc_in_dci : d->msc_out_dci);
+	ep_context(x, d, d->msc_in_dci, CTX_EP_TYPE_BULK_IN, e.bulk_in.max_packet, 0,
+		   d->msc_in_ring);
+	ep_context(x, d, d->msc_out_dci, CTX_EP_TYPE_BULK_OUT, e.bulk_out.max_packet, 0,
+		   d->msc_out_ring);
+	if (!context_command(x, d, TRB_CONFIGURE_EP) ||
+	    !control(x, d, USB_DIR_OUT_STANDARD_DEVICE, USB_SET_CONFIGURATION, e.config_value, 0,
+		     0) ||
+	    !control(x, d, USB_DIR_OUT_STANDARD_IFACE, USB_SET_INTERFACE, e.data_alt, e.data, 0))
+		return -1;
+	(void)control(x, d, USB_DIR_OUT_CLASS_IFACE, CDC_SET_PACKET_FILTER,
+		      CDC_FILTER_DIRECTED | CDC_FILTER_BROADCAST, e.control, 0);
+	d->eth_out_max = e.bulk_out.max_packet;
+	d->ethernet = true;
+	return 1;
+}
+
+/* Ask an Ethernet adapter for its next frame: one Normal TRB on its bulk IN ring. */
+static void eth_queue_rx(struct xhci *x, struct xhci_device *d)
+{
+	u64 buf = (u64)(uptr)d->eth_rx_buf;
+
+	d->eth_rx_trb =
+	    push_trb(d->msc_in_ring, &d->msc_in_index, &d->msc_in_cycle, (u32)buf, (u32)(buf >> 32),
+		     ETH_RX_LEN, TRB_TYPE(TRB_NORMAL) | TRB_IOC | TRB_ISP);
+	mmio_barrier();
+	mmio_write32(x->db + 4 * d->slot, d->msc_in_dci);
+}
+
+/* A frame came (the event's status: its completion code and the bytes not filled): into
+ * the queue if it is a whole Ethernet frame and there is room, then ask for the next. */
+static void eth_received(struct xhci *x, struct xhci_device *d, u32 status)
+{
+	u32 code = TRB_CODE(status), residual = EVENT_RESIDUAL(status);
+
+	if ((code != CODE_SUCCESS && code != CODE_SHORT_PACKET) || residual > ETH_RX_LEN) {
+		d->eth_failed = true; /* the endpoint halted: the adapter stops */
+		return;
+	}
+	u32 n = ETH_RX_LEN - residual;
+
+	mmio_barrier();
+	if (n >= ETH_FRAME_MIN && n <= ETH_FRAME_MAX && d->eth_count < ETH_QUEUE) {
+		u32 slot = (d->eth_head + d->eth_count) % ETH_QUEUE;
+		u8 *q = d->eth_queue[slot / (PMM_PAGE_SIZE / ETH_SLOT)] +
+			(slot % (PMM_PAGE_SIZE / ETH_SLOT)) * ETH_SLOT;
+
+		q[0] = (u8)n;
+		q[1] = (u8)(n >> 8);
+		memcpy(q + 2, d->eth_rx_buf, n);
+		d->eth_count++;
+		d->eth_received++;
+	} else {
+		d->eth_dropped++;
+	}
+	eth_queue_rx(x, d);
+}
+
 /* Ask a keyboard or mouse for its next report: one Normal TRB on its ring, and its
  * doorbell. */
 static void hid_queue(struct xhci *x, struct xhci_device *d)
@@ -1048,6 +1176,11 @@ static void handle_event(struct xhci *x, const u32 ev[4])
 		if (c->msc_waiting && c->msc_wait_trb == pointer && ep == c->msc_wait_dci) {
 			c->msc_waiting = false;
 			c->msc_event = ev[2];
+			return;
+		}
+		if (c->ethernet && !c->eth_failed && ep == c->msc_in_dci &&
+		    pointer == c->eth_rx_trb) {
+			eth_received(x, c, ev[2]);
 			return;
 		}
 		if ((c->keyboard || c->mouse || c->tablet) && !c->hid_failed && c->hid_dci == ep &&
@@ -1108,6 +1241,8 @@ u32 xhci_enumerate(struct xhci *x)
 			kind = total ? hid_init(x, d, total) : 0;
 			if (kind == 0 && total)
 				kind = msc_init(x, d, total);
+			if (kind == 0 && total)
+				kind = eth_init(x, d, total);
 		}
 		if (kind >= 0)
 			x->device_count++;
@@ -1119,6 +1254,8 @@ u32 xhci_enumerate(struct xhci *x)
 	for (u32 k = 0; k < x->device_count; k++)
 		if (x->devices[k].keyboard || x->devices[k].mouse || x->devices[k].tablet)
 			hid_queue(x, &x->devices[k]);
+		else if (x->devices[k].ethernet)
+			eth_queue_rx(x, &x->devices[k]);
 	return x->device_count;
 }
 
@@ -1159,4 +1296,52 @@ int xhci_msc_read(struct xhci *x, struct xhci_device *d, u64 lba, void *buf, u32
 		count -= n;
 	}
 	return 0;
+}
+
+bool xhci_eth_send(struct xhci *x, struct xhci_device *d, const void *frame, u32 len)
+{
+	u32 done = 0;
+
+	if (x->failed || !d->ethernet || d->eth_failed || !frame || len < ETH_FRAME_MIN ||
+	    len > ETH_FRAME_MAX)
+		return false;
+	unsigned long flags = arch_irq_save(); /* the event ring is ours meanwhile */
+
+	memcpy(d->eth_tx_buf, frame, len); /* the caller's buffer is never handed over */
+	bool ok = bulk(x, d, false, d->eth_tx_buf, len, &done) && done == len;
+
+	if (ok && len % d->eth_out_max == 0)
+		ok = bulk(x, d, false, d->eth_tx_buf, 0, &done);
+	if (ok)
+		d->eth_sent++;
+	else
+		d->eth_failed = true;
+	arch_irq_restore(flags);
+	return ok;
+}
+
+u32 xhci_eth_recv(struct xhci *x, struct xhci_device *d, void *buf, u32 max)
+{
+	u32 ev[4], n = 0;
+
+	if (x->failed || !d->ethernet || d->eth_failed || !buf)
+		return 0;
+	unsigned long flags = arch_irq_save();
+
+	for (u32 k = 0; k < RING_TRBS && next_event(x, ev); k++)
+		handle_event(x, ev);
+	if (d->eth_count) {
+		u32 slot = d->eth_head;
+		const u8 *q = d->eth_queue[slot / (PMM_PAGE_SIZE / ETH_SLOT)] +
+			      (slot % (PMM_PAGE_SIZE / ETH_SLOT)) * ETH_SLOT;
+
+		n = (u32)(q[0] | q[1] << 8);
+		if (n > max)
+			n = max;
+		memcpy(buf, q + 2, n);
+		d->eth_head = (d->eth_head + 1) % ETH_QUEUE;
+		d->eth_count--;
+	}
+	arch_irq_restore(flags);
+	return n;
 }

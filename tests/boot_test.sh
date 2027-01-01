@@ -185,6 +185,9 @@
 #          virt, PCI on pc): DHCP, ARP, ping, DNS (tests/dns_server.py) and a TCP echo
 #          (tests/tcp_echo_server.py) with a refused port, and the network system calls
 #          from a program (NETTEST.BIN)
+#   usbnet pc only: the same self-test with QEMU's USB Ethernet adapter (usb-net, CDC
+#          ECM) on an xHCI controller as the only card: found in its ECM configuration
+#          with the address from its MAC string; every frame goes over bulk transfers
 #   e1000, e1000-82545em, e1000e  pc only: the same self-test with QEMU's Intel
 #          e1000 (82540EM), e1000-82545em (VMware's e1000) or e1000e (82574L) card
 #          on QEMU's user network: the card is found (address, link up), an ARP request
@@ -227,7 +230,7 @@ after_missing() {
     done
 }
 
-RUNS=${RUNS:-"virt virt-el2 rpi4 virt-fault rpi4-fault virt-abort rpi4-abort virt-irq rpi4-irq virt-timer rpi4-timer virt-pmm rpi4-pmm virt-rodata rpi4-rodata virt-nx rpi4-nx virt-null rpi4-null virt-heap rpi4-heap virt-thread rpi4-thread virt-sched rpi4-sched virt-user rpi4-user virt-disk rpi4-disk virt-keyboard virt-keyburst virt-net virt-nodhcp virt-netshell virt-shell virt-settings virt-badsettings virt-desktop virt-appwin virt-fonts virt-pci virt-nvme virt-usbkbd virt-usbtablet virt-sata virt-vconsole virt-xhciacpi pc pc-basecpu pc-fullhd pc-smalldesk pc-pci pc-fault pc-stack pc-pmm pc-rodata pc-nx pc-null pc-guard pc-irq pc-timer pc-ioapic pc-keyboard pc-disk pc-user pc-shell pc-desktop pc-appearance pc-daytime pc-windows pc-appwin pc-permission pc-photo pc-aurora pc-sea pc-city pc-scene pc-clouds pc-still pc-stillday pc-fonts pc-appinput pc-terminal pc-dock pc-dockset pc-poweroff pc-reboot pc-nvme pc-usb pc-usbkbd pc-usbmouse pc-usbtablet pc-usbstick pc-usbboot pc-virtio pc-virtkbd pc-net pc-netshell pc-e1000 pc-e1000-82545em pc-e1000e pc-image pc-vhd pc-badsig pc-nosig pc-otherkey virt-uefi virt-uefiimage virt-uefidt virt-uefibad virt-uefigic3 virt-uefipci virt-uefiboot virt-uefihvf virt-uefisata virt-gic3 virt-irqgic3 virt-smash rpi4-smash pc-smash virt-heapsmash rpi4-heapsmash pc-heapsmash virt-kstack rpi4-kstack pc-kstack"}
+RUNS=${RUNS:-"virt virt-el2 rpi4 virt-fault rpi4-fault virt-abort rpi4-abort virt-irq rpi4-irq virt-timer rpi4-timer virt-pmm rpi4-pmm virt-rodata rpi4-rodata virt-nx rpi4-nx virt-null rpi4-null virt-heap rpi4-heap virt-thread rpi4-thread virt-sched rpi4-sched virt-user rpi4-user virt-disk rpi4-disk virt-keyboard virt-keyburst virt-net virt-nodhcp virt-netshell virt-shell virt-settings virt-badsettings virt-desktop virt-appwin virt-fonts virt-pci virt-nvme virt-usbkbd virt-usbtablet virt-sata virt-vconsole virt-xhciacpi pc pc-basecpu pc-fullhd pc-smalldesk pc-pci pc-fault pc-stack pc-pmm pc-rodata pc-nx pc-null pc-guard pc-irq pc-timer pc-ioapic pc-keyboard pc-disk pc-user pc-shell pc-desktop pc-appearance pc-daytime pc-windows pc-appwin pc-permission pc-photo pc-aurora pc-sea pc-city pc-scene pc-clouds pc-still pc-stillday pc-fonts pc-appinput pc-terminal pc-dock pc-dockset pc-poweroff pc-reboot pc-nvme pc-usb pc-usbkbd pc-usbmouse pc-usbtablet pc-usbstick pc-usbboot pc-virtio pc-virtkbd pc-net pc-netshell pc-usbnet pc-e1000 pc-e1000-82545em pc-e1000e pc-image pc-vhd pc-badsig pc-nosig pc-otherkey virt-uefi virt-uefiimage virt-uefidt virt-uefibad virt-uefigic3 virt-uefipci virt-uefiboot virt-uefihvf virt-uefisata virt-gic3 virt-irqgic3 virt-smash rpi4-smash pc-smash virt-heapsmash rpi4-heapsmash pc-heapsmash virt-kstack rpi4-kstack pc-kstack"}
 LOG_DIR=build/test
 MAKE=${MAKE:-make}
 QEMU_X86=${QEMU_X86:-qemu-system-x86_64}
@@ -2104,6 +2107,36 @@ dock-apps terminal notes"
         expect=$(printf '%s\n' "$expect" \
             "Net:    e1000 ($model) at 00:02.0, address 52:54:00:12:34:56, link up" \
             "PCI:    00:02.0 $pci_id network, driver e1000" \
+            "Self-test: net wrong sizes refused, no ping without an address, mask with a hole refused" \
+            "Net:    address 10.0.2.15/24 from DHCP server 10.0.2.2, lease 86400 s" \
+            "Net:    gateway 10.0.2.2, DNS 10.0.2.3" \
+            "Self-test: net DHCP gave 10.0.2.15/24, gateway 10.0.2.2, DNS 10.0.2.3" \
+            "Self-test: net ping 10.0.2.2: reply in " \
+            "ms, gateway at 52:55:0a:00:02:02" \
+            "Self-test: net ping 10.0.2.99: no ARP answer (" \
+            "Self-test: net DNS wyrm-test.example is 192.0.2.44, alias.wyrm-test.example is 192.0.2.44, missing.wyrm-test.example: no such name, bad..name: not a host name" \
+            "Self-test: net TCP echo of 3000 bytes from 10.0.2.2:7777 (MSS 1460): done, closed: yes, port 7778: refused" \
+            "perm: thread 2 (NETTEST.BIN) denied network" \
+            "Self-test: net programs: lookups and a TCP echo 0, without the permission 0, a connection left open 0, then again 0")
+        ;;
+    usbnet)
+        # pc only: the network self-test (as in the e1000 runs) with QEMU's USB
+        # Ethernet adapter (usb-net, CDC ECM) on an xHCI controller as the only card:
+        # found in its CDC ECM configuration with the address from its MAC string, then
+        # every frame goes over USB bulk transfers.
+        make_args="$make_args KERNEL_TEST=net"
+        build_dir="build/$board-test-net"
+        forbid="FAILED"
+        timeout=$((timeout + 15)) # DHCP at boot (up to 4 s) and the pings
+        dns_port=53535
+        tcp_port=7777
+        pc_extra="-netdev user,id=n0 -device qemu-xhci,id=xhci
+              -device usb-net,bus=xhci.0,netdev=n0"
+        expect=$(printf '%s\n' "$expect" \
+            "USB:    xHCI 1.0 at 00:02.0, 8 ports, 64 slots; 1 of 1 devices set up" \
+            "USB:    port 5, full speed: 0525:a4a2, USB 2.00, class 02/00/00, Ethernet" \
+            "Net:    USB Ethernet (CDC ECM) on port 5, address 52:54:00:12:34:56, frames up to 1514 bytes" \
+            "PCI:    00:02.0 1b36:000d USB, driver xhci" \
             "Self-test: net wrong sizes refused, no ping without an address, mask with a hole refused" \
             "Net:    address 10.0.2.15/24 from DHCP server 10.0.2.2, lease 86400 s" \
             "Net:    gateway 10.0.2.2, DNS 10.0.2.3" \

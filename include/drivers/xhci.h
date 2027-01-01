@@ -13,6 +13,7 @@
 #define WYRM_DRIVERS_XHCI_H
 
 #include "drivers/pci.h"
+#include "drivers/usb_cdc.h"
 #include "drivers/usb_msc.h"
 #include "drivers/usb_report.h"
 #include "types.h"
@@ -26,6 +27,7 @@
 
 #define XHCI_MAX_PORTS	 255
 #define XHCI_MAX_DEVICES 8
+#define XHCI_ETH_PAGES	 4 /* pages a USB Ethernet adapter queues frames in */
 
 /* Port speeds (xHCI 1.2, 7.2.2.1.1: the default Protocol Speed IDs). */
 enum xhci_speed {
@@ -76,6 +78,20 @@ struct xhci_device {
 	bool msc_waiting;
 	u64 msc_wait_trb;
 	u32 msc_wait_dci, msc_event;
+	/* A USB Ethernet adapter (CDC ECM): it uses the bulk pair above (msc_in_* and
+	 * msc_out_*, sending through the same wait), keeps one bulk IN transfer waiting for
+	 * the next frame, and queues the frames received until they are read. */
+	bool ethernet, eth_failed;
+	struct usb_cdc_ecm ecm;
+	u8 mac[6];
+	u32 eth_out_max; /* the bulk OUT endpoint's packet size, for zero-length packets */
+	u64 eth_rx_trb;	 /* the bulk IN transfer waiting for a frame */
+	u8 *eth_rx_buf;	 /* page: where the adapter puts it */
+	u8 *eth_tx_buf;	 /* page: the frame being sent, copied here */
+	u8 *eth_queue[XHCI_ETH_PAGES]; /* pages: frames received, two to a page */
+	u32 eth_head, eth_count;
+	u64 eth_received, eth_dropped, eth_sent;
+	u8 num_configs; /* bNumConfigurations */
 };
 
 struct xhci {
@@ -138,6 +154,21 @@ void xhci_poll(struct xhci *x);
  * stick is not used again.
  */
 int xhci_msc_read(struct xhci *x, struct xhci_device *d, u64 lba, void *buf, u32 count);
+
+/*
+ * A USB Ethernet adapter d (d->ethernet): send one frame of len bytes (NET_FRAME_MIN to
+ * NET_FRAME_MAX), copied first into the adapter's own page, and wait until it has gone
+ * (a zero-length packet follows a frame that fills its last packet, CDC ECM 1.2, 3.3.1).
+ * Interrupts are held off meanwhile. False if it did not go; after a transport failure
+ * the adapter is not used again.
+ */
+bool xhci_eth_send(struct xhci *x, struct xhci_device *d, const void *frame, u32 len);
+
+/*
+ * Take the events the controller has posted, then copy the oldest frame received by d
+ * into buf (at most max bytes, a longer frame cut): its length, or 0 if none waits.
+ */
+u32 xhci_eth_recv(struct xhci *x, struct xhci_device *d, void *buf, u32 max);
 
 /* Port n (1 to max_ports): the speed of the device connected to it, or NONE. */
 enum xhci_speed xhci_port_speed(const struct xhci *x, u32 port);

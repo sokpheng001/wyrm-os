@@ -722,6 +722,41 @@ static bool e1000_init(void)
 	return false;
 }
 
+/* A USB Ethernet adapter (CDC ECM) found by usb_init: the card when there is no other. */
+static struct xhci_device *usb_eth;
+static struct xhci *usb_eth_host;
+
+static bool usb_eth_send(void *ctx, const void *frame, u32 len)
+{
+	return xhci_eth_send(usb_eth_host, ctx, frame, len);
+}
+
+static u32 usb_eth_recv(void *ctx, void *buf, u32 max)
+{
+	return xhci_eth_recv(usb_eth_host, ctx, buf, max);
+}
+
+static struct net_card usb_eth_dev = {"usb-ecm", {0}, NULL, usb_eth_send, usb_eth_recv};
+
+static void usb_ethernet_init(void)
+{
+	for (int c = 0; c < xhci_count && !usb_eth; c++)
+		for (u32 k = 0; k < xhcis[c].device_count && !usb_eth; k++)
+			if (xhcis[c].devices[k].ethernet) {
+				usb_eth = &xhcis[c].devices[k];
+				usb_eth_host = &xhcis[c];
+			}
+	if (!usb_eth)
+		return;
+	usb_eth_dev.ctx = usb_eth;
+	memcpy(usb_eth_dev.mac, usb_eth->mac, sizeof(usb_eth_dev.mac));
+	(void)net_register(&usb_eth_dev);
+	kprintf("Net:    USB Ethernet (CDC ECM) on port %u, address "
+		"%02x:%02x:%02x:%02x:%02x:%02x, frames up to %u bytes\n",
+		usb_eth->port, usb_eth->mac[0], usb_eth->mac[1], usb_eth->mac[2], usb_eth->mac[3],
+		usb_eth->mac[4], usb_eth->mac[5], usb_eth->ecm.max_segment);
+}
+
 static void network_init(void)
 {
 	for (int i = 0; i < pci_count; i++) {
@@ -749,7 +784,8 @@ static void network_init(void)
 					    : "down");
 		return; /* one card for now */
 	}
-	(void)e1000_init();
+	if (!e1000_init())
+		usb_ethernet_init();
 }
 
 /* virtio keyboards over PCI (QEMU/KVM, Proxmox), polled like the USB ones. */
@@ -842,11 +878,12 @@ static void usb_init(void)
 				d->port, speed_name(d->speed), d->vendor, d->product,
 				d->usb_version >> 8, d->usb_version & 0xffu, d->device_class,
 				d->subclass, d->protocol,
-				d->keyboard  ? ", keyboard"
-				: d->mouse   ? ", mouse"
-				: d->tablet  ? ", tablet"
-				: d->storage ? ", storage"
-					     : "");
+				d->keyboard   ? ", keyboard"
+				: d->mouse    ? ", mouse"
+				: d->tablet   ? ", tablet"
+				: d->storage  ? ", storage"
+				: d->ethernet ? ", Ethernet"
+					      : "");
 			if (d->storage)
 				kprintf("USB:    port %u: \"%s %s\", %lu MiB in %u-byte blocks%s, "
 					"read-only\n",
