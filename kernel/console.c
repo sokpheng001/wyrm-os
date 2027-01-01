@@ -54,6 +54,7 @@ static void back_damage(void *ctx, u32 x, u32 y, u32 w, u32 h)
 #define DESKTOP_MARGIN	  20	    /* free space around the console's window */
 #define DESKTOP_TOP	  40	    /* above it: room for the top bar */
 #define DESKTOP_CONSOLE_W 800	    /* narrowest console window, if the screen allows */
+#define DESKTOP_SMALL_W	  1024	    /* narrower screens get a console window of 3/4 */
 
 static struct wm wm;
 static struct theme_settings look = THEME_DEFAULTS; /* console_set_appearance */
@@ -1285,11 +1286,15 @@ bool console_desktop(void)
 
 	/* The console's window: the screen's height, and 5/8 of its width but at least
 	 * DESKTOP_CONSOLE_W (64 characters at the usual text size), so other windows have
-	 * room beside it. */
+	 * room beside it. On a small screen (UTM's 800x600) that would fill it all: there
+	 * the window takes 3/4 of the width, which still holds 64 characters at the
+	 * smallest text size, and the wallpaper shows beside it. */
 	const struct fb *scr = back.screen;
 	s32 full = (s32)scr->width - 2 * DESKTOP_MARGIN, w = (s32)(scr->width * 5 / 8);
 
-	if (w < DESKTOP_CONSOLE_W)
+	if (scr->width < DESKTOP_SMALL_W)
+		w = (s32)(scr->width * 3 / 4);
+	else if (w < DESKTOP_CONSOLE_W)
 		w = DESKTOP_CONSOLE_W;
 	if (w > full)
 		w = full;

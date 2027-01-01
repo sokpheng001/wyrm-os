@@ -178,6 +178,8 @@
 #          has the focus and clicks in it reach only that program, its close button is
 #          reported to it, and once it ends the shell gets the keyboard back
 #   nodhcp virt only: the normal kernel with a network card and no DHCP server
+#   smalldesk  pc only: an 800x600 screen; the desktop's console window leaves room
+#          for the wallpaper
 #   netshell  the normal kernel with a network card: the shell's ip and ping commands
 #   net    self-test kernel (make KERNEL_TEST=net) with a virtio network card (MMIO on
 #          virt, PCI on pc): DHCP, ARP, ping, DNS (tests/dns_server.py) and a TCP echo
@@ -225,7 +227,7 @@ after_missing() {
     done
 }
 
-RUNS=${RUNS:-"virt virt-el2 rpi4 virt-fault rpi4-fault virt-abort rpi4-abort virt-irq rpi4-irq virt-timer rpi4-timer virt-pmm rpi4-pmm virt-rodata rpi4-rodata virt-nx rpi4-nx virt-null rpi4-null virt-heap rpi4-heap virt-thread rpi4-thread virt-sched rpi4-sched virt-user rpi4-user virt-disk rpi4-disk virt-keyboard virt-keyburst virt-net virt-nodhcp virt-netshell virt-shell virt-settings virt-badsettings virt-desktop virt-appwin virt-fonts virt-pci virt-nvme virt-usbkbd virt-usbtablet virt-sata virt-vconsole virt-xhciacpi pc pc-basecpu pc-fullhd pc-pci pc-fault pc-stack pc-pmm pc-rodata pc-nx pc-null pc-guard pc-irq pc-timer pc-ioapic pc-keyboard pc-disk pc-user pc-shell pc-desktop pc-appearance pc-daytime pc-windows pc-appwin pc-permission pc-photo pc-aurora pc-sea pc-city pc-scene pc-clouds pc-still pc-stillday pc-fonts pc-appinput pc-terminal pc-dock pc-dockset pc-poweroff pc-reboot pc-nvme pc-usb pc-usbkbd pc-usbmouse pc-usbtablet pc-usbstick pc-usbboot pc-virtio pc-virtkbd pc-net pc-netshell pc-e1000 pc-e1000-82545em pc-e1000e pc-image pc-vhd pc-badsig pc-nosig pc-otherkey virt-uefi virt-uefiimage virt-uefidt virt-uefibad virt-uefigic3 virt-uefipci virt-uefiboot virt-uefihvf virt-uefisata virt-gic3 virt-irqgic3 virt-smash rpi4-smash pc-smash virt-heapsmash rpi4-heapsmash pc-heapsmash virt-kstack rpi4-kstack pc-kstack"}
+RUNS=${RUNS:-"virt virt-el2 rpi4 virt-fault rpi4-fault virt-abort rpi4-abort virt-irq rpi4-irq virt-timer rpi4-timer virt-pmm rpi4-pmm virt-rodata rpi4-rodata virt-nx rpi4-nx virt-null rpi4-null virt-heap rpi4-heap virt-thread rpi4-thread virt-sched rpi4-sched virt-user rpi4-user virt-disk rpi4-disk virt-keyboard virt-keyburst virt-net virt-nodhcp virt-netshell virt-shell virt-settings virt-badsettings virt-desktop virt-appwin virt-fonts virt-pci virt-nvme virt-usbkbd virt-usbtablet virt-sata virt-vconsole virt-xhciacpi pc pc-basecpu pc-fullhd pc-smalldesk pc-pci pc-fault pc-stack pc-pmm pc-rodata pc-nx pc-null pc-guard pc-irq pc-timer pc-ioapic pc-keyboard pc-disk pc-user pc-shell pc-desktop pc-appearance pc-daytime pc-windows pc-appwin pc-permission pc-photo pc-aurora pc-sea pc-city pc-scene pc-clouds pc-still pc-stillday pc-fonts pc-appinput pc-terminal pc-dock pc-dockset pc-poweroff pc-reboot pc-nvme pc-usb pc-usbkbd pc-usbmouse pc-usbtablet pc-usbstick pc-usbboot pc-virtio pc-virtkbd pc-net pc-netshell pc-e1000 pc-e1000-82545em pc-e1000e pc-image pc-vhd pc-badsig pc-nosig pc-otherkey virt-uefi virt-uefiimage virt-uefidt virt-uefibad virt-uefigic3 virt-uefipci virt-uefiboot virt-uefihvf virt-uefisata virt-gic3 virt-irqgic3 virt-smash rpi4-smash pc-smash virt-heapsmash rpi4-heapsmash pc-heapsmash virt-kstack rpi4-kstack pc-kstack"}
 LOG_DIR=build/test
 MAKE=${MAKE:-make}
 QEMU_X86=${QEMU_X86:-qemu-system-x86_64}
@@ -1210,6 +1212,17 @@ for run in $RUNS; do
         expect=$(printf '%s\n' "$expect" | grep -vF "Console: 106x40 characters")
         expect=$(printf '%s\n' "$expect" "Screen: 1920x1080, 32-bit XRGB pixels at 0x" \
             "Console: 106x36 characters on the screen in Wyrm Sans" "$(first_program_expect pc)")
+        ;;
+    smalldesk)
+        # pc only: an 800x600 screen (as UTM gives): the desktop's console window takes
+        # 3/4 of the width, still 64 characters or more, and the wallpaper shows beside it.
+        pc_extra="-vga none -device VGA,xres=800,yres=600"
+        type_when="$SHELL_PROMPT"
+        type_text='desktop\n'
+        expect=$(printf '%s\n' "$expect" | grep -vF "Console: 106x40 characters")
+        expect=$(printf '%s\n' "$expect" "Screen: 800x600, 32-bit XRGB pixels at 0x" \
+            "$(first_program_expect pc)" \
+            "${SHELL_PROMPT}desktop" "Desktop: the console is in a window, 99x44 characters")
         ;;
     basecpu)
         # pc only: QEMU's basic x86_64 CPU has NX but none of the newer protections.
