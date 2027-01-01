@@ -303,6 +303,8 @@ Goal: wired networking in virtual machines, closed by default, with encrypted co
   - [x] Part 1: reading a CDC ECM adapter's descriptors and MAC address, host-tested
   - [x] Part 2: the ECM card driver on xHCI (PC), with a boot run on QEMU's `usb-net`
   - [ ] Part 3: CDC NCM (most newer adapters)
+    - [x] Part 3a: finding an NCM function, its transfer-block parameters, and reading and building 16-bit transfer blocks, host-tested
+    - [ ] Part 3b: the NCM driver on xHCI (QEMU has no NCM adapter: checked against a real one)
 - [ ] Wi-Fi: research first (laptop chips need closed firmware), then split into steps
 
 ## Writing code on Wyrm OS (after the network)
