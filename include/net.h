@@ -66,6 +66,23 @@ long net_sys_send(u32 pid, u64 handle, const void *buf, u32 len);
 long net_sys_recv(u32 pid, u64 handle, void *buf, u32 max, u32 wait_ms);
 long net_sys_close(u32 pid, u64 handle);
 
+/* What the shell's ip command shows. */
+struct net_info {
+	const char *card; /* the card's name */
+	u8 mac[NET_MAC_SIZE];
+	bool has_address, has_dns;
+	u8 ip[4], mask[4], gateway[4], dns[4]; /* gateway all zero: none */
+	u32 lease_s;			       /* 0: set by hand, or no lease time */
+	u64 received, dropped;		       /* frames read, and of those not for us */
+};
+
+/* The stack's state; false if there is no card. */
+bool net_info(struct net_info *out);
+
+/* Ping ip once (sequence seq, waiting at most wait_ms): NULL with the time into *rtt_ms,
+ * or why not ("no reply", "no ARP answer", ...). Waits while a program uses the stack. */
+const char *net_ping(const u8 ip[4], u16 seq, u32 wait_ms, u32 *rtt_ms);
+
 /* A program ends: reset its connection, if it has one. */
 void net_release(u32 pid);
 

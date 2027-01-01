@@ -11,6 +11,7 @@
 #include "arch.h"
 #include "lib/kprintf.h"
 #include "lib/netstack.h"
+#include "lib/string.h"
 #include "random.h"
 #include "syscall.h"
 #include "thread.h"
@@ -255,4 +256,37 @@ void net_release(u32 pid)
 		tcp_owner = 0;
 	}
 	net_give();
+}
+
+bool net_info(struct net_info *out)
+{
+	struct netstack *s = net_take();
+
+	if (!s)
+		return false;
+	out->card = s->card->name;
+	memcpy(out->mac, s->card->mac, NET_MAC_SIZE);
+	out->has_address = s->has_address;
+	out->has_dns = s->has_dns;
+	memcpy(out->ip, s->ip, 4);
+	memcpy(out->mask, s->mask, 4);
+	memcpy(out->gateway, s->gateway, 4);
+	memcpy(out->dns, s->dns, 4);
+	out->lease_s = s->lease_s;
+	out->received = s->stats.received;
+	out->dropped = s->stats.dropped;
+	net_give();
+	return true;
+}
+
+const char *net_ping(const u8 ip[4], u16 seq, u32 wait_ms, u32 *rtt_ms)
+{
+	struct netstack *s = net_take();
+
+	if (!s)
+		return "no network card";
+	enum netstack_ping r = netstack_ping(s, ip, seq, wait_ms, rtt_ms);
+
+	net_give();
+	return r == NETSTACK_PING_OK ? NULL : netstack_ping_text(r);
 }

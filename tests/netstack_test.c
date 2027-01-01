@@ -1135,6 +1135,42 @@ static void tcp_refix(u8 *p, u32 n, const u8 src[4], const u8 dst[4])
 	p[17] = (u8)sum;
 }
 
+static void test_parse_ip(void)
+{
+	u8 ip[4] = {1, 2, 3, 4};
+
+	check(inet_parse_ip("10.0.2.15", ip) && ip[0] == 10 && ip[1] == 0 && ip[2] == 2 &&
+		  ip[3] == 15,
+	      "10.0.2.15 read");
+	check(inet_parse_ip("255.255.255.255", ip) && ip[3] == 255 &&
+		  inet_parse_ip("0.0.0.0", ip) && ip[0] == 0,
+	      "the largest and smallest addresses read");
+	static const char *const bad[] = {
+	    "",
+	    "10.0.2",
+	    "10.0.2.15.1",
+	    "10.0.2.256",
+	    "10.0.2.015",
+	    "10..2.15",
+	    ".10.0.2.15",
+	    "10.0.2.15.",
+	    "10.0.2.1x",
+	    "-1.0.0.0",
+	    "10.0.2. 15",
+	    "1000.0.0.0",
+	    "10.0.2.00",
+	    "a.b.c.d",
+	    "10,0,2,15",
+	    "4294967306.0.0.1", /* 2^32 + 10: wraps to 10 if the digits were not limited */
+	};
+	bool refused = true;
+
+	ip[0] = 7;
+	for (u32 i = 0; i < sizeof(bad) / sizeof(bad[0]); i++)
+		refused = refused && !inet_parse_ip(bad[i], ip);
+	check(refused && ip[0] == 7, "malformed addresses refused, the address unchanged");
+}
+
 static void test_tcp_segments(void)
 {
 	u8 p[128], q[128];
@@ -1563,6 +1599,7 @@ int main(void)
 	test_dns_names();
 	test_dns_answers();
 	test_lookup();
+	test_parse_ip();
 	test_tcp_segments();
 	test_tcp_connect();
 	test_tcp_transfer();

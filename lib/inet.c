@@ -92,6 +92,31 @@ bool inet_next_hop(const u8 ip[4], const u8 mask[4], const u8 gateway[4], const 
 	return true;
 }
 
+bool inet_parse_ip(const char *text, u8 ip[4])
+{
+	u8 out[INET_IP_SIZE];
+	const char *p = text;
+
+	for (u32 part = 0; part < INET_IP_SIZE; part++) {
+		u32 v = 0, digits = 0;
+
+		if (part > 0 && *p++ != '.')
+			return false;
+		for (; *p >= '0' && *p <= '9'; p++, digits++) {
+			if (digits == 3 || (digits == 1 && v == 0))
+				return false; /* more than three digits, or a leading zero */
+			v = v * 10u + (u32)(*p - '0');
+		}
+		if (digits == 0 || v > 255)
+			return false;
+		out[part] = (u8)v;
+	}
+	if (*p != '\0')
+		return false;
+	memcpy(ip, out, INET_IP_SIZE);
+	return true;
+}
+
 bool eth_parse(const u8 *f, u32 n, struct eth_hdr *h)
 {
 	if (n < ETH_HDR_SIZE)

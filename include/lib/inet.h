@@ -108,6 +108,11 @@ bool inet_same_mac(const u8 *a, const u8 *b);
 bool inet_next_hop(const u8 ip[4], const u8 mask[4], const u8 gateway[4], const u8 dst[4],
 		   u8 hop[4]);
 
+/* Read a dotted IPv4 address ("10.0.2.15", NUL-terminated) into ip: exactly four
+ * decimal parts of 0 to 255, without signs, spaces or leading zeros ("010" could mean
+ * octal elsewhere). False (ip unchanged) otherwise. */
+bool inet_parse_ip(const char *text, u8 ip[4]);
+
 /* Read the Ethernet header of frame f (n bytes); false if n is shorter than one. */
 bool eth_parse(const u8 *f, u32 n, struct eth_hdr *h);
 /* Write an Ethernet header at f (ETH_HDR_SIZE bytes). */

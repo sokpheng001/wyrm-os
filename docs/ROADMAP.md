@@ -296,6 +296,8 @@ Goal: wired networking in virtual machines, closed by default, with encrypted co
   - [ ] Part 4: certificates: X.509 reading, the signature checks servers use (ECDSA, RSA-PSS) and which roots to trust (needs the owner's choice)
   - [ ] Part 5: the TLS 1.3 handshake and record layer over TCP, with a boot run against a test server on the host
 - [ ] Shell commands: `ping`, `ip`, and fetching a web page over HTTPS
+  - [x] Part 1: `ip` and `ping` (an address or a name)
+  - [ ] Part 2: fetching a web page over HTTPS (after TLS)
 - [ ] USB Ethernet adapters (CDC-ECM/NCM), to get real laptops online without Wi-Fi
 - [ ] Wi-Fi: research first (laptop chips need closed firmware), then split into steps
 

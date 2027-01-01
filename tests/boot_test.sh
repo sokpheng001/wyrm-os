@@ -178,6 +178,7 @@
 #          has the focus and clicks in it reach only that program, its close button is
 #          reported to it, and once it ends the shell gets the keyboard back
 #   nodhcp virt only: the normal kernel with a network card and no DHCP server
+#   netshell  the normal kernel with a network card: the shell's ip and ping commands
 #   net    self-test kernel (make KERNEL_TEST=net) with a virtio network card (MMIO on
 #          virt, PCI on pc): DHCP, ARP, ping, DNS (tests/dns_server.py) and a TCP echo
 #          (tests/tcp_echo_server.py) with a refused port, and the network system calls
@@ -224,7 +225,7 @@ after_missing() {
     done
 }
 
-RUNS=${RUNS:-"virt virt-el2 rpi4 virt-fault rpi4-fault virt-abort rpi4-abort virt-irq rpi4-irq virt-timer rpi4-timer virt-pmm rpi4-pmm virt-rodata rpi4-rodata virt-nx rpi4-nx virt-null rpi4-null virt-heap rpi4-heap virt-thread rpi4-thread virt-sched rpi4-sched virt-user rpi4-user virt-disk rpi4-disk virt-keyboard virt-keyburst virt-net virt-nodhcp virt-shell virt-settings virt-badsettings virt-desktop virt-appwin virt-fonts virt-pci virt-nvme virt-usbkbd virt-usbtablet virt-sata virt-vconsole virt-xhciacpi pc pc-basecpu pc-fullhd pc-pci pc-fault pc-stack pc-pmm pc-rodata pc-nx pc-null pc-guard pc-irq pc-timer pc-ioapic pc-keyboard pc-disk pc-user pc-shell pc-desktop pc-appearance pc-daytime pc-windows pc-appwin pc-permission pc-photo pc-aurora pc-sea pc-city pc-scene pc-clouds pc-still pc-stillday pc-fonts pc-appinput pc-terminal pc-dock pc-dockset pc-poweroff pc-reboot pc-nvme pc-usb pc-usbkbd pc-usbmouse pc-usbtablet pc-usbstick pc-usbboot pc-virtio pc-virtkbd pc-net pc-e1000 pc-e1000-82545em pc-e1000e pc-image pc-vhd pc-badsig pc-nosig pc-otherkey virt-uefi virt-uefiimage virt-uefidt virt-uefibad virt-uefigic3 virt-uefipci virt-uefiboot virt-uefihvf virt-uefisata virt-gic3 virt-irqgic3 virt-smash rpi4-smash pc-smash virt-heapsmash rpi4-heapsmash pc-heapsmash virt-kstack rpi4-kstack pc-kstack"}
+RUNS=${RUNS:-"virt virt-el2 rpi4 virt-fault rpi4-fault virt-abort rpi4-abort virt-irq rpi4-irq virt-timer rpi4-timer virt-pmm rpi4-pmm virt-rodata rpi4-rodata virt-nx rpi4-nx virt-null rpi4-null virt-heap rpi4-heap virt-thread rpi4-thread virt-sched rpi4-sched virt-user rpi4-user virt-disk rpi4-disk virt-keyboard virt-keyburst virt-net virt-nodhcp virt-netshell virt-shell virt-settings virt-badsettings virt-desktop virt-appwin virt-fonts virt-pci virt-nvme virt-usbkbd virt-usbtablet virt-sata virt-vconsole virt-xhciacpi pc pc-basecpu pc-fullhd pc-pci pc-fault pc-stack pc-pmm pc-rodata pc-nx pc-null pc-guard pc-irq pc-timer pc-ioapic pc-keyboard pc-disk pc-user pc-shell pc-desktop pc-appearance pc-daytime pc-windows pc-appwin pc-permission pc-photo pc-aurora pc-sea pc-city pc-scene pc-clouds pc-still pc-stillday pc-fonts pc-appinput pc-terminal pc-dock pc-dockset pc-poweroff pc-reboot pc-nvme pc-usb pc-usbkbd pc-usbmouse pc-usbtablet pc-usbstick pc-usbboot pc-virtio pc-virtkbd pc-net pc-netshell pc-e1000 pc-e1000-82545em pc-e1000e pc-image pc-vhd pc-badsig pc-nosig pc-otherkey virt-uefi virt-uefiimage virt-uefidt virt-uefibad virt-uefigic3 virt-uefipci virt-uefiboot virt-uefihvf virt-uefisata virt-gic3 virt-irqgic3 virt-smash rpi4-smash pc-smash virt-heapsmash rpi4-heapsmash pc-heapsmash virt-kstack rpi4-kstack pc-kstack"}
 LOG_DIR=build/test
 MAKE=${MAKE:-make}
 QEMU_X86=${QEMU_X86:-qemu-system-x86_64}
@@ -2080,6 +2081,31 @@ dock-apps terminal notes"
             "Self-test: net TCP echo of 3000 bytes from 10.0.2.2:7777 (MSS 1460): done, closed: yes, port 7778: refused" \
             "perm: thread 2 (NETTEST.BIN) denied network" \
             "Self-test: net programs: lookups and a TCP echo 0, without the permission 0, a connection left open 0, then again 0")
+        ;;
+    netshell)
+        # The normal kernel with a virtio network card on QEMU's user network (MMIO on
+        # virt, PCI on pc), and the shell's network commands: ip shows the card and the
+        # address, gateway and DNS server from DHCP; ping reaches the gateway twice, gets
+        # no ARP answer at an unused address, refuses a malformed host without asking
+        # anyone, and refuses a count over 20.
+        type_when="$SHELL_PROMPT"
+        type_text='ip\nping 10.0.2.2 2\nping 10.0.2.99 1\nping bad..name\nping 10.0.2.2 21\n'
+        timeout=$((timeout + 20)) # DHCP at boot, the typing and the pings
+        if [ "$board" = pc ]; then
+            pc_extra="-netdev user,id=n0 -device virtio-net-pci,netdev=n0,addr=02.0"
+        else
+            virt_extra="-netdev user,id=n0 -device virtio-net-device,netdev=n0"
+            expect=$(printf '%s\n' "$expect" | sed 's/virtio: 32 slots, 2 in use/virtio: 32 slots, 3 in use/')
+        fi
+        expect=$(printf '%s\n' "$expect" "$(first_program_expect "$board")" \
+            "${SHELL_PROMPT}ip" "virtio-net 52:54:00:12:34:56" \
+            "  address 10.0.2.15/24, lease 86400 s" "  gateway 10.0.2.2, DNS 10.0.2.3" \
+            " frames read, " \
+            "reply from 10.0.2.2: seq 1, " "reply from 10.0.2.2: seq 2, " \
+            "ping: 2 sent, 2 replies" \
+            "seq 1: no ARP answer" "ping: 1 sent, 0 replies" \
+            "ping: bad..name: not an address or a host name" \
+            "ping: give a count from 1 to 20")
         ;;
     nodhcp)
         # virt only, the normal kernel with a virtio network card on a network where

@@ -20,7 +20,9 @@
 #include "hal.h"
 #include "heap.h"
 #include "keyboard.h"
+#include "net.h"
 #include "lib/clock.h"
+#include "lib/inet.h"
 #include "lib/kprintf.h"
 #include "lib/string.h"
 #include "lib/wallpaper.h"
@@ -273,6 +275,8 @@ static void cmd_help(void)
 		"  fonts [add|show FILE]  list, add or show added fonts\n"
 		"  wallpaper FILE|hills|aurora|sea|city|default  a PNG photo (read\n"
 		"                   with no permissions) or a drawn scene (default: hills)\n"
+		"  ip               the network card, its address, gateway and DNS server\n"
+		"  ping HOST [N]    ping HOST (an address or a name) N times (1-20, default 4)\n"
 		"  run PROGRAM [N]  run a program from the disk with argument N\n"
 		"  run -w PROGRAM [N]  the same, and let it open windows\n"
 		"  poweroff         switch the machine off\n"
@@ -808,6 +812,114 @@ static void cmd_fonts(char **argv, u32 argc)
 	}
 }
 
+static void print_ip(const u8 a[4])
+{
+	kprintf("%u.%u.%u.%u", a[0], a[1], a[2], a[3]);
+}
+
+static void cmd_ip(void)
+{
+	struct net_info n;
+
+	if (!net_info(&n)) {
+		kprintf("ip: no network card\n");
+		return;
+	}
+	kprintf("%s %02x:%02x:%02x:%02x:%02x:%02x\n", n.card, n.mac[0], n.mac[1], n.mac[2],
+		n.mac[3], n.mac[4], n.mac[5]);
+	if (!n.has_address) {
+		kprintf("  no address (no DHCP server answered)\n");
+	} else {
+		u32 bits = 0;
+
+		for (u32 i = 0; i < 4; i++)
+			for (u32 b = 0; b < 8; b++)
+				bits += (n.mask[i] >> b) & 1u;
+		kprintf("  address ");
+		print_ip(n.ip);
+		kprintf("/%u", bits);
+		if (n.lease_s)
+			kprintf(", lease %u s", n.lease_s);
+		kprintf("\n  gateway ");
+		if (n.gateway[0] | n.gateway[1] | n.gateway[2] | n.gateway[3])
+			print_ip(n.gateway);
+		else
+			kprintf("none");
+		kprintf(", DNS ");
+		if (n.has_dns)
+			print_ip(n.dns);
+		else
+			kprintf("none");
+		kprintf("\n");
+	}
+	kprintf("  %lu frames read, %lu not for us\n", (unsigned long)n.received,
+		(unsigned long)n.dropped);
+}
+
+#define PING_MAX      20u
+#define PING_WAIT_MS  2000u
+#define PING_EVERY_MS 1000u
+
+/* Why a name could not be looked up (net_sys_lookup's error). */
+static const char *lookup_error(long r)
+{
+	switch (-r) {
+	case SYS_EINVAL:
+		return "not an address or a host name";
+	case SYS_ENOENT:
+		return "no such name";
+	case SYS_ETIMEDOUT:
+		return "no answer from the DNS server";
+	case SYS_EIO:
+		return "the DNS server failed";
+	default:
+		return "no DNS server";
+	}
+}
+
+static void cmd_ping(const char *host, const char *count)
+{
+	u8 ip[4];
+	u64 n = 4;
+
+	if (count && (!parse_u64(count, &n) || n < 1 || n > PING_MAX)) {
+		kprintf("ping: give a count from 1 to %u\n", PING_MAX);
+		return;
+	}
+	if (!inet_parse_ip(host, ip)) {
+		long r = net_sys_lookup(host);
+
+		if (r < 0) {
+			kprintf("ping: %s: %s\n", host, lookup_error(r));
+			return;
+		}
+		for (u32 i = 0; i < 4; i++)
+			ip[i] = (u8)((u64)r >> (24 - 8 * i));
+		kprintf("%s is ", host);
+		print_ip(ip);
+		kprintf("\n");
+	}
+	u32 replies = 0;
+
+	for (u32 seq = 1; seq <= n; seq++) {
+		u64 start = time_uptime_ms();
+		u32 rtt = 0;
+		const char *why = net_ping(ip, (u16)seq, PING_WAIT_MS, &rtt);
+
+		if (why) {
+			kprintf("seq %u: %s\n", seq, why);
+		} else {
+			replies++;
+			kprintf("reply from ");
+			print_ip(ip);
+			kprintf(": seq %u, %u ms\n", seq, rtt);
+		}
+		while (seq < n && time_uptime_ms() - start < PING_EVERY_MS)
+			thread_yield();
+	}
+	kprintf("ping: %lu sent, %u replies\n", (unsigned long)n, replies);
+}
+
 static void run_command(char *line)
 {
 	char *argv[SHELL_MAX_ARGS];
@@ -904,6 +1016,10 @@ static void run_command(char *line)
 		hal_reboot();
 		arch_irq_enable();
 		kprintf("reboot: this machine cannot be restarted by the OS (yet)\n");
+	} else if (equal(argv[0], "ip") && argc == 1) {
+		cmd_ip();
+	} else if (equal(argv[0], "ping") && (argc == 2 || argc == 3)) {
+		cmd_ping(argv[1], argc == 3 ? argv[2] : NULL);
 	} else if (equal(argv[0], "ls")) {
 		cmd_ls();
 	} else if (equal(argv[0], "font") && (argc == 2 || argc == 3)) {
