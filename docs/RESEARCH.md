@@ -110,3 +110,49 @@ Wyrm OS is two systems in one: a **normal OS** (kernel, processes, files, deskto
   Hot/cold page tiers; adapt to DRAM → compressed RAM → flash.
 - **ghOSt: Fast & Flexible User-Space Delegation of Linux Scheduling**, J. T. Humphries et al. SOSP 2021. [Page](https://research.google/pubs/ghost-fast-and-flexible-user-space-delegation-of-linux-scheduling/)
   User-space scheduling policy, so AI threads yield to the interactive desktop without kernel changes.
+
+## 8. Wi-Fi (research note, 2027-01-01)
+
+Wi-Fi is the last way onto a network the roadmap lists. It differs from the Ethernet
+cards done so far in three ways, each of which needs a decision before code is written.
+
+1. **No register manuals.** Intel (the chips in most laptops, including the owner's ASUS),
+   MediaTek (MT7921/MT7922) and Realtek (RTL8852/RTL8922) publish product briefs with
+   features and pins, not the registers and host interface a driver programs. The only
+   detailed descriptions are in other systems' drivers, whose register headers carry
+   those projects' licences. CONTRIBUTING.md §1 rules that out as a source, as it did for
+   the Pi 4 RNG. A driver needs either a manual from a vendor or the owner's decision on
+   what may be read.
+2. **Closed firmware.** Each of these chips runs its own firmware, loaded by the driver
+   at start. Intel's is packaged as "redistributable, no modification permitted"; the Pi
+   4's Wi-Fi chip (Cypress/Infineon CYW43455 on SDIO) uses Broadcom licence terms under
+   which shipping the file outside a kernel or device image is not clearly allowed. So
+   Wyrm OS would load a file the user provides (or one downloaded once, with consent)
+   rather than ship it, and the file runs code we cannot read on a chip with access to
+   memory unless the IOMMU limits it: a privacy cost docs/VISION.md should weigh.
+3. **Security protocols from public standards, with classical crypto.** The parts above
+   the chip are open: IEEE 802.11 frames, the WPA2 four-way handshake (PBKDF2 with
+   HMAC-SHA-1, the 802.11 PRF, AES key wrap), CCMP (AES-CCM) and WPA3-Personal's SAE
+   handshake. SAE runs on elliptic-curve groups (P-256 is the common one) with the
+   hash-to-element method the Wi-Fi Alliance now requires; protected management frames
+   are mandatory in WPA3. None of this is post-quantum, and there is no post-quantum
+   option in the standard, so Wi-Fi would be an exception to docs/SECURITY.md §7 in the
+   same way a TLS server's certificates are. Needs AES first (on the crypto roadmap).
+
+What does not need Wi-Fi: virtual machines always show the guest an Ethernet card
+(the first version's target is VMware), and USB Ethernet adapters (ECM done, NCM under
+way) get a real laptop online with a cable or a dongle.
+
+Proposed steps, in roadmap order: (a) AES-128/256 and AES-CCM, then the WPA2 key
+derivation and four-way handshake and SAE with hash-to-element, all host-tested against
+the standards' own test vectors, with no chip involved; (b) one chip family's driver,
+once point 1 is decided (the Intel family in the owner's laptop first); (c) loading the
+user's firmware file from the boot volume, with the chip behind the IOMMU; (d) scanning,
+joining a network and a Wi-Fi panel in Settings (UI samples first).
+
+Sources: [Wi-Fi Alliance WPA3 specification v3.4](https://www.wi-fi.org/system/files/WPA3%20Specification%20v3.4.pdf);
+[Dragonblood: a security analysis of WPA3's SAE handshake](https://papers.mathyvanhoef.com/dragonblood.pdf), M. Vanhoef and E. Ronen, IEEE S&P 2020;
+[Aruba: WPA3-Personal (H2E, PMF)](https://arubanetworking.hpe.com/techdocs/aos/wifi-design-deploy/security/modes/wpa3-personal/);
+[MediaTek MT7921 product brief](https://i.mediatek.com/hubfs/MediaTek%20Assets/Pdfs/Genio%20Documents/MT7921LEN-Product_Brief_202308.pdf);
+[linux-firmware packaging of iwlwifi ("redistributable, no modification permitted")](https://git.almalinux.org/rpms/linux-firmware/raw/commit/f11baa77ae83d86df1d75cc8330253f9dea2a17a/linux-firmware.spec);
+[Broadcom on the Cypress firmware licence](https://lore.kernel.org/linux-firmware/23ee29eb-12e2-16ac-3a6d-aca40a652459@broadcom.com/).

@@ -305,7 +305,12 @@ Goal: wired networking in virtual machines, closed by default, with encrypted co
   - [ ] Part 3: CDC NCM (most newer adapters)
     - [x] Part 3a: finding an NCM function, its transfer-block parameters, and reading and building 16-bit transfer blocks, host-tested
     - [ ] Part 3b: the NCM driver on xHCI (QEMU has no NCM adapter: checked against a real one)
-- [ ] Wi-Fi: research first (laptop chips need closed firmware), then split into steps
+- [ ] Wi-Fi (research in [RESEARCH.md](RESEARCH.md) §8)
+  - [x] Research: chips, firmware, security protocols, and what needs deciding
+  - [ ] Part 1: AES and AES-CCM, the WPA2 key derivation and four-way handshake, and WPA3's SAE (hash-to-element), host-tested against the standards' vectors (after AES on the crypto roadmap)
+  - [ ] Part 2: one chip family's driver (Intel first). Note: blocked. No vendor publishes a register manual; needs the owner's decision on a source (as for the Pi 4 RNG)
+  - [ ] Part 3: loading the user's firmware file from the boot volume, the chip behind the IOMMU. Note: needs the owner's decision on closed firmware
+  - [ ] Part 4: scanning, joining a network, and a Wi-Fi panel in Settings (UI samples first)
 
 ## Writing code on Wyrm OS (after the network)
 Goal: Wyrm OS can be used to write, build and run programs on itself, one small step at
